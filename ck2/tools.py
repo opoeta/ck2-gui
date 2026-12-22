@@ -336,6 +336,9 @@ def run_task(args: list[str]) -> int:
                 fetch_ffmpeg()
         elif name == "fetch-repo":
             fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "")
+        elif name == "fetch-removal":
+            from . import removal
+            removal.install(Path(rest[0]))
         elif name == "fix-reqs":
             print("Wrote", requirements_without_git(Path(rest[0])))
         elif name == "plugin":

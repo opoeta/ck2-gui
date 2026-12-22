@@ -61,9 +61,9 @@ git tag v1.0.0 && git push origin v1.0.0
 GitHub Actions (`.github/workflows/release.yml`) builds the `.exe`, AppImage and `.dmg`
 and publishes them. "Run workflow" on the Actions tab builds them without a release.
 
-## Picking what to keep (Hint and Roto tabs)
+## Picking what to keep (Hint, Roto and Remove tabs)
 
-Both tabs pick the same way, on any frame (the toolbar above the picture, or its key):
+The tabs pick the same way, on any frame (the toolbar above the picture, or its key):
 
 - **Point (P):** click on what to keep, right-click (or Ctrl/⌥-click) on what to remove.
 - **Box (B):** drag a rectangle around an object or area. Use **+ Object** for more objects.
@@ -148,6 +148,20 @@ SAM 3 needs a newer `transformers` than the engine can use. **Install** creates 
 
 Dropping a folder of clips adds all of them.
 
+## Remove tab: paint an object out of the clip
+
+1. Open **Remove**, pick the object to erase and track it (above, but here the click marks what
+   goes away). The first time, press **Install object removal…** (about 480 MB).
+2. Set **Grow** (raise it when an outline or shadow stays visible) and **Detail**: 480 lines
+   needs about 7 GB of GPU memory, 720 about 16 GB, 1080 more than that.
+3. **Erase from the whole clip** writes `<clip>_clean.mov` (ProRes 4444, no sound), or a
+   `<clip>_clean/` folder for a frame sequence, next to the clip and adds it to the Key queue.
+   The original isn't changed. Only the erased area is repainted.
+
+It uses ProPainterX from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Roto-2), in the
+engine's own Python environment, so there is only one PyTorch version (2.9.1, the one the
+engine pins). The whole clip is held in RAM while it runs, so cut very long clips into shots.
+
 ## Files
 
 - `ck2-gui`, `ck2-gui.bat` – run from source (`uv run --script`)
@@ -165,6 +179,7 @@ Dropping a folder of clips adds all of them.
 - `ck2/ck2_masks.py`, `ck2/setup_roto_env.py` – shared with ck2-davinci-plugin (keep them
   identical): lasso and SAM helpers, MatAnyone 2, Fusion shapes; the Roto environment installer
 - `ck2/roto_models.py` – Setup → Roto models
+- `ck2/remove_tab.py`, `ck2/removal.py` – the Remove tab and its download; `tests/test_remove.py`
 - `ck2/setup_tab.py`, `ck2/key_tab.py`, `ck2/preview.py`, `ck2/procs.py`, `ck2/app.py`
 
 `CK2_BACKEND=cuda|mps|mlx` forces a backend, which is useful for testing
@@ -175,7 +190,8 @@ the other UI.
 SAM 2.1 (code and checkpoints) is Apache 2.0. SAM 3 is Meta's, under the SAM Licence (gated
 on Hugging Face). MatAnyone 2 is S-Lab's (NTU S-Lab License 1.0, non-commercial use only).
 SAM 3 and MatAnyone 2 aren't included: they're downloaded when you install the Roto models,
-and MatAnyone 2 only after you accept its licence.
+and MatAnyone 2 only after you accept its licence. ProPainter (the Remove tab) is S-Lab's too
+(S-Lab License 1.0, non-commercial use only) and is also downloaded only after you accept it.
 
 The GUI code is yours. CorridorKey 2.0 (the model, and the official engine) is under the
 Corridor Key Licence 2.0: it's free to use, including on commercial shots. Anything you

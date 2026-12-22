@@ -387,15 +387,17 @@ def _slider(lo, hi, val, suffix=" px"):
 
 class RotoTab(QWidget):
     applied = Signal(object)  # Job
-    _tabs: list = []  # every Hint / Roto tab: only one keeps a model in GPU memory
+    _tabs: list = []  # every Hint / Roto / Remove tab: only one keeps a model in GPU memory
+    NAME = NS = ""    # set by RemoveTab
+    PICK, UNPICK = "keep", "remove"  # what a click / right-click does, for the labels
 
     def __init__(self, settings: AppSettings, key_tab, matte: bool = False, parent=None):
         super().__init__(parent)
         self.s = settings
         self.key = key_tab
         self.matte = matte
-        self.name = "Roto" if matte else "Hint"
-        self.ns = "rotomatte" if matte else "roto"  # settings keys (Hint keeps the old ones)
+        self.name = self.NAME or ("Roto" if matte else "Hint")
+        self.ns = self.NS or ("rotomatte" if matte else "roto")  # settings keys (Hint keeps the old ones)
         RotoTab._tabs.append(self)
         self.worker = RotoWorker(self)
         self.worker.log.connect(lambda t: self.log.feed(t))
@@ -439,7 +441,7 @@ class RotoTab(QWidget):
         self.tool_group = QButtonGroup(self)
         self.tool_btns: dict[str, QToolButton] = {}
         for key, text, tip in (
-                ("point", "Point  (P)", "Click on what to keep, right-click on what to remove."),
+                ("point", "Point  (P)", f"Click on what to {self.PICK}, right-click on what to {self.UNPICK}."),
                 ("box", "Box  (B)", "Drag a rectangle around an object or area."),
                 ("lasso", "Lasso  (L)", "Draw around an area to add it; right-drag or Alt-drag "
                                         "cuts an area away.")):
@@ -519,14 +521,14 @@ class RotoTab(QWidget):
         f.addRow(self.clip_info)
         pl.addWidget(g)
 
-        g = QGroupBox("2 · Select what to keep")
+        g = QGroupBox(f"2 · Select what to {self.PICK}")
         f = QFormLayout(g)
         self.obj_combo = QComboBox()
         self._narrow(self.obj_combo)
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
-        f.addRow("Keep:", self.obj_combo)
+        f.addRow(f"{self.PICK.capitalize()}:", self.obj_combo)
         b_add = QPushButton("+ Object")
-        b_add.setToolTip("Another person/prop to keep (all objects are combined)")
+        b_add.setToolTip(f"Another person/prop to {self.PICK} (all objects are combined)")
         b_add.clicked.connect(self._add_obj)
         b_del = QPushButton("Delete object")
         b_del.clicked.connect(self._del_obj)
@@ -711,10 +713,10 @@ class RotoTab(QWidget):
         self.s.set(f"{self.ns}/tool", tool)
         common = "<b>Ctrl+Z</b> undo · <b>wheel</b> zoom · <b>middle-drag</b> pan · <b>←/→</b> frames"
         self.help_lbl.setText({
-            "point": "<b>Click</b> keep · <b>right-click</b> (or Ctrl/⌥-click) remove · "
+            "point": f"<b>Click</b> {self.PICK} · <b>right-click</b> (or Ctrl/⌥-click) {self.UNPICK} · "
                      "<b>Shift-drag</b> box · ",
             "box": "<b>Drag</b> a box around an object or area (each box is its own object: use "
-                   "+ Object for more) · <b>click</b> keep · <b>right-click</b> remove · ",
+                   f"+ Object for more) · <b>click</b> {self.PICK} · <b>right-click</b> {self.UNPICK} · ",
             "lasso": "<b>Draw</b> around an area to add it · <b>right-drag</b> or <b>⌥/Alt-drag</b> "
                      "cuts away · ",
         }[tool] + common)
@@ -778,16 +780,17 @@ class RotoTab(QWidget):
         self.clip_combo.blockSignals(True)
         self.clip_combo.clear()
         for i, j in enumerate(self.key.jobs):
-            if self.matte:
-                mark = "  ✓ roto" if (self._roto_dir(j) / "matte").is_dir() or \
-                    (self._roto_dir(j) / "masks").is_dir() else ""
-            else:
-                mark = "  ✓ hint" if getattr(j, "roto_dir", None) else ""
-            self.clip_combo.addItem(f"{j.name}{mark}", i)
+            self.clip_combo.addItem(f"{j.name}{self._mark(j)}", i)
         if cur is not None and cur < self.clip_combo.count():
             self.clip_combo.setCurrentIndex(cur)
         self.clip_combo.blockSignals(False)
         self._update_enabled()
+
+    def _mark(self, j: Job) -> str:
+        if self.matte:
+            return "  ✓ roto" if (self._roto_dir(j) / "matte").is_dir() or \
+                (self._roto_dir(j) / "masks").is_dir() else ""
+        return "  ✓ hint" if getattr(j, "roto_dir", None) else ""
 
     # ================================================================ worker
 
@@ -1160,13 +1163,13 @@ class RotoTab(QWidget):
         elif n_prompt:
             txt = f"Selection on {n_prompt} frame(s). Press Track when the mask looks right."
         else:
-            txt = "Pick what to keep: a point, a box or a lasso."
+            txt = f"Pick what to {self.PICK}: a point, a box or a lasso."
         self.track_status.setText(txt)
 
     def track(self):
         objs = self._clean_prompts()
         if not objs:
-            QMessageBox.information(self, "Track", "Pick what to keep first.")
+            QMessageBox.information(self, "Track", f"Pick what to {self.PICK} first.")
             return
         masks = self.dir / "masks"
         for sub in ("masks", "objects", "matte"):
@@ -1382,7 +1385,7 @@ class RotoTab(QWidget):
     def _state_file(self) -> Path | None:
         return self.dir / "roto.json" if self.dir else None
 
-    def _save_state(self):
+    def _save_options(self):
         if self.matte:
             self.s.set(f"{self.ns}/edges", self.edges.currentData())
             self.s.set(f"{self.ns}/out_dir", self.out_edit.text().strip())
@@ -1393,6 +1396,9 @@ class RotoTab(QWidget):
                           ("feather", self.feather)):
                 self.s.set(f"roto/{k}", sl.value())
             self.s.set("roto/garbage", self.garbage_on.isChecked())
+
+    def _save_state(self):
+        self._save_options()
         f = self._state_file()
         if not f:
             return

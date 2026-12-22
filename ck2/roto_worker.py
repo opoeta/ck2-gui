@@ -23,6 +23,9 @@ Commands
   export_hint {masks_dir, size, out_dir, grow, soften}         -> {ok, out, frames}
   garbage {masks_dir, src, kind, out, margin, feather, screen, fps, linear}
                                            -> progress..., {ok, out, screen, frames}
+  remove {masks_dir, src, kind, out, grow, lines, code_dir, linear}
+                                           -> progress..., {ok, out, frames}
+                                           (ProPainterX paints the masked area out, see removal.py)
   quit
 
 `objects` = {"<obj id>": {"<frame>": {"points": [[x, y], ...], "labels": [1|0, ...],
@@ -56,6 +59,15 @@ EXR_HALF = [cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF]
 def reply(**kw):
     sys.stdout.write("@@" + json.dumps(kw) + "\n")
     sys.stdout.flush()
+
+
+def _to_srgb(x):
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.maximum(x, 0.0031308) ** (1 / 2.4) - 0.055)
+
+
+def _to_linear(x):
+    x = np.clip(x, 0, 1)
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
 
 
 def pick_device():
@@ -249,68 +261,66 @@ class Roto:
             sel = outside
         return np.median(sel, axis=0).astype(np.float32), screen
 
-    def garbage(self, masks_dir, src, kind, out, margin, feather, screen, fps, linear):
-        files = self._mask_files(masks_dir)
-        srcp, outp = Path(src), Path(out)
+    @staticmethod
+    def _clip_writer(srcp: Path, kind: str, outp: Path, w: int, h: int):
+        """(write(i, float32 RGB), close()): ProRes 4444 for a video, else one frame per source
+        frame (EXR stays EXR, the rest becomes 16-bit PNG)."""
         if kind == "video":
-            probe = json.loads(subprocess.run(
+            st = json.loads(subprocess.run(
                 ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                 "stream=width,height,r_frame_rate", "-of", "json", str(srcp)],
+                 "stream=r_frame_rate,color_space,color_primaries,color_transfer", "-of", "json", str(srcp)],
                 capture_output=True, text=True).stdout)["streams"][0]
-            w, h = int(probe["width"]), int(probe["height"])
-            rate = probe.get("r_frame_rate", "24/1")
-            dec = subprocess.Popen(
-                ["ffmpeg", "-v", "error", "-i", str(srcp), "-fps_mode", "passthrough",
-                 "-f", "rawvideo", "-pix_fmt", "rgb48le", "pipe:1"], stdout=subprocess.PIPE)
+            # Keep the source's colour tags: untagged HD would be read back with the wrong matrix.
+            tags = []
+            matrix = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601",
+                      "bt2020nc": "bt2020"}.get(st.get("color_space"))
+            if matrix:
+                keep = "".join(f":{opt}={st[key]}" for opt, key in (("color_primaries", "color_primaries"),
+                                                                    ("color_trc", "color_transfer"))
+                               if st.get(key, "unknown") != "unknown")
+                tags = ["-vf", f"scale=out_color_matrix={matrix}:out_range=tv,format=yuv444p10le,"
+                               f"setparams=colorspace={st['color_space']}{keep}"]
             outp.parent.mkdir(parents=True, exist_ok=True)
             enc = subprocess.Popen(
                 ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
-                 "-s", f"{w}x{h}", "-framerate", rate, "-i", "pipe:0",
+                 "-s", f"{w}x{h}", "-framerate", st.get("r_frame_rate", "24/1"), "-i", "pipe:0", *tags,
                  "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuv444p10le",
                  str(outp)], stdin=subprocess.PIPE)
-            frame_bytes = w * h * 3 * 2
-
-            def frames():
-                while True:
-                    buf = dec.stdout.read(frame_bytes)
-                    if len(buf) < frame_bytes:
-                        return
-                    yield np.frombuffer(buf, np.uint16).reshape(h, w, 3).astype(np.float32) / 65535
 
             def write(i, img):
                 enc.stdin.write((np.clip(img, 0, 1) * 65535).round().astype(np.uint16).tobytes())
-        else:
-            exts = {".exr", ".png", ".jpg", ".jpeg"}
-            srcs = sorted(p for p in srcp.iterdir() if p.suffix.lower() in exts)
-            if outp.exists():
-                for old in outp.iterdir():
-                    old.unlink()
-            outp.mkdir(parents=True, exist_ok=True)
-            first = cv2.imread(str(srcs[0]), cv2.IMREAD_UNCHANGED)
-            h, w = first.shape[:2]
 
-            def frames():
-                for p in srcs:
-                    raw = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
-                    img = raw[..., :3][..., ::-1].astype(np.float32)
-                    if raw.dtype == np.uint8:
-                        img /= 255
-                    elif raw.dtype == np.uint16:
-                        img /= 65535
-                    yield img
+            def close():
+                enc.stdin.close()
+                if enc.wait() != 0:
+                    raise RuntimeError(f"ffmpeg failed writing {outp.name}")
+            return write, close
+        exts = {".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}  # as _source_frames reads them
+        srcs = sorted(p for p in srcp.iterdir() if p.suffix.lower() in exts)
+        if outp.exists():
+            for old in outp.iterdir():
+                old.unlink()
+        outp.mkdir(parents=True, exist_ok=True)
 
-            def write(i, img):
-                p = srcs[i]
-                bgr = np.ascontiguousarray(img[..., ::-1])
-                if p.suffix.lower() == ".exr":
-                    cv2.imwrite(str(outp / p.name), bgr.astype(np.float32))
-                else:
-                    cv2.imwrite(str(outp / (p.stem + ".png")),
-                                (np.clip(bgr, 0, 1) * 65535).round().astype(np.uint16))
+        def write(i, img):
+            p = srcs[i]
+            bgr = np.ascontiguousarray(img[..., ::-1])
+            if p.suffix.lower() == ".exr":
+                cv2.imwrite(str(outp / p.name), bgr.astype(np.float32))
+            else:
+                cv2.imwrite(str(outp / (p.stem + ".png")),
+                            (np.clip(bgr, 0, 1) * 65535).round().astype(np.uint16))
+        return write, lambda: None
+
+    def garbage(self, masks_dir, src, kind, out, margin, feather, screen, fps, linear):
+        files = self._mask_files(masks_dir)
+        srcp, outp = Path(src), Path(out)
+        w, h, frames = self._source_frames(srcp, kind)
+        write, close = self._clip_writer(srcp, kind, outp, w, h)
 
         used = screen
         count = 0
-        for i, img in enumerate(frames()):
+        for i, img in enumerate(frames):
             f = files[min(i, len(files) - 1)]
             keep = self._shape(cv2.imread(str(f), cv2.IMREAD_GRAYSCALE), (w, h), margin, feather)
             fill, used = self._screen_fill(img, keep, screen if screen != "auto" or i == 0 else used)
@@ -319,15 +329,74 @@ class Roto:
             count += 1
             if i % 5 == 0:
                 reply(progress=i + 1, total=len(files))
-        if kind == "video":
-            dec.stdout.close()
-            dec.wait()
-            enc.stdin.close()
-            if enc.wait() != 0:
-                raise RuntimeError("ffmpeg failed writing the garbage-matted clip")
+        close()
         if count != len(files):
             print(f"[roto] note: source has {count} frames, masks {len(files)}", flush=True)
         return {"out": str(outp), "screen": used, "frames": count}
+
+    # ------------------------------------------------------------ object removal
+
+    def remove(self, masks_dir, src, kind, out, grow, lines, code_dir, linear=False):
+        """Paint the tracked objects out with ProPainterX. The model works at `lines` lines;
+        only the painted area is replaced, every other pixel is the source's own."""
+        # shortcut: the whole clip is in RAM at working size (about 20 MB a frame at 720 lines),
+        # split it into overlapping chunks when clips of a few thousand frames are needed.
+        files = self._mask_files(masks_dir)
+        srcp, outp, code = Path(src), Path(out), Path(code_dir)
+        w, h, frames = self._source_frames(srcp, kind)
+        k = min(1.0, lines / min(w, h))
+        small = (max(int(w * k) // 8 * 8, 8), max(int(h * k) // 8 * 8, 8))  # the model needs /8
+
+        def prob(i):
+            return cv2.imread(str(files[min(i, len(files) - 1)]), cv2.IMREAD_GRAYSCALE)
+
+        clip, masks = [], []
+        for i, img in enumerate(frames):
+            img = np.clip(img, 0, 1)
+            if linear:
+                img = _to_srgb(img)
+            clip.append((cv2.resize(img, small, interpolation=cv2.INTER_AREA) * 255).round().astype(np.uint8))
+            m = (self._shape(prob(i), (w, h), grow, 0) >= 0.5).astype(np.uint8) * 255
+            masks.append((cv2.resize(m, small, interpolation=cv2.INTER_AREA) > 0).astype(np.uint8) * 255)
+            if i % 5 == 0:
+                reply(progress=i + 1, total=len(files))
+        if len(clip) != len(files):
+            raise ValueError(f"the clip has {len(clip)} frames but {len(files)} were tracked: "
+                             "press Reload clip and track again")
+        if not any(m.any() for m in masks):
+            raise ValueError("the tracked shape is empty on every frame")
+
+        sys.path.insert(0, str(code / "propainterx"))
+        from propainterx_pipeline import ProPainterXPipeline
+        weights = code / "weights"
+        pipe = ProPainterXPipeline(torch.device(self.device), str(weights / "ProPainter.pth"),
+                                   str(weights / "recurrent_flow_completion.pth"), str(weights / "memfof"))
+        pipe.load()
+        # The model also repaints 4 of its own pixels around the mask: fade out inside that rim.
+        rim = max(2, round(4 * h / small[1]))
+        _, _, frames = self._source_frames(srcp, kind)
+        write, close = self._clip_writer(srcp, kind, outp, w, h)
+
+        def frame_done(i, painted):  # called once per frame, in order
+            img = next(frames)
+            new = cv2.resize(painted, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32) / 255
+            if linear:
+                new = _to_linear(new)
+            a = self._shape(prob(i), (w, h), grow + rim, rim * 2 / 3)[..., None]
+            write(i, np.where(a > 0, img * (1 - a) + new * a, img))
+
+        stage = [""]
+
+        def progress(n, count, label, done, total):
+            if label != stage[0]:
+                stage[0] = label
+                print(f"[remove] {n + 1}/{count} {label}", flush=True)
+            reply(progress=done, total=total)
+
+        pipe.run(clip, masks, on_progress=progress, on_frame_done=frame_done)
+        frames.close()
+        close()
+        return {"out": str(outp), "frames": len(clip)}
 
     # ------------------------------------------------------------ Roto: soft edges / export
 

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from .key_tab import KeyTab
+from .remove_tab import RemoveTab
 from .roto_tab import RotoTab
 from .settings import AppSettings
 from .plat import APP_ROOT, BACKEND, IS_MAC, fix_path, mac_hardware
@@ -111,11 +112,13 @@ class MainWindow(QMainWindow):
         self.key = KeyTab(self.s)
         self.hint = RotoTab(self.s, self.key)              # helper matte for CorridorKey's Hint input
         self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
+        self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
         self.tabs.addTab(self.key, "Key")
         self.tabs.addTab(self.hint, "Hint")
         self.tabs.addTab(self.roto, "Roto")
+        self.tabs.addTab(self.remove, "Remove")
         self.tabs.addTab(self.setup, "Setup")
-        for t in (self.hint, self.roto):
+        for t in (self.hint, self.roto, self.remove):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
         self.hint.applied.connect(self.key.job_updated)
@@ -147,7 +150,8 @@ class MainWindow(QMainWindow):
     def report_bug(self):
         from .bugreport import BugReportDialog
         logs = {"setup": self.setup.log.toPlainText(), "key": self.key.log.toPlainText(),
-                "hint": self.hint.log.toPlainText(), "roto": self.roto.log.toPlainText()}
+                "hint": self.hint.log.toPlainText(), "roto": self.roto.log.toPlainText(),
+                "remove": self.remove.log.toPlainText()}
         BugReportDialog(self.s, logs, self).exec()
 
     def _update_engine_lbl(self):
@@ -162,7 +166,7 @@ class MainWindow(QMainWindow):
             self.setup.check_all()  # slower import checks run in the background
         if self.tabs.currentWidget() is self.key:
             self.key.refresh_engine()
-        if self.tabs.currentWidget() in (self.hint, self.roto):
+        if self.tabs.currentWidget() in (self.hint, self.roto, self.remove):
             self.tabs.currentWidget().refresh_clips()
 
     def closeEvent(self, e):
@@ -181,6 +185,7 @@ class MainWindow(QMainWindow):
         self.key.preview.cleanup()
         self.hint.shutdown()
         self.roto.shutdown()
+        self.remove.shutdown()
         e.accept()
 
 
