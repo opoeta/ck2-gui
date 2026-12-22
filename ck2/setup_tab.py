@@ -16,16 +16,17 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from . import gpu
 from . import jobs
 from . import tools
-from .plat import (APPLE_GPU_WRAPPER, BACKEND, IS_MAC, IS_WIN, MAC_ENGINES, MAC_UI, apple_silicon,
+from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC_ENGINES, MAC_UI, apple_silicon,
                    install_launcher)
 from .plugins_panel import PluginsPanel
 from .roto_models import RotoModelsPanel
 from .procs import Cmd, CommandRunner, LogView
 from .settings import AppSettings
 
-NEED_GB = {"cuda": 12, "mps": 10, "mlx": 8}
+NEED_GB = {"mlx": 8, "mps": 10}  # the others: 12
 
 STATUS_STYLE = {
     "unknown":  ("•  not checked", "#9a9a9a"),
@@ -98,13 +99,6 @@ class SetupTab(QWidget):
         lin = {s.key: s for s in self._cuda_steps()}
         wrap = str(APPLE_GPU_WRAPPER)
 
-        def torch_check():
-            if not self.py.exists():
-                return None
-            return Cmd([str(self.py), "-c",
-                        "import sys, torch; sys.exit(0 if torch.__version__.startswith"
-                        "('2.9.1') and torch.backends.mps.is_available() else 1)"], quiet=True)
-
         def verify_install():
             d = self.s.temp_dir / "verify"
             if d.exists():
@@ -131,11 +125,7 @@ class SetupTab(QWidget):
             mac["system"],
             lin["engine"],
             mac["venv"],
-            Step("torch", "PyTorch 2.9.1 for macOS",
-                 "The macOS build includes Apple GPU (MPS) support. ~1 GB download.",
-                 lambda: [Cmd([tools.uv(), "pip", "install", "--python", str(self.py),
-                               *jobs.TORCH_PINS])],
-                 check_cmd=torch_check),
+            lin["torch"],
             lin["reqs"],
             lin["weights"],
             Step("verify", "Verify: key 8 frames of 1080p",
@@ -145,15 +135,15 @@ class SetupTab(QWidget):
         ]
 
     def _cuda_steps(self) -> list[Step]:
-        """NVIDIA on Linux (any distro) and Windows. Needs no package manager:
+        """NVIDIA, AMD and Intel on Linux (any distro) and Windows. Needs no package manager:
         uv and ffmpeg are downloaded into the app's own tools folder."""
         def tools_ok():
             return bool(tools.find_tool("uv") and tools.find_tool("ffmpeg"))
 
         def tools_install():
-            if not shutil.which("nvidia-smi"):
+            if GPU.startswith("nvidia") and not shutil.which("nvidia-smi"):
                 self.log.line("[warn] nvidia-smi not found: the NVIDIA driver "
-                              "doesn't look installed. CorridorKey needs an NVIDIA GPU + driver.")
+                              "doesn't look installed.")
             return [Cmd(tools.self_cmd("fetch-tools"))]
 
         def clone():
@@ -178,9 +168,7 @@ class SetupTab(QWidget):
         def torch_check():
             if not self.py.exists():
                 return None
-            return Cmd([str(self.py), "-c",
-                        "import sys, torch; sys.exit(0 if torch.__version__.startswith"
-                        "('2.9.1') and torch.version.cuda else 1)"], quiet=True)
+            return Cmd([str(self.py), "-c", gpu.torch_check(GPU)], quiet=True)
 
         def reqs_check():
             if not self.py.exists():
@@ -198,13 +186,17 @@ class SetupTab(QWidget):
                         cwd=self.engine, env=env)]
 
         def verify_install():
+            if WRAPPED:
+                env = {"CK2_GPU_DEVICE": BACKEND}
+                run = [str(self.py), str(APPLE_GPU_WRAPPER), str(self.engine)]
+                return [Cmd([*run, "probe"], cwd=self.engine, env=env),
+                        Cmd([*run, "smoke", "--load_model"], cwd=self.engine, env=env)]
             probe = (
                 "import torch\n"
                 "assert torch.cuda.is_available(), 'CUDA is not available to torch'\n"
                 "p = torch.cuda.get_device_properties(0)\n"
-                "print(f'torch {torch.__version__}  CUDA {torch.version.cuda}')\n"
-                "print(f'GPU: {p.name}  VRAM: {p.total_memory/2**30:.1f} GB  "
-                "sm_{p.major}{p.minor}')\n"
+                "print(f'torch {torch.__version__}  CUDA {torch.version.cuda}  ROCm {torch.version.hip}')\n"
+                "print(f'GPU: {p.name}  VRAM: {p.total_memory/2**30:.1f} GB')\n"
                 "x = torch.randn(1024, 1024, device='cuda'); print('matmul ok:', "
                 "float((x @ x).abs().mean()) > 0)\n"
             )
@@ -225,10 +217,11 @@ class SetupTab(QWidget):
                  lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", jobs.PYTHON_VERSION,
                                "venv"], cwd=self.engine)],
                  check_cmd=venv_check),
-            Step("torch", "PyTorch 2.9.1 (CUDA 12.8)",
-                 "The version CorridorKey 2.0 was tested with. ~3 GB download.",
+            Step("torch", f"PyTorch {gpu.GPUS[GPU][1]} – {gpu.GPUS[GPU][0]}",
+                 "The newest build for your graphics card. Up to 3 GB download.",
                  lambda: [Cmd([tools.uv(), "pip", "install", "--python", str(self.py),
-                               *jobs.TORCH_PINS, "--index-url", jobs.TORCH_INDEX])],
+                               *gpu.torch_install(GPU)]),
+                          Cmd(tools.self_cmd("install-compat", str(self.py)))],
                  check_cmd=torch_check),
             Step("reqs", "Python requirements",
                  "transformers, timm, opencv, utils3d … from requirements.txt.",
@@ -241,7 +234,7 @@ class SetupTab(QWidget):
                  weights_install,
                  check_fn=lambda: not jobs.missing_weights(self.engine)),
             Step("verify", "Verify GPU + model",
-                 "Runs a CUDA test and loads the full model once.",
+                 "Runs a GPU test and loads the full model once.",
                  verify_install, recheck=False),
         ]
 
@@ -382,6 +375,15 @@ class SetupTab(QWidget):
             self.engine_combo.currentIndexChanged.connect(self._mac_engine_changed)
             form.addRow("Mac engine:", self.engine_combo)
 
+        if not IS_MAC:
+            self.gpu_combo = QComboBox()
+            self.gpu_combo.addItem(f"Automatic ({gpu.GPUS[gpu.detect()][0]})", "auto")
+            for key in gpu.choices():
+                self.gpu_combo.addItem(gpu.GPUS[key][0], key)
+            self.gpu_combo.setCurrentIndex(max(0, self.gpu_combo.findData(self.s.get("gpu", "auto"))))
+            self.gpu_combo.currentIndexChanged.connect(self._gpu_changed)
+            form.addRow("Graphics card:", self.gpu_combo)
+
         if BACKEND == "mlx":
             self.prec_combo = QComboBox()
             for key, text in jobs.MLX_PRECISION_TEXT.items():
@@ -503,7 +505,7 @@ class SetupTab(QWidget):
         color = "#ff6b6b" if warn else "#9a9a9a"
         self.space_label.setText(
             f"<span style='color:{color}'>Free space there: {free:.0f} GB "
-            f"(full install needs about {NEED_GB[BACKEND]} GB)</span>")
+            f"(full install needs about {NEED_GB.get(BACKEND, 12)} GB)</span>")
 
     # ------------------------------------------------------------ actions
 
@@ -512,13 +514,21 @@ class SetupTab(QWidget):
         if new == BACKEND:
             return
         self.s.set("mac_engine", new)
-        r = QMessageBox.question(
-            self, "Switch engine",
+        self._offer_restart(
+            "Switch engine",
             "The app needs to restart to switch engines. Each engine installs into its "
             "own folder, so nothing already installed is removed.\n\nRestart now?")
-        if r == QMessageBox.StandardButton.Yes:
+
+    def _offer_restart(self, title: str, text: str):
+        if QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes:
             QProcess.startDetached(sys.executable, sys.argv)
             QApplication.quit()
+
+    def _gpu_changed(self):
+        self.s.set("gpu", self.gpu_combo.currentData())
+        self._offer_restart("Switch graphics card",
+                            "The app needs to restart to use the other graphics card. Then run the "
+                            "PyTorch step again: each card has its own build.\n\nRestart now?")
 
     def _precision_changed(self):
         self.s.precision = self.prec_combo.currentData()
@@ -716,8 +726,8 @@ class SetupTab(QWidget):
                        else "Paste the [apple-gpu] lines and the last error into the chat. "
                        "If an op is 'not implemented for MPS', PyTorch should fall back to the "
                        "CPU automatically; a crash there is what we need to see." if BACKEND == "mps"
-                       else "If CUDA isn't available, check `nvidia-smi` works in a terminal "
-                       "and the NVIDIA driver is up to date."),
+                       else "Check that the graphics driver is up to date and that the right card is chosen "
+                       "above."),
             "pkgs": "Check your internet connection and free disk space, then run again.",
         }
         if st.key in hints:

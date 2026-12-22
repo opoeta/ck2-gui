@@ -339,6 +339,9 @@ def run_task(args: list[str]) -> int:
         elif name == "fetch-removal":
             from . import removal
             removal.install(Path(rest[0]))
+        elif name == "install-compat":
+            from . import gpu
+            gpu.install_compat(Path(rest[0]))
         elif name == "fix-reqs":
             print("Wrote", requirements_without_git(Path(rest[0])))
         elif name == "plugin":

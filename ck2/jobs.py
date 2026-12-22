@@ -22,8 +22,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_URL = "https://github.com/nikopueringer/CorridorKey2.0"
-TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
-TORCH_PINS = ["torch==2.9.1", "torchvision==0.24.1"]
 PYTHON_VERSION = "3.12"
 
 MLX_REPO_URL = "https://github.com/peterteravskis/corridorkey-v2-mlx"

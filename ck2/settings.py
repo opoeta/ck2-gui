@@ -11,6 +11,9 @@ from PySide6.QtCore import QSettings
 from . import jobs
 from .plat import BACKEND, IS_MAC, IS_WIN
 
+# One engine folder for every card on Windows / Linux; only the PyTorch build in it differs.
+ENGINE_KEY = "cuda" if BACKEND in ("xpu", "cpu") else BACKEND
+
 if BACKEND == "mlx":
     DEFAULT_ENGINE = Path.home() / "apps" / "CorridorKey-MLX"
 elif IS_WIN:
@@ -60,13 +63,13 @@ class AppSettings:
     # Engine folder is remembered per backend so the two never mix.
     @property
     def engine_dir(self) -> Path:
-        legacy = self.get("engine_dir", str(DEFAULT_ENGINE)) if BACKEND == "cuda" \
+        legacy = self.get("engine_dir", str(DEFAULT_ENGINE)) if ENGINE_KEY == "cuda" \
             else str(DEFAULT_ENGINE)  # pre-Mac versions used "engine_dir"
-        return Path(self.get(f"engine_dir_{BACKEND}", legacy)).expanduser()
+        return Path(self.get(f"engine_dir_{ENGINE_KEY}", legacy)).expanduser()
 
     @engine_dir.setter
     def engine_dir(self, p):
-        self.set(f"engine_dir_{BACKEND}", str(Path(p).expanduser()))
+        self.set(f"engine_dir_{ENGINE_KEY}", str(Path(p).expanduser()))
 
     @property
     def temp_dir(self) -> Path:

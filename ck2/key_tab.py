@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from . import jobs
 from .jobs import Job, RunSettings
 from .preview import PreviewPane
-from .plat import APPLE_GPU_WRAPPER, BACKEND, notify
+from .plat import APPLE_GPU_WRAPPER, BACKEND, WRAPPED, notify
 from .procs import Cmd, CommandRunner, LogView
 from .settings import AppSettings
 
@@ -322,9 +322,9 @@ class KeyTab(QWidget):
             g.setTitle("Engine (Apple Silicon)")
             for wdg in (self.mem_auto, self.mem_manual, self.window, self.low_vram):
                 f.setRowVisible(wdg, False)
-        if MLX or MPS:  # one memory pool on a Mac: nothing to switch
+        if MLX or WRAPPED:  # one memory pool on a Mac; Intel has no such switch
             f.setRowVisible(self.shared_vram, False)
-        else:
+        if not MLX:
             for wdg in (self.model_lbl, self.mlx_window, self.mlx_fit):
                 f.setRowVisible(wdg, False)
         sl.addWidget(g)
@@ -506,7 +506,7 @@ class KeyTab(QWidget):
             auto_memory=self.mem_auto.isChecked(),
             hann_chunk=chunk, hann_stride=stride,
             low_vram=self.low_vram.isChecked(),
-            shared_vram=self.shared_vram.isChecked() or MLX or MPS,
+            shared_vram=self.shared_vram.isChecked() or MLX or WRAPPED,
             num_frames=-1 if self.whole.isChecked() else self.nframes.value(),
             start_mode=self.start_mode.currentData(),
             out_parent=Path(parent).expanduser() if (self.out_custom.isChecked() and parent)
@@ -795,9 +795,10 @@ class KeyTab(QWidget):
         self.log.line(f"Keying {j.name}  →  {out}")
         self._linebuf = ""
         env = {"TMPDIR": str(s.temp_dir), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
-        if not (MPS or MLX):
+        if not (WRAPPED or MLX):
             env.update(jobs.vram_env(s.shared_vram, s.temp_dir / "ck2_vram_hook"))
-        if MPS:
+        if WRAPPED:
+            env["CK2_GPU_DEVICE"] = BACKEND
             args = jobs.build_args(j, s, eng)[1:]  # drop infer.py; the wrapper runs it
             env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
             self.runner.run([Cmd([py, str(APPLE_GPU_WRAPPER), str(eng), "infer", *args],
@@ -877,8 +878,8 @@ class KeyTab(QWidget):
             self.log.line("hint: ran out of memory. Pick FP16 or 8-bit in Setup and/or a "
                           "single-frame window." if MLX else
                           "hint: ran out of memory. Set Memory to Manual with a smaller window "
-                          "(e.g. 8/4) and Low-memory mode, and close other heavy apps." if MPS else
-                          "hint: CUDA ran out of memory. Close other GPU apps, or set "
+                          "(e.g. 8/4) and Low-memory mode, and close other heavy apps." if WRAPPED else
+                          "hint: the GPU ran out of memory. Close other GPU apps, or set "
                           "GPU memory to Manual with a smaller window + Low-VRAM mode.")
 
     def _on_job_finished(self, ok: bool):
@@ -909,7 +910,7 @@ class KeyTab(QWidget):
         Low-VRAM mode and a smaller window. True if it was queued again."""
         s = self._cur_settings
         if ok or j is None or self._stop_all or not self._oom or s is None or s.shared_vram \
-                or MLX or MPS or id(j) in self._retried:
+                or MLX or WRAPPED or id(j) in self._retried:
             return False
         used = self._used_chunk or (None if s.auto_memory else s.hann_chunk)
         if used == 1:

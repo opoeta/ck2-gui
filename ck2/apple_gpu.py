@@ -13,7 +13,7 @@ Usage (run with the engine's venv python):
     python apple_gpu.py <engine_dir> probe
 
 Env:
-    CK2_GPU_DEVICE        mps (default) | cpu (testing on non-Macs)
+    CK2_GPU_DEVICE        mps (default) | xpu (Intel GPUs) | cpu
     CK2_MPS_BUDGET_SCALE  share of macOS's recommended GPU memory the auto
                           window picker may plan for (default 0.6; MPS needs
                           more headroom than the CUDA-calibrated estimates)
@@ -37,8 +37,12 @@ GiB = 2 ** 30
 
 
 def _mps_ok() -> tuple[bool, str]:
+    if DEV == "xpu":
+        if not torch.xpu.is_available():
+            return False, "PyTorch can't use the Intel GPU: update the Intel graphics driver."
+        return True, f"Intel GPU {torch.xpu.get_device_name(0)}"
     if DEV != "mps":
-        return True, f"test device {DEV}"
+        return True, f"running on {DEV}"
     if not torch.backends.mps.is_available():
         why = ("this PyTorch build has no MPS support" if not torch.backends.mps.is_built()
                else "macOS doesn't expose the Apple GPU to PyTorch here")
@@ -52,10 +56,14 @@ def _mps_ok() -> tuple[bool, str]:
 def _budget_bytes() -> int:
     if DEV == "mps":
         return int(torch.mps.recommended_max_memory() * BUDGET_SCALE)
+    if DEV == "xpu":
+        return int(torch.xpu.get_device_properties(0).total_memory * 0.85)
     return 16 * GiB
 
 
 def _used_bytes() -> int:
+    if DEV == "xpu":
+        return torch.xpu.memory_reserved()
     return torch.mps.driver_allocated_memory() if DEV == "mps" else 0
 
 
@@ -69,6 +77,9 @@ def patch_torch():
     if DEV == "mps":
         cuda.empty_cache = torch.mps.empty_cache
         cuda.synchronize = lambda *a, **k: torch.mps.synchronize()
+    elif DEV == "xpu":
+        cuda.empty_cache = torch.xpu.empty_cache
+        cuda.synchronize = lambda *a, **k: torch.xpu.synchronize()
     else:
         cuda.empty_cache = lambda: None
         cuda.synchronize = lambda *a, **k: None

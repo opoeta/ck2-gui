@@ -12,16 +12,17 @@ import sys
 
 from PySide6.QtCore import QProcess
 
-from . import tools
+from . import gpu, tools
 from .tools import FROZEN, IS_LINUX, IS_MAC, IS_WIN
 
 APP_ROOT = tools.resource_root()
 
-# "cuda" = official CorridorKey2.0 engine on NVIDIA (Linux, Windows)
+# "cuda" = official CorridorKey2.0 engine on NVIDIA, or AMD: ROCm answers as CUDA (Linux, Windows)
+# "xpu", "cpu" = official engine on Intel Arc / the processor, through apple_gpu.py too
 # "mps"  = official CorridorKey2.0 engine on the Apple GPU via apple_gpu.py
 #          (any resolution; the default on Macs)
 # "mlx"  = community MLX port (Apple Silicon; faster, ≈1280×720 / 1536×1024 only)
-# CK2_BACKEND=cuda|mps|mlx overrides (used for testing other UIs on any OS).
+# CK2_BACKEND=cuda|xpu|cpu|mps|mlx overrides (used for testing other UIs on any OS).
 MAC_ENGINES = {"mps": "Official engine on Apple GPU – any resolution (recommended)",
                "mlx": "MLX port – faster, but max ≈1536×1024 (1080p+ is scaled down)"}
 
@@ -32,7 +33,14 @@ def _mac_engine() -> str:
     return v if v in MAC_ENGINES else "mps"
 
 
-BACKEND = os.environ.get("CK2_BACKEND") or (_mac_engine() if IS_MAC else "cuda")
+def _gpu() -> str:
+    from PySide6.QtCore import QSettings
+    return gpu.detect(str(QSettings("ck2-gui", "ck2-gui").value("gpu", "auto")))
+
+
+GPU = _gpu()  # a key of gpu.GPUS
+BACKEND = os.environ.get("CK2_BACKEND") or (_mac_engine() if IS_MAC else gpu.GPUS[GPU][4])
+WRAPPED = BACKEND in ("mps", "xpu", "cpu")  # the engine runs through apple_gpu.py
 MAC_UI = IS_MAC or BACKEND in MAC_ENGINES   # Homebrew setup, engine picker
 APPLE_GPU_WRAPPER = APP_ROOT / "ck2" / "apple_gpu.py"
 

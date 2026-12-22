@@ -15,7 +15,8 @@ from .key_tab import KeyTab
 from .remove_tab import RemoveTab
 from .roto_tab import RotoTab
 from .settings import AppSettings
-from .plat import APP_ROOT, BACKEND, IS_MAC, fix_path, mac_hardware
+from .gpu import GPUS
+from .plat import APP_ROOT, BACKEND, GPU, IS_MAC, fix_path, mac_hardware
 from .setup_tab import SetupTab
 
 ACCENT = "#46b46e"
@@ -156,7 +157,7 @@ class MainWindow(QMainWindow):
 
     def _update_engine_lbl(self):
         prob = self.s.problem()
-        kind = {"mlx": "MLX", "mps": "Apple GPU", "cuda": "CUDA"}[BACKEND]
+        kind = {"mlx": "MLX", "mps": "Apple GPU"}.get(BACKEND) or GPUS[GPU][0]
         self.engine_lbl.setText(f"{kind} engine: {self.s.engine_dir}  ·  "
                                 + ("ready" if not prob else prob.lower()))
 
