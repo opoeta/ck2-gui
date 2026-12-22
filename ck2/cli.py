@@ -1,0 +1,234 @@
+"""Command line for other programs (Lastro, the Nuke / Flame / Adobe plugins, scripts).
+
+    ck2-task --cli info
+    ck2-task --cli key    --input CLIP --output_dir DIR [--outputs alpha fg cutout checker] ...
+    ck2-task --cli remove --input CLIP --masks DIR --output FILE ...
+    ck2-task --cli train | apply | export ...      (TuNet, see tunet_jobs.py)
+
+stdout carries one JSON object per line, nothing else:
+    {"event": "log", "text": ...}
+    {"event": "progress", "done": 3, "total": 10}      total 0 = unknown
+    {"event": "done", "outputs": {"alpha": "...", ...}}
+    {"event": "error", "message": ...}
+Exit code: 0 done, 1 failed, 2 wrong arguments, 3 cancelled. To cancel, write "cancel" and a
+newline to stdin. See docs/CLI.md. ~/.ck2-gui/cli.json tells other programs how to start it."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from . import __version__, jobs, tools
+
+CONTRACT = 1  # raised only when something here stops working the old way
+
+
+def say(event: str, **kw):
+    sys.stdout.write(json.dumps({"event": event, **kw}) + "\n")
+    sys.stdout.flush()
+
+
+class Failed(Exception):
+    pass
+
+
+class Runner:
+    """Runs programs one after another, forwards their output, stops them on "cancel"."""
+
+    def __init__(self):
+        self.proc, self.cancelled = None, False
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self):
+        for line in sys.stdin or ():
+            if line.strip() == "cancel":
+                self.cancelled = True
+                self._kill()
+                return
+
+    def _kill(self):
+        p = self.proc
+        if p is None or p.poll() is not None:
+            return
+        if os.name == "nt":  # with its children (ffmpeg)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            os.killpg(p.pid, signal.SIGTERM)
+
+    def run(self, argv, cwd=None, env=None, on_line=lambda line: None, send: str | None = None):
+        if self.cancelled:
+            return
+        p = self.proc = subprocess.Popen(
+            [str(a) for a in argv], cwd=cwd, env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if self.cancelled:
+            self._kill()
+        try:
+            if send is not None:
+                p.stdin.write(send)
+            p.stdin.close()
+        except OSError:
+            pass  # it already ended; the exit code says why
+        for line in p.stdout:  # "\r" progress bars arrive as lines too
+            line = line.rstrip()
+            if line and on_line(line) is None:
+                say("log", text=line)
+        if p.wait() and not self.cancelled:
+            raise Failed(f"{Path(argv[0]).name} ended with code {p.returncode}, see the log lines")
+
+
+def _engine():
+    from .plat import BACKEND
+    from .settings import AppSettings
+    s = AppSettings()
+    why = s.problem()
+    if BACKEND == "mlx":
+        why = "the command line needs the official engine: Setup → Mac engine"
+    if why:
+        raise Failed(f"CorridorKey isn't ready: {why}. Open the app's Setup tab.")
+    return s
+
+
+def info(a, run):
+    from . import removal
+    from .gpu import GPUS
+    from .plat import BACKEND, GPU
+    from .settings import AppSettings
+    s = AppSettings()
+    say("done", outputs={}, contract=CONTRACT, version=__version__, gpu=GPUS[GPU][0], backend=BACKEND,
+        engine=str(s.engine_dir), problem=s.problem(),
+        kits={k: removal.installed(s.engine_dir, k) for k in removal.KITS})
+
+
+def key(a, run):
+    s = _engine()
+    found = jobs.jobs_from_paths([a.input])
+    if len(found) != 1:
+        raise Failed(f"{a.input} isn't one clip (a video file or a folder of frames)")
+    job = found[0]
+    if a.hint_first or a.hint_video:
+        job.hint_mode, job.hint_path = ("first", a.hint_first) if a.hint_first else ("video", a.hint_video)
+    job.out_dir = a.output_dir.resolve()
+    job.out_dir.mkdir(parents=True, exist_ok=True)
+    s.temp_dir.mkdir(parents=True, exist_ok=True)
+    rs = jobs.RunSettings(temp_dir=s.temp_dir, outputs=a.outputs, output_format=a.format,
+                          despill=a.despill, frame_fps=a.fps, frame_linear=a.linear, low_vram=a.low_vram,
+                          auto_memory=not a.low_vram, num_frames=a.frames)
+    argv, env = jobs.key_cmd(job, rs, s.engine_dir)
+
+    def line(t):
+        m = jobs.WINDOW_RE.search(t)
+        if m:
+            say("progress", done=int(m[1]), total=int(m[2]))
+            return True
+    run.run(argv, s.engine_dir, env, line)
+    made = jobs.expected_outputs(job, rs)
+    return {k: str(made[k]) for k in a.outputs if made[k].exists()}
+
+
+def remove(a, run):
+    from . import removal
+    s = _engine()
+    if not removal.installed(s.engine_dir, a.method):
+        raise Failed(f"{removal.KITS[a.method]['name']} isn't installed: open the app's Remove tab")
+    kind = "frames" if a.input.is_dir() else "video"
+    out = a.output.resolve()
+    if out.exists():
+        raise Failed(f"{out} already exists")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    cmd = {"cmd": "remove", "masks_dir": str(a.masks.resolve()), "src": str(a.input.resolve()), "kind": kind,
+           "out": str(out), "grow": a.grow, "lines": a.lines, "method": a.method, "linear": a.linear,
+           "code_dir": str(removal.removal_dir(s.engine_dir))}
+    failed = []
+
+    def line(t):
+        if not t.startswith("@@"):
+            return None
+        m = json.loads(t[2:])
+        if "progress" in m:
+            say("progress", done=m["progress"], total=m["total"])
+        elif m.get("ok") is False:
+            failed.append(m["error"])
+        return True
+    run.run([jobs.venv_python(s.engine_dir), tools.resource_root() / "ck2" / "roto_worker.py"],
+            s.engine_dir, {}, line, send=json.dumps(cmd) + "\n")
+    if failed:
+        raise Failed(failed[0])
+    return {"clean": str(out)}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ck2-task --cli", description="CorridorKey for other programs")
+    sub = p.add_subparsers(dest="what", required=True)
+    sub.add_parser("info", help="versions, graphics card, what is installed").set_defaults(fn=info)
+
+    k = sub.add_parser("key", help="key a green / blue screen clip")
+    k.add_argument("--input", type=Path, required=True, help="video file or folder of frames")
+    k.add_argument("--output_dir", type=Path, required=True)
+    k.add_argument("--outputs", nargs="+", choices=jobs.ALL_OUTPUTS, default=["alpha", "fg"])
+    k.add_argument("--format", choices=("video", "exr"), default="video")
+    k.add_argument("--hint_first", type=Path, help="matte of the first frame")
+    k.add_argument("--hint_video", type=Path, help="matte of the whole clip")
+    k.add_argument("--despill", type=float, default=0.5)
+    k.add_argument("--fps", type=float, default=24, help="for folders of frames")
+    k.add_argument("--linear", action="store_true", help="the frames are scene-linear")
+    k.add_argument("--low_vram", action="store_true")
+    k.add_argument("--frames", type=int, default=-1, help="only the first N frames")
+    k.set_defaults(fn=key)
+
+    r = sub.add_parser("remove", help="paint an object out")
+    r.add_argument("--input", type=Path, required=True, help="video file or folder of frames")
+    r.add_argument("--masks", type=Path, required=True, help="folder with one PNG mask per frame, white = erase")
+    r.add_argument("--output", type=Path, required=True, help=".mov for a video, a folder for frames")
+    r.add_argument("--method", choices=("propainter", "minimax"), default="propainter")
+    r.add_argument("--lines", type=int, default=480)
+    r.add_argument("--grow", type=int, default=8)
+    r.add_argument("--linear", action="store_true")
+    r.set_defaults(fn=remove)
+    return p
+
+
+def main(argv: list[str]) -> int:
+    for f in (sys.stdout, sys.stdin):
+        if f is not None:
+            f.reconfigure(encoding="utf-8")
+    tools.fix_path()
+    a = parser().parse_args(argv)
+    run = Runner()
+    try:
+        outputs = a.fn(a, run)
+        if run.cancelled:
+            say("error", message="cancelled")
+            return 3
+        if outputs is not None:
+            say("done", outputs=outputs)
+        return 0
+    except Failed as e:
+        say("error", message=str(e))
+        return 1
+    except Exception as e:  # a program is reading this: never a bare traceback
+        say("error", message=f"{type(e).__name__}: {e}")
+        return 1
+
+
+def announce():
+    """Tell plugins and other programs how to start this command line."""
+    if tools.FROZEN:
+        appimage = os.environ.get("APPIMAGE")  # its unpacked folder is gone after closing the app
+        argv = [appimage, "--cli"] if appimage else \
+            [str(Path(sys.executable).with_name(tools.exe("ck2-task"))), "--cli"]
+    else:
+        argv = [sys.executable, str(tools.resource_root() / "ck2_gui.py"), "--cli"]
+    f = Path.home() / ".ck2-gui" / "cli.json"
+    try:
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps({"cli": argv, "contract": CONTRACT, "version": __version__}), encoding="utf-8")
+    except OSError:
+        pass  # only the plugins need it

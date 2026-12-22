@@ -15,6 +15,7 @@ from .key_tab import KeyTab
 from .remove_tab import RemoveTab
 from .roto_tab import RotoTab
 from .settings import AppSettings
+from . import cli
 from .gpu import GPUS
 from .plat import APP_ROOT, BACKEND, GPU, IS_MAC, fix_path, mac_hardware
 from .setup_tab import SetupTab
@@ -209,6 +210,7 @@ def _log_crashes():
 def main() -> int:
     fix_path()
     _log_crashes()
+    cli.announce()
     QApplication.setApplicationName("ck2-gui")
     QApplication.setDesktopFileName("ck2-gui")
     app = QApplication(sys.argv)

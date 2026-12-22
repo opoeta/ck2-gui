@@ -15,6 +15,7 @@ datas = [
     (str(ROOT / "ck2" / "apple_gpu.py"), "ck2"),     # run by the engine's own Python
     (str(ROOT / "ck2" / "ck2_compat.py"), "ck2"),    # copied into the engine's environment
     (str(ROOT / "ck2" / "roto_worker.py"), "ck2"),
+    (str(ROOT / "ck2" / "extra_models.py"), "ck2"),
     (str(ROOT / "ck2" / "ck2_masks.py"), "ck2"),         # imported by roto_worker.py (engine / roto-env Python)
     (str(ROOT / "ck2" / "setup_roto_env.py"), "ck2"),    # Setup -> Roto models
     (str(ROOT / "ck2-gui.svg"), "."),

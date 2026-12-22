@@ -336,9 +336,9 @@ def run_task(args: list[str]) -> int:
                 fetch_ffmpeg()
         elif name == "fetch-repo":
             fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "")
-        elif name == "fetch-removal":
+        elif name == "fetch-extra":
             from . import removal
-            removal.install(Path(rest[0]))
+            removal.install(Path(rest[1]), rest[0])
         elif name == "install-compat":
             from . import gpu
             gpu.install_compat(Path(rest[0]))

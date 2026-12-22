@@ -26,8 +26,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import jobs
+from . import jobs, removal
 from .jobs import Job
+from .kit_installer import KitInstaller
 from .plat import BACKEND
 from .procs import LogView
 from .settings import AppSettings
@@ -37,7 +38,8 @@ WORKER = resource_root() / "ck2" / "roto_worker.py"  # a plain file in the packa
 MODELS = [("facebook/sam2.1-hiera-large", "SAM 2.1 Large – best edges (~0.9 GB)"),
           ("facebook/sam2.1-hiera-base-plus", "SAM 2.1 Base+ – balanced (~0.3 GB)"),
           ("facebook/sam2.1-hiera-small", "SAM 2.1 Small – faster"),
-          ("facebook/sam2.1-hiera-tiny", "SAM 2.1 Tiny – fastest")]
+          ("facebook/sam2.1-hiera-tiny", "SAM 2.1 Tiny – fastest"),
+          ("Zarxrax/SAM2Anime", "SAM 2.1 Anime – for drawn animation (~0.3 GB)")]
 SAM3 = ("facebook/sam3", "SAM 3 – newest (needs a Hugging Face token, see Setup)")
 OBJ_COLORS = ["#3ddc84", "#4fa3ff", "#ffb347", "#ff6bd6", "#b388ff", "#ffd54f"]
 DISPLAY_MAX = 1280  # Hint: SAM works at 1024 internally; display/mask frames this wide
@@ -49,6 +51,9 @@ def roto_env_python(engine: Path) -> Path:
     from .tools import IS_WIN
     env = Path(engine) / "roto-env"
     return env / ("Scripts/python.exe" if IS_WIN else "bin/python")
+
+
+SOFT = {"matanyone": "MatAnyone 2", "videomama": "VideoMaMa"}  # edges made after tracking
 
 
 def matanyone_installed(engine: Path) -> bool:
@@ -549,6 +554,12 @@ class RotoTab(QWidget):
 
         g = QGroupBox("3 · Track")
         f = QFormLayout(g)
+        self.hold = QCheckBox("Animation: keep the shape still on repeated drawings")
+        self.hold.setToolTip("Animation often shows one drawing for 2 or 3 frames. This gives those "
+                             "frames the same mask, so the edges don't shimmer.")
+        self.hold.setChecked(bool(self.s.get(f"{self.ns}/hold", False, typ=bool)))
+        self.hold.toggled.connect(lambda on: self.s.set(f"{self.ns}/hold", on))
+        f.addRow(self.hold)
         self.track_btn = QPushButton("▶  Track through the whole clip")
         self.track_btn.setObjectName("primary")
         self.track_btn.clicked.connect(self.track)
@@ -646,6 +657,7 @@ class RotoTab(QWidget):
         self.edges = QComboBox()
         self._narrow(self.edges)
         self.edges.addItem("MatAnyone 2 – hair and motion blur (non-commercial licence)", "matanyone")
+        self.edges.addItem("VideoMaMa – finest hair, slower (non-commercial licence)", "videomama")
         self.edges.addItem("SAM only – solid edges", "sam")
         self.edges.setCurrentIndex(max(0, self.edges.findData(self.s.get(f"{self.ns}/edges", "matanyone"))))
         self.edges.currentIndexChanged.connect(lambda _: (self._save_timer.start(), self._edges_note()))
@@ -654,6 +666,8 @@ class RotoTab(QWidget):
         self.edges_lbl.setWordWrap(True)
         self.edges_lbl.setStyleSheet("color:#9a9a9a")
         f.addRow(self.edges_lbl)
+        self.mama = KitInstaller("videomama", self, self._update_enabled)
+        f.addRow(self.mama)
         pl.addWidget(g)
 
         g = QGroupBox("5 · Export")
@@ -690,12 +704,15 @@ class RotoTab(QWidget):
     def _edges_note(self):
         if not self.matte:
             return
+        self.mama.refresh(self.edges.currentData() == "videomama" and not self.available())
         if self.edges.currentData() == "matanyone" and not matanyone_installed(self.s.engine_dir):
             self.edges_lbl.setText("MatAnyone 2 isn't installed (Setup → Roto models), so the edges "
                                    "come from SAM.")
         elif self.edges.currentData() == "matanyone":
             self.edges_lbl.setText("Made by S-Lab, NTU: free for non-commercial use only "
                                    "(NTU S-Lab License 1.0).")
+        elif self.edges.currentData() == "videomama":
+            self.edges_lbl.setText(removal.KITS["videomama"]["credit"])
         else:
             self.edges_lbl.setText("Solid edges from SAM, no extra licence.")
 
@@ -974,8 +991,8 @@ class RotoTab(QWidget):
         live = self.dir / "live" / f"{self.frame:06d}.png"
         tracked = self.dir / "masks" / f"{self.frame:06d}.png"
         soft = self.dir / "matte" / f"{self.frame:06d}.png"
-        if self.matte and self.edges_used == "matanyone" and soft.exists():
-            tracked = soft  # show the soft matte (hair) once MatAnyone 2 made it
+        if self.edges_used in SOFT and soft.exists():
+            tracked = soft  # show the soft matte (hair) once it's made
         path = None
         if self._has_prompts(self.frame) and live.exists() and (self.stale or not self.tracked):
             path = live
@@ -1156,7 +1173,7 @@ class RotoTab(QWidget):
         n_prompt = sum(1 for f in range(self.nframes) if self._has_prompts(f)) if self.nframes else 0
         if self.tracked and not self.stale:
             txt = f"✓ Tracked all {self.nframes} frames" + (
-                " with MatAnyone 2 edges" if self.matte and self.edges_used == "matanyone" else "") + \
+                f" with {SOFT[self.edges_used]} edges" if self.edges_used in SOFT else "") + \
                 ". Scrub to check; fix any frame where it drifts, then Track again."
         elif self.tracked and self.stale:
             txt = "The selection changed since tracking: press Track again."
@@ -1178,10 +1195,13 @@ class RotoTab(QWidget):
         self.prog.setValue(0)
         self.track_status.setText("Tracking…")
         self.track_btn.setEnabled(False)
-        soft = self.matte and self.edges.currentData() == "matanyone"
-        if soft and not matanyone_installed(self.s.engine_dir):
+        soft = self.edges.currentData() if self.matte else ""
+        if soft == "matanyone" and not matanyone_installed(self.s.engine_dir):
             self.log.line("MatAnyone 2 isn't installed (Setup → Roto models): edges come from SAM.")
-            soft = False
+            soft = ""
+        elif soft == "videomama" and not removal.installed(self.s.engine_dir, "videomama"):
+            self.log.line("VideoMaMa isn't installed: edges come from SAM.")
+            soft = ""
         anchor = min(int(f) for o in objs.values() for f in o)
 
         def finished(ok, edges):
@@ -1199,18 +1219,22 @@ class RotoTab(QWidget):
             if not r.get("ok"):
                 finished(False, "")
                 return
-            self.log.line(f"Tracked {r.get('frames')} frames.")
-            if not soft:
+            self.log.line(f"Tracked {r.get('frames')} frames."
+                          + (f" Kept still on {r['held']} repeated drawings." if r.get("held") else ""))
+            if soft not in SOFT:
                 finished(True, "sam" if self.matte else "")
                 return
             self.prog.setValue(0)
-            self.track_status.setText("Soft edges with MatAnyone 2 (hair, motion blur)…")
-            self.log.line(f"MatAnyone 2 from frame {anchor + 1}…")
-            self.worker.send(lambda r2: finished(bool(r2.get("ok")), "matanyone" if r2.get("ok") else ""),
-                             cmd="matte", frames_dir=str(self.dir / "frames"), masks_dir=str(masks),
-                             anchor=anchor, out_dir=str(self.dir / "matte"))
-        extra = {"objects_dir": str(self.dir / "objects")} if self.matte else {}
-        self.worker.send(tracked, cmd="track", objects=objs, out_dir=str(masks), **extra)
+            self.track_status.setText(f"Soft edges with {SOFT[soft]} (hair, motion blur)…")
+            self.log.line(f"{SOFT[soft]}…")
+            how = {"cmd": "matte", "anchor": anchor} if soft == "matanyone" else \
+                {"cmd": "videomama", "code_dir": str(removal.removal_dir(self.s.engine_dir))}
+            self.worker.send(lambda r2: finished(bool(r2.get("ok")), soft if r2.get("ok") else ""),
+                             frames_dir=str(self.dir / "frames"), masks_dir=str(masks),
+                             out_dir=str(self.dir / "matte"), **how)
+        hold = self.hold.isChecked()
+        extra = {"objects_dir": str(self.dir / "objects")} if self.matte or hold else {}
+        self.worker.send(tracked, cmd="track", objects=objs, out_dir=str(masks), hold=hold, **extra)
         self._update_enabled()
 
     def _on_progress(self, i, n):
@@ -1333,7 +1357,7 @@ class RotoTab(QWidget):
             return
         out = Path(self.out_edit.text().strip()) if self.out_edit.text().strip() \
             else j.source.parent / f"{j.name}_roto_export"
-        alpha_dir = self.dir / ("matte" if self.edges_used == "matanyone" else "masks")
+        alpha_dir = self.dir / ("matte" if self.edges_used in SOFT else "masks")
         self._save_state()
         self.apply_btn.setEnabled(False)
         self.prog.setRange(0, self.nframes)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -302,6 +303,7 @@ if os.environ.get("CK2_NO_SHARED_VRAM") == "1":
         print("[ck2] couldn't limit GPU memory: %s" % e, flush=True)
 """
 
+WINDOW_RE = re.compile(r"window (\d+)/(\d+)")  # the engine's progress lines
 OOM_WORDS = ("out of memory", "outofmemoryerror", "insufficient memory")
 CHUNKS = [80, 48, 24, 8, 1]
 
@@ -369,6 +371,19 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
     if s.num_frames and s.num_frames > 0:
         a += ["--num_frames", str(s.num_frames), "--start_mode", s.start_mode]
     return a
+
+
+def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str, str]]:
+    """(argv, environment) that keys one clip with the official engine. Run it in `engine`."""
+    from .plat import APPLE_GPU_WRAPPER, BACKEND, WRAPPED
+    env = {"TMPDIR": str(s.temp_dir), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    args = build_args(job, s, engine)
+    if WRAPPED:
+        env.update(CK2_GPU_DEVICE=BACKEND, PYTORCH_ENABLE_MPS_FALLBACK="1")
+        args = [str(APPLE_GPU_WRAPPER), str(engine), "infer", *args[1:]]  # the wrapper runs infer.py
+    else:
+        env.update(vram_env(s.shared_vram, s.temp_dir / "ck2_vram_hook"))
+    return [str(venv_python(engine)), *args], env
 
 
 # ---------------------------------------------------------------- outputs

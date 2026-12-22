@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from . import jobs
 from .jobs import Job, RunSettings
 from .preview import PreviewPane
-from .plat import APPLE_GPU_WRAPPER, BACKEND, WRAPPED, notify
+from .plat import BACKEND, WRAPPED, notify
 from .procs import Cmd, CommandRunner, LogView
 from .settings import AppSettings
 
@@ -30,7 +30,7 @@ STATUS_COLOR = {"queued": "#d0d0d0", "running": "#7fb0ff", "done": "#6fcf6f",
 HINT_TEXT = {"none": "no hint", "first": "first-frame hint", "video": "hint video"}
 WINDOW_PRESETS = [(80, 40), (48, 24), (24, 12), (8, 4), (1, 1)]
 
-WINDOW_RE = re.compile(r"window (\d+)/(\d+)")
+WINDOW_RE = jobs.WINDOW_RE
 CHUNK_RE = re.compile(r"hann_chunk=(\d+)")
 MLX_RE = re.compile(r"^(Features|Export) (\d+)/(\d+)")
 FFMPEG_RE = re.compile(r"frame=\s*(\d+)")
@@ -795,18 +795,9 @@ class KeyTab(QWidget):
         self.log.line(f"Keying {j.name}  →  {out}")
         self._linebuf = ""
         env = {"TMPDIR": str(s.temp_dir), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
-        if not (WRAPPED or MLX):
-            env.update(jobs.vram_env(s.shared_vram, s.temp_dir / "ck2_vram_hook"))
-        if WRAPPED:
-            env["CK2_GPU_DEVICE"] = BACKEND
-            args = jobs.build_args(j, s, eng)[1:]  # drop infer.py; the wrapper runs it
-            env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
-            self.runner.run([Cmd([py, str(APPLE_GPU_WRAPPER), str(eng), "infer", *args],
-                                 cwd=eng, env=env)])
-            return
         if not MLX:
-            args = jobs.build_args(j, s, eng)
-            self.runner.run([Cmd([py, *args], cwd=eng, env=env)])
+            argv, env = jobs.key_cmd(j, s, eng)
+            self.runner.run([Cmd(argv, cwd=eng, env=env)])
             return
         self.status.setText(self._phase + " · checking clip…")
         plan = jobs.mlx_plan(j, s, s.temp_dir)

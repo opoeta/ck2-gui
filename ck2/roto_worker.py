@@ -70,6 +70,20 @@ def _to_linear(x):
     return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
 
 
+def _new_format(p: Path) -> str:
+    """ProPainter's weights use PyTorch's old file format, which 2.16 no longer opens safely.
+    Saved again once in the current format. removal.py checked the file's MD5 when it arrived."""
+    import zipfile
+    if zipfile.is_zipfile(p):
+        return str(p)
+    new = p.with_suffix(".v2.pth")
+    if not new.is_file():
+        tmp = new.with_suffix(".tmp")
+        torch.save(torch.load(p, map_location="cpu", weights_only=False), tmp)
+        tmp.replace(new)
+    return str(new)
+
+
 def pick_device():
     want = os.environ.get("CK2_ROTO_DEVICE")
     if want:
@@ -103,6 +117,9 @@ class Roto:
             self.proc = T.Sam2VideoProcessor(image_processor=T.Sam2ImageProcessorFast(),
                                              video_processor=T.Sam2VideoVideoProcessor())
             self.model = self.model.to(self.device, dtype=self.dtype).eval()
+        elif model == "Zarxrax/SAM2Anime":
+            import extra_models as X
+            self.model, self.proc = X.load_anime(self.device, self.dtype)
         else:
             self.model, self.proc = M.load_sam(model, self.device, self.dtype)
         self.session = None
@@ -180,7 +197,7 @@ class Roto:
             self._mask_png(o, int(frame), Path(out))
         return {"frame": frame, "out": out}
 
-    def track(self, objects: dict, out_dir: str, objects_dir: str | None = None):
+    def track(self, objects: dict, out_dir: str, objects_dir: str | None = None, hold: bool = False):
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         per = Path(objects_dir) if objects_dir else None
@@ -200,12 +217,17 @@ class Roto:
                         for oid, po in probs.items():
                             d = per / str(oid)
                             d.mkdir(parents=True, exist_ok=True)
-                            cv2.imwrite(str(d / f"{o.frame_idx:06d}.png"), (po >= 0.5).astype(np.uint8) * 255)
+                            cv2.imwrite(str(d / f"{o.frame_idx:06d}.png"), (po * 255).round().astype(np.uint8))
                     del probs
                     done += 1
                     if done % 4 == 0 or done == n:
                         reply(progress=min(done, n), total=n)
-        return {"frames": n}
+        held = 0
+        if hold:
+            import extra_models as X
+            print("[roto] looking for repeated drawings", flush=True)
+            held = X.hold_repeated(self.frames, sorted(p for p in per.iterdir() if p.is_dir()), out)
+        return {"frames": n, "held": held}
 
     # ------------------------------------------------------------ shaping
 
@@ -338,8 +360,8 @@ class Roto:
 
     # ------------------------------------------------------------ object removal
 
-    def remove(self, masks_dir, src, kind, out, grow, lines, code_dir, linear=False):
-        """Paint the tracked objects out with ProPainterX. The model works at `lines` lines;
+    def remove(self, masks_dir, src, kind, out, grow, lines, code_dir, linear=False, method="propainter"):
+        """Paint the tracked objects out with ProPainterX or MiniMax-Remover. The model works at `lines` lines;
         only the painted area is replaced, every other pixel is the source's own."""
         # shortcut: the whole clip is in RAM at working size (about 20 MB a frame at 720 lines),
         # split it into overlapping chunks when clips of a few thousand frames are needed.
@@ -347,7 +369,8 @@ class Roto:
         srcp, outp, code = Path(src), Path(out), Path(code_dir)
         w, h, frames = self._source_frames(srcp, kind)
         k = min(1.0, lines / min(w, h))
-        small = (max(int(w * k) // 8 * 8, 8), max(int(h * k) // 8 * 8, 8))  # the model needs /8
+        step = 16 if method == "minimax" else 8  # what each model needs
+        small = tuple(max(int(v * k) // step * step, step) for v in (w, h))
 
         def prob(i):
             return cv2.imread(str(files[min(i, len(files) - 1)]), cv2.IMREAD_GRAYSCALE)
@@ -368,12 +391,6 @@ class Roto:
         if not any(m.any() for m in masks):
             raise ValueError("the tracked shape is empty on every frame")
 
-        sys.path.insert(0, str(code / "propainterx"))
-        from propainterx_pipeline import ProPainterXPipeline
-        weights = code / "weights"
-        pipe = ProPainterXPipeline(torch.device(self.device), str(weights / "ProPainter.pth"),
-                                   str(weights / "recurrent_flow_completion.pth"), str(weights / "memfof"))
-        pipe.load()
         # The model also repaints 4 of its own pixels around the mask: fade out inside that rim.
         rim = max(2, round(4 * h / small[1]))
         _, _, frames = self._source_frames(srcp, kind)
@@ -395,7 +412,19 @@ class Roto:
                 print(f"[remove] {n + 1}/{count} {label}", flush=True)
             reply(progress=done, total=total)
 
-        pipe.run(clip, masks, on_progress=progress, on_frame_done=frame_done)
+        if method == "minimax":
+            import extra_models as X
+            for i, painted in enumerate(X.minimax(clip, masks, code, self.device,
+                                                  lambda d, t: reply(progress=d, total=t))):
+                frame_done(i, painted)
+        else:
+            sys.path.insert(0, str(code / "propainterx"))
+            from propainterx_pipeline import ProPainterXPipeline
+            weights = code / "weights"
+            pipe = ProPainterXPipeline(torch.device(self.device), _new_format(weights / "ProPainter.pth"),
+                                       _new_format(weights / "recurrent_flow_completion.pth"), str(weights / "memfof"))
+            pipe.load()
+            pipe.run(clip, masks, on_progress=progress, on_frame_done=frame_done)
         frames.close()
         close()
         return {"out": str(outp), "frames": len(clip)}
@@ -430,6 +459,21 @@ class Roto:
         del mt
         if self.device == "cuda":
             torch.cuda.empty_cache()
+        return {"frames": len(frames)}
+
+    def videomama(self, frames_dir: str, masks_dir: str, out_dir: str, code_dir: str):
+        """VideoMaMa from the tracked masks of every frame: soft alpha (hair, motion blur)."""
+        import extra_models as X
+        frames = sorted(Path(frames_dir).glob("*.jpg"))
+        masks = [cv2.imread(str(p), cv2.IMREAD_GRAYSCALE) for p in self._mask_files(masks_dir)]
+        out = Path(out_dir)
+        X.clear(out)
+        lines = X.videomama(frames, masks, Path(code_dir), self.device,
+                            lambda i, a: cv2.imwrite(str(out / f"{i:06d}.png"),
+                                                     (a * 65535).round().astype(np.uint16)),
+                            lambda d, t: reply(progress=d, total=t))
+        print(f"[roto] VideoMaMa at up to {lines} lines", flush=True)
+        X.free(self.device)
         return {"frames": len(frames)}
 
     @staticmethod

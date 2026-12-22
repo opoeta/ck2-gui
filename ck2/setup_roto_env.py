@@ -63,10 +63,18 @@ def torch_spec(engine_py: Path):
     for name, ver in (("torch", tv), ("torchvision", tvv)):
         if ver:
             base, _, local = ver.partition("+")
+            amd = re.fullmatch(r"rocm(\d+\.\d+\.\d+)", local)
+            if amd and os.name == "nt":  # AMD's own Windows build, not on pytorch.org
+                url = f"https://repo.radeon.com/rocm/windows/rocm-rel-{amd[1]}"
+                if name == "torch":
+                    pkgs += [f"{url}/rocm_sdk_{p}-{amd[1]}-py3-none-win_amd64.whl"
+                             for p in ("core", "libraries_custom")]
+                pkgs.append(f"{url}/{name}-{base}%2B{local}-cp312-cp312-win_amd64.whl")
+                continue
             pkgs.append(f"{name}=={base}")
-            if re.fullmatch(r"cu\d+|rocm[\d.]+|cpu", local or ""):
+            if re.fullmatch(r"cu\d+|rocm\d+\.\d+|xpu|cpu", local or ""):
                 index = f"https://download.pytorch.org/whl/{local}"
-    if not any(p.startswith("torchvision") for p in pkgs):
+    if not tvv:
         pkgs.append("torchvision")
     return pkgs, index
 
