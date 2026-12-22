@@ -291,12 +291,14 @@ def fetch_ffmpeg():
 
 # ---------------------------------------------------------------- engine without git
 
-def fetch_repo_zip(repo_url: str, dest: Path, branch: str = "main"):
+def fetch_repo_zip(repo_url: str, dest: Path, branch: str = ""):
     """Download a GitHub repo as a zip and unpack it into dest (keeps files that
-    aren't in the repo, e.g. venv/ and downloaded weights)."""
+    aren't in the repo, e.g. venv/ and downloaded weights). Without a branch,
+    HEAD gives the repo's default branch, whatever its name."""
     repo_url = repo_url.rstrip("/").removesuffix(".git")
     arc = data_dir() / "downloads" / (repo_url.rsplit("/", 1)[1] + ".zip")
-    download(f"{repo_url}/archive/refs/heads/{branch}.zip", arc)
+    ref = f"refs/heads/{branch}" if branch else "HEAD"
+    download(f"{repo_url}/archive/{ref}.zip", arc)
     print(f"Unpacking into {dest}…", flush=True)
     unpack(arc, dest, strip_top=True)
     arc.unlink(missing_ok=True)
@@ -333,7 +335,7 @@ def run_task(args: list[str]) -> int:
             if not IS_MAC:
                 fetch_ffmpeg()
         elif name == "fetch-repo":
-            fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "main")
+            fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "")
         elif name == "fix-reqs":
             print("Wrote", requirements_without_git(Path(rest[0])))
         elif name == "plugin":
