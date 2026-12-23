@@ -28,7 +28,6 @@ KITS = {
     "propainter": {
         "name": "ProPainter", "size": "480 MB", "code": "propainterx", "libs": (),
         "marker": "installed.json",
-        "credit": N_("ProPainter, by S-Lab, NTU: free for non-commercial use only."),
         "license": N_("<b>ProPainter</b> is made by S-Lab, Nanyang Technological University. Its licence is "
                       "the <b>S-Lab License 1.0</b>. You can use it for free for <b>non-commercial work "
                       "only</b>. For commercial work, such as paid client jobs, you need permission from "
@@ -46,7 +45,6 @@ KITS = {
     "minimax": {
         "name": "MiniMax-Remover", "size": "3 GB", "code": "minimax_remover", "libs": DIFFUSERS,
         "marker": "minimax.json",
-        "credit": N_("MiniMax-Remover, by Bojia Zi and others: free for non-commercial use only."),
         "license": N_("<b>MiniMax-Remover</b> is made by Bojia Zi and others. Its licence is <b>CC BY-NC 4.0</b>. "
                       "You can use it for free for <b>non-commercial work only</b>. For commercial work, such "
                       "as paid client jobs, you need permission from its authors."),
@@ -61,11 +59,10 @@ KITS = {
     "videomama": {
         "name": "VideoMaMa", "size": "3 GB", "code": "videomama", "libs": DIFFUSERS,
         "marker": "videomama.json",
-        "credit": N_("VideoMaMa, by Sangbeom Lim and others: free for non-commercial use only."),
-        "license": N_("<b>VideoMaMa</b> is made by Sangbeom Lim and others. Its licence is <b>CC BY-NC 4.0</b>. "
+        "license": N_("<b>VideoMaMa</b> is made by Sangbeom Lim and others. Its code is under <b>CC BY-NC 4.0</b> and "
+                      "its weights, made from Stable Video Diffusion, under the <b>Stability AI Community License</b>. "
                       "You can use it for free for <b>non-commercial work only</b>. For commercial work, such "
-                      "as paid client jobs, you need permission from its authors. It includes part of Stable "
-                      "Video Diffusion, under the Stability AI Community License."),
+                      "as paid client jobs, you need permission from its authors."),
         "url": f"{HF}/SammyLim/VideoMaMa",
         "configs": tuple((f"videomama/{f}", f"videomama/{f}") for f in
                          ("model_index.json", "scheduler/scheduler_config.json", "unet/config.json",

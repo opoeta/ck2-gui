@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QMessageBox, QPushButton
 
-from . import removal, ui
+from . import licenses, removal, ui
 from .i18n import N_, tr
 from .jobs import Job
 from .kit_installer import KitInstaller
@@ -50,6 +50,9 @@ class RemoveTab(RotoTab):
         self.method.setCurrentIndex(max(0, self.method.findData(self.s.get("remove/method", "propainter"))))
         self.method.currentIndexChanged.connect(lambda _: self._update_enabled())
         f.addRow(ui.label(tr("Method:"), 84), self.method)
+        licenses.seal_items(self.method)
+        self.license = licenses.LicenseRow(self, self.method.currentData())
+        f.addRow(self.license)
         self.lines = ui.Combo()
         self._narrow(self.lines)
         # Measured with 40 frames of 1080p: 480 peaked at 7 GB, 720 filled a 16 GB card, 1080 didn't fit.
@@ -64,8 +67,6 @@ class RemoveTab(RotoTab):
         self.to_queue.setChecked(self.s.get("remove/to_queue", True))
         ui.Wrap(self.to_queue)
         f.addRow(self.to_queue)
-        self.credit = ui.muted(note=True)
-        f.addRow(self.credit)
         self.kit = KitInstaller(self.method.currentData(), self, self._update_enabled)
         f.addRow(self.kit)
         self.apply_btn = QPushButton(tr("Remove from the whole clip"))
@@ -87,7 +88,8 @@ class RemoveTab(RotoTab):
     def _update_enabled(self):
         super()._update_enabled()
         self.kit.set_kit(self.method.currentData())
-        self.credit.setText(tr(removal.KITS[self.kit.kit]["credit"]))
+        self.license.set(self.kit.kit)
+        licenses.warn(self.uses, self.kit.kit)
         self.kit.refresh(not self.available())
         self.apply_btn.setEnabled(self.apply_btn.isEnabled() and self.kit.installed())
 

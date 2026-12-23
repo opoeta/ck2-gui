@@ -27,6 +27,15 @@ ZOOMS = (0, 0.25, 0.5, 1, 2, 4)  # 0 = fit
 
 
 @dataclass
+class Check:
+    """A frame worth a look: why, and where in the picture (x, y, width, height as parts of it)."""
+    frame: int
+    text: str
+    box: list[float] | None = None
+    seen: bool = False
+
+
+@dataclass
 class Src:
     label: str             # N_ text of the "Show" list
     path: Path
@@ -329,7 +338,8 @@ class Canvas(QWidget):
 
     # ---- painting
 
-    def _tag(self, p: QPainter, text: str, fr: QRectF, right=False, bottom=False, accent=False):
+    def _tag(self, p: QPainter, text: str, fr: QRectF, right=False, bottom=False, accent=False,
+             row: int = 0, color: str = ""):
         if not text or fr.width() < 60:
             return
         f = QFont(self.font())
@@ -340,13 +350,31 @@ class Canvas(QWidget):
         text = p.fontMetrics().elidedText(text.upper(), Qt.TextElideMode.ElideRight, int(fr.width()) - 30)
         w = p.fontMetrics().horizontalAdvance(text) + 14
         x = fr.right() - 8 - w if right else fr.left() + 8
-        y = fr.bottom() - 26 if bottom else fr.top() + 8
+        y = (fr.bottom() - 26 if bottom else fr.top() + 8) + 22 * row
         r = QRectF(x, y, w, 18)
-        p.setPen(QPen(QColor(C["acc"]) if accent else QColor(255, 255, 255, 72), 1))
+        p.setPen(QPen(QColor(color) if color else QColor(C["acc"]) if accent else QColor(255, 255, 255, 72), 1))
         p.setBrush(QColor(C["acc"]) if accent else QColor(0, 0, 0, 184))
         p.drawRoundedRect(r, 3, 3)
-        p.setPen(QColor(C["onacc"] if accent else "#FFFFFF"))
+        p.setPen(QColor(color or (C["onacc"] if accent else "#FFFFFF")))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _check(self, p: QPainter, fr: QRectF, row: int = 0):
+        """Why the frame is worth a look, and about where."""
+        c = self.pane.check_here()
+        if c is None:
+            return
+        if c.box:
+            x, y, w, h = c.box
+            r = QRectF(fr.left() + x * fr.width(), fr.top() + y * fr.height(), w * fr.width(), h * fr.height())
+            dx, dy = (max(12.0, (36 - side) / 2) for side in (r.width(), r.height()))  # a speck gets a ring one can see
+            r.adjust(-dx, -dy, dx, dy)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for color, width in (("#000000", 4), (C["warn"], 2)):  # seen on white too
+                pen = QPen(QColor(color), width)
+                pen.setDashPattern([12 / width, 8 / width])
+                p.setPen(pen)
+                p.drawEllipse(r)
+        self._tag(p, tr("Check · {what}", what=c.text), fr & QRectF(self.rect()), right=True, row=row, color=C["warn"])
 
     def _back(self, p: QPainter, fr: QRectF):
         pane = self.pane
@@ -420,6 +448,11 @@ class Canvas(QWidget):
                 self._outline(p, fr)
                 p.restore()
                 self._tag(p, first if slot == 0 else name, fr & area, accent=slot == 1 and test)
+                if slot == 1:
+                    p.save()
+                    p.setClipRect(area)
+                    self._check(p, fr)
+                    p.restore()
         else:
             fr = self.frame_rect(areas[0])
             if pane.mode == "wipe":
@@ -440,6 +473,7 @@ class Canvas(QWidget):
                 self._tag(p, name, vis, right=True, accent=test)
             else:
                 self._tag(p, name, vis, accent=test)
+            self._check(p, fr, row=int(pane.mode == "wipe"))
             if cur is not None and cur.at is not None:
                 self._tag(p, tr("Test: the clip's outputs are not changed"), vis, bottom=True)
         if self.hasFocus():
@@ -526,6 +560,12 @@ class Strip(QWidget):
                 p.drawImage(cell, im, QRectF((im.width() - sw) / 2, (im.height() - sh) / 2, sw, sh))
         p.setOpacity(1)
         if on:
+            for i in self.pane.cuts:
+                p.fillRect(QRectF(self._x(i) - 0.5, 1, 1, self.height() - 3), QColor(C["t2"]))
+            for c in self.pane.checks:
+                x = self._x(c.frame)
+                p.fillRect(QRectF(x - 2.5, 1, 5, self.height() - 3), QColor("#000000"))
+                p.fillRect(QRectF(x - 1.5, 1, 3, self.height() - 3), QColor("#8A7038" if c.seen else C["warn"]))
             x = r.left() + r.width() * ((self.pane.frame + 0.5) / self.pane.count)
             p.fillRect(QRectF(x - 2, 1, 4, self.height() - 3), QColor("#000000"))
             p.fillRect(QRectF(x - 1, 1, 2, self.height() - 3), QColor("#FFFFFF"))
@@ -579,6 +619,8 @@ class PreviewPane(QWidget):
     add_folder = Signal()
     test_frame = Signal()
     test_marks = Signal()  # the three chosen frames
+    moved = Signal(int)  # the playhead is on this frame
+    seen = Signal(int)  # this frame to check was looked at (or not, after all)
 
     def __init__(self, media: Media | None = None, parent=None):
         super().__init__(parent)
@@ -595,6 +637,13 @@ class PreviewPane(QWidget):
         self._asked: list[object | None] = [None] * 3  # the newest request to it, for each slot
         self._walk: set[int] | None = None  # playing frames that refine.py draws: the slots still to come
         self.before = False  # held: the engine's result without the adjustments
+        self.checks: list[Check] = []  # frames worth a look
+        self.cuts: list[int] = []  # scene cuts
+        self._check_nav = False  # their buttons are wanted
+        self._near = QTimer(self)  # held: the frames beside this one, in turns
+        self._near.setInterval(350)
+        self._near.timeout.connect(self._show_near)
+        self._near_at = 0, 0  # the frame it started from, and the turn
         self._play: dict[int, QProcess] = {}
         self._lead, self._first = 1, False
         self._lists: list[Path] = []
@@ -632,6 +681,11 @@ class PreviewPane(QWidget):
         self.before_btn.released.connect(lambda: self.hold_before(False))
         self.before_btn.hide()
         h.addWidget(self.before_btn)
+        self.near_btn = ui.IconButton("near", tr("Hold to compare with the frame before and the one after (V)"))
+        self.near_btn.pressed.connect(lambda: self.hold_near(True))
+        self.near_btn.released.connect(lambda: self.hold_near(False))
+        self.near_btn.hide()
+        h.addWidget(self.near_btn)
         h.addStretch()
         self._labels = [ui.muted(tr("Show"), wrap=False), ui.muted(tr("Background"), wrap=False)]
         self.combo = ui.Combo()
@@ -698,6 +752,19 @@ class PreviewPane(QWidget):
         self.test_btn.clicked.connect(lambda: self.test_marks.emit() if self.strip.marks else self.test_frame.emit())
         self.test_btn.setEnabled(False)
         h.addWidget(self.test_btn)
+        self.check_nav = QWidget()
+        n = QHBoxLayout(self.check_nav)
+        n.setContentsMargins(0, 0, 0, 0)
+        n.setSpacing(4)
+        self.check_txt = QLabel()
+        for name, tip, d in (("first", tr("Previous frame to check (Shift+N)"), -1), ("last", tr("Next frame to check (N)"), 1)):
+            b = ui.IconButton(name, tip, px=20)
+            b.clicked.connect(lambda _=False, d=d: self.step_check(d))
+            n.addWidget(b)
+            if d < 0:
+                n.addWidget(self.check_txt)
+        self.check_nav.hide()
+        h.addWidget(self.check_nav)
         lay.addWidget(bar)
 
         self.strip = Strip(self)
@@ -781,7 +848,7 @@ class PreviewPane(QWidget):
         for c, w in zip(combos, (110, 96, 78) if self._small else (132, 118, 86)):
             c.setFixedWidth(w)
         # added up here: the layout's own size is only right after its next event
-        rest = [self.before_btn, *self._labels, *combos]
+        rest = [self.before_btn, self.near_btn, *self._labels, *combos]
         need = 28 + sum(b.sizeHint().width() for b in modes if not b.isHidden()) + sum(
             8 + (w.minimumWidth() or w.sizeHint().width()) for w in rest if not w.isHidden())
         tight = need > self.width()
@@ -874,6 +941,25 @@ class PreviewPane(QWidget):
             tr("Keys only the marked frames, in a temporary folder (Shift+T). T still tests the frame shown.") if marks else
             tr("Keys only the frame shown, in a temporary folder. The clip's outputs are not touched (T)"))
 
+    def set_checks(self, checks: list[Check], cuts: list[int], nav: bool):
+        """nav: their buttons take the place of the test's; the test keeps its keys."""
+        self.checks, self.cuts, self._check_nav = checks, cuts, nav
+        self.near_btn.setVisible(bool(checks))
+        self._fit_bar()
+        self._say()
+        self.canvas.update()
+
+    def check_here(self) -> Check | None:
+        """The one the playhead is on. A test shows other pictures than the ones that were measured."""
+        cur = self.current()
+        return next((c for c in self.checks if c.frame == self.frame), None) if cur and cur.at is None else None
+
+    def step_check(self, d: int):
+        """The next one that wasn't seen yet, around the end too; with all of them seen, the next one."""
+        left = [c.frame for c in self.checks if not c.seen] or [c.frame for c in self.checks]
+        if left:
+            self.goto(next((i for i in left[::d] if (i - self.frame) * d > 0), left[::d][0]))
+
     def _to_test(self):
         """A test result is of its own frames only: the playhead goes to one of them."""
         cur = self.current()
@@ -905,8 +991,18 @@ class PreviewPane(QWidget):
         img = self.img[0]
         size = f"{inf.w}×{inf.h}" if inf and inf.w else "{}×{}".format(*_size(img)) if img is not None else ""
         rate = f"{self.fps:.3f}".rstrip("0").rstrip(".") + " fps" if self.fps else ""
-        self.meta.setText(" · ".join(x for x in (rate, size) if x))
+        three = self.mode == "three"
+        nav = self._check_nav and bool(self.checks) and not three
+        self.check_nav.setVisible(nav)
+        self.test_btn.setVisible(not nav)
+        self.meta.setVisible(not nav)
+        self.meta.setMaximumWidth(400 if three else 170)
+        self.meta.setText(tr("Zoom, background and adjustments apply to all three") if three else
+                          " · ".join(x for x in (rate, size) if x))
+        k = next((k for k, c in enumerate(self.checks, 1) if c.frame == self.frame), 0)
+        self.check_txt.setText(tr("Check {i} of {n}", i=k, n=len(self.checks)) if k else tr("To check: {n}", n=len(self.checks)))
         self.strip.update()
+        self.moved.emit(self.frame)
 
     def _picked(self, _=0):
         self.pause()
@@ -964,7 +1060,25 @@ class PreviewPane(QWidget):
             self.combo.blockSignals(False)
             self._picked()
         else:
+            self._say()
             self.request()
+
+    def hold_near(self, on: bool):
+        """While held, the frames before and after take turns with this one."""
+        cur = self.current()
+        if on and not self._near.isActive() and self.count and cur and cur.at is None:
+            self.pause()
+            self._near_at = self.frame, 0
+            self._near.start()
+            self._show_near()
+        elif not on and self._near.isActive():
+            self._near.stop()
+            self.goto(self._near_at[0])
+
+    def _show_near(self):
+        at, turn = self._near_at
+        self._near_at = at, turn + 1
+        self.goto(at + (-1, 0, 1, 0)[turn % 4])
 
     def set_wipe(self, x: float):
         self.wipe = max(0.0, min(1.0, x))
@@ -1024,8 +1138,17 @@ class PreviewPane(QWidget):
         if e.key() == Qt.Key.Key_Backslash and self.before_btn.isEnabled():
             self.hold_before(True)  # keyReleaseEvent of the screen lets it go
             return True
+        if e.key() == Qt.Key.Key_N and self.checks and not e.modifiers() & ~Qt.KeyboardModifier.ShiftModifier:
+            self.step_check(-1 if e.modifiers() else 1)
+            return True
         if e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier or not self._sources:
             return False
+        if e.key() == Qt.Key.Key_X and self.check_here():
+            self.seen.emit(self.frame)
+            return True
+        if e.key() == Qt.Key.Key_V:
+            self.hold_near(True)  # let go as "\\" is
+            return True
         n = (Qt.Key.Key_1, Qt.Key.Key_2, Qt.Key.Key_3).index(e.key()) if Qt.Key.Key_1 <= e.key() <= Qt.Key.Key_3 else -1
         if self.mode == "three" and n >= 0:
             self.pick(n)

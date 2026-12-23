@@ -858,21 +858,22 @@ def align_labels(pane: QWidget, most: int = 150):
 
 class Row(QWidget):
     """Buttons side by side, equally wide; one under the other when their texts don't fit the pane
-    (a longer language, a narrow window)."""
+    (a longer language, a narrow window). equal=False: each as wide as it needs, the first takes the rest."""
 
-    def __init__(self, *buttons: QWidget, spacing: int = 6):
+    def __init__(self, *buttons: QWidget, spacing: int = 6, equal: bool = True):
         super().__init__()
+        self._equal = equal
         self._lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setSpacing(spacing)
-        for b in buttons:
-            self._lay.addWidget(b, 1)
+        for i, b in enumerate(buttons):
+            self._lay.addWidget(b, int(equal or i == 0), Qt.AlignmentFlag(0) if equal else Qt.AlignmentFlag.AlignLeft)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
     def _need(self) -> int:
         n = self._lay.count()
-        widest = max((self._lay.itemAt(i).widget().sizeHint().width() for i in range(n)), default=0)
-        return widest * n + self._lay.spacing() * (n - 1)
+        widths = [self._lay.itemAt(i).widget().sizeHint().width() for i in range(n)]
+        return (max(widths, default=0) * n if self._equal else sum(widths)) + self._lay.spacing() * (n - 1)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

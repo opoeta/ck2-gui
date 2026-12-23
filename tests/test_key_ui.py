@@ -238,14 +238,16 @@ def test_host(td, K, s):
     assert j.out_dir == out and s.get("key/queue", "") == "kept" and not k.send_btn.isEnabled()
     rs = k.run_settings()
     assert (sorted(rs.outputs), rs.output_format, rs.num_frames) == (["alpha", "fg"], "exr", 2), rs
-    k._send = lambda: sent.append(1)
+    k._send, k._check_next, checks = lambda: sent.append(1), lambda: checks.append(1), []
     for status, stopped, want in (("done", False, 1), ("done", True, 0), ("failed", False, 0), ("cancelled", False, 0)):
         sent.clear()
+        checks.clear()
         j.status, k._stop_all = status, stopped
         k._set_running(True)
         assert k.stop_btn.isEnabled() and not k.start_btn.isEnabled() and not k.send_btn.isEnabled()
         k._all_finished()
         assert len(sent) == want and not k.stop_btn.isEnabled(), (status, stopped, sent)
+        assert len(checks) == 1 - want  # what goes back doesn't wait for the frames to check
     # adjusted, but the adjusted files aren't there: they are written first, and the end of that sends
     j.refine, k._stop_all, applied = {"grow": -1.0}, False, []
     out_a, out_f = (jobs.expected_outputs(j, rs)[x] for x in ("alpha", "fg"))
@@ -395,6 +397,13 @@ def test_fine(td, K, s):
     assert k.preview.before and asked[-1][0]["settings"] == {}
     QTest.keyRelease(k, Qt.Key.Key_Backslash)
     assert not k.preview.before and asked[-1][0]["settings"] == a.refine
+    k.activateWindow()
+    k.preview.canvas.setFocus()
+    QApplication.processEvents()
+    QTest.keyPress(k, Qt.Key.Key_Backslash)
+    assert k.preview.before
+    k.list.setFocus()  # the key is let go somewhere else: another window, a dialog
+    assert not k.preview.before
 
     # the other clip has its own; copy and paste; undo of a paste
     k._copy_fine()
@@ -427,8 +436,22 @@ def test_fine(td, K, s):
     sl["gamma"].setValue(110)
     assert P.preset.currentIndex() == -1 and "Hair" in P.preset.placeholderText()
     P._settle(True)
-    from ck2.fine import load_presets
-    assert load_presets() == {"Hair": {"edge": 0.5}}
+    from ck2 import fine
+    assert fine.load_presets() == {"Hair": {"edge": 0.5}}
+    gone, old_ask = P.preset.findData("-"), fine.ask
+    can = lambda: P.preset.model().item(P.preset.findData("-")).isEnabled()  # noqa: E731
+    P.save_preset("Other")
+    assert can()
+    fine.ask = lambda *x: False
+    P._preset_picked(P.preset.findData("-"))
+    assert "Other" in fine.load_presets()
+    fine.ask = lambda *x: True
+    P._preset_picked(P.preset.findData("-"))
+    fine.ask = old_ask
+    assert list(fine.load_presets()) == ["Hair"] and b.refine == {"edge": 0.5, "gamma": 1.1} and P.preset.findText("Other") < 0
+    P.put({})
+    assert not can() and gone > 0  # "Default" isn't the user's to delete
+    P.put({"edge": 0.5, "gamma": 1.1})
 
     # applied: the files, and the record of what made them; another value and it is old again
     ran = []
@@ -452,6 +475,140 @@ def test_fine(td, K, s):
     k = K.KeyTab(s)
     assert [x.refine for x in k.jobs[-2:]] == [a.refine, b.refine]  # after a restart too
     empty(k)
+    k.shutdown()
+
+
+def test_check(td, K, s):
+    """Frames to check: after the key and apart from it, another sensitivity without reading again, seen, a new key."""
+    from PySide6.QtTest import QTest
+    k = K.KeyTab(s)
+    k.show()
+    clip = td / "check.mp4"
+    clip.write_bytes(b"x")
+    k.add_paths([clip])
+    j, rs, ran = k.jobs[-1], k.run_settings(), []
+    k.list.setCurrentRow(k.jobs.index(j))
+    k.refiner.ask = lambda *x: None
+    k.checker.run = ran.append
+    k.tabs.setCurrentIndex(1)
+    P, V = k.fine, k.preview
+    assert not P.check_note.isHidden() and P.check_btn.isHidden() and P.level_row.isHidden()
+    out = jobs.job_out_dir(j, rs)
+    out.mkdir(parents=True, exist_ok=True)
+    for x in ("alpha", "fg"):
+        (out / f"check_{x}.mp4").write_bytes(b"engine")
+    # it starts by itself once the run is over, not before
+    k._cur, k._cur_settings, k._run_list, j.status = j, rs, [], "running"
+    k._run_list = []
+    k._on_job_finished(True)
+    assert not k._running and len(ran) == 1 and "check.py" in ran[0][0].argv[1] and P.check_btn.text() == "Stop checking"
+    job = json.loads(Path(ran[0][0].argv[-1]).read_text(encoding="utf-8"))
+    assert Path(job["alpha"]).name == "check_alpha.mp4" and Path(job["out"]) == out / "check.check.json"
+    k._check_output("check 12/60\ncheck 13/60\n")
+    assert "13/60" in P.check_note.text()
+    # stopped by the user; asked for again
+    k._check_asked()
+    assert k._check is None and not k._check_todo and P.check_btn.text() == "Check this clip"
+    k._check_asked()
+    assert len(ran) == 2
+    # a new key goes first, and the check comes after it
+    k._hold_check()
+    assert k._check is None and k._check_todo == [j]
+    k._check_next()
+    assert len(ran) == 3
+    scores = [[0, 0, 0, 0] for _ in range(60)]
+    scores[10], scores[20], scores[21], scores[50] = [-1.84, 0, 0, 0], [0, 0, 640, 0], [0, 0, 410, 0], [0, 1.4, 0, 0]
+    Path(job["out"]).write_text(json.dumps(dict(stamp=job["stamp"], count=60, scale=1, scores=scores, typical=[0] * 4,
+                                                cuts=[40], boxes={"20": [.4, .4, .1, .1]})), encoding="utf-8")
+    k._checked(True)
+    V.count = 60
+    rows = lambda: [P.check_list.item(r).text() for r in range(P.check_list.count())]  # noqa: E731
+    assert rows() == ["11, Area, shrank 1.8 %", "21, Holes, 640 px²", "22, Holes, 410 px²"], rows()
+    assert "3 of 60" in k.status.text() and V.cuts == [40] and not V.check_nav.isHidden() and V.test_btn.isHidden()
+    assert "Frames to check in check: 3 of 60" in k.log.toPlainText()
+    P.level.buttons["high"].click()
+    assert len(rows()) == 4 and s.get("key/check_level", "") == "high" and len(ran) == 3
+    P.level.buttons["medium"].click()
+    # N, Shift+N, X
+    V.goto(0)
+    k.activateWindow()
+    V.canvas.setFocus()
+    QTest.keyClick(V.canvas, Qt.Key.Key_N)
+    assert V.frame == 10 and P.check_list.currentRow() == 0 and V.check_txt.text() == "Check 1 of 3"
+    QTest.keyClick(V.canvas, Qt.Key.Key_X)
+    assert "seen" in rows()[0] and "(seen: 1)" in k.status.text() and V.checks[0].seen
+    QTest.keyClick(V.canvas, Qt.Key.Key_N)
+    QTest.keyClick(V.canvas, Qt.Key.Key_N)
+    assert V.frame == 21
+    QTest.keyClick(V.canvas, Qt.Key.Key_N)
+    assert V.frame == 20  # around the end, without the one that was seen
+    QTest.keyClick(V.canvas, Qt.Key.Key_N, Qt.KeyboardModifier.ShiftModifier)
+    assert V.frame == 21
+    P.check_list.setCurrentRow(1)
+    assert V.frame == 20 and V.check_here().box
+    QTest.keyClick(P.check_list, Qt.Key.Key_X)  # with the focus in the list too
+    assert V.checks[1].seen
+    # V, held: the neighbours in turns; let go: the frame it was
+    QTest.keyPress(V.canvas, Qt.Key.Key_V)
+    assert V.frame == 19
+    V._show_near()
+    V._show_near()
+    assert V.frame == 21
+    QTest.keyRelease(V.canvas, Qt.Key.Key_V)
+    assert V.frame == 20 and not V._near.isActive()
+    k.tabs.setCurrentIndex(0)
+    assert V.check_nav.isHidden() and not V.test_btn.isHidden()
+    k._save_queue()
+    k.shutdown()
+    # kept beside the outputs; gone when the matte is another one
+    k = K.KeyTab(s)
+    k.list.setCurrentRow(len(k.jobs) - 1)
+    assert [c.seen for c in k.preview.checks] == [True, True, False]
+    (out / "check_alpha.mp4").write_bytes(b"keyed again")
+    k._select_job(k.list.currentRow())
+    assert k.preview.checks == [] and k.fine.check_btn.text() == "Check this clip"
+    empty(k)
+    k.shutdown()
+
+
+def test_licenses(td, K, s):
+    """The seals: every model with terms of its own is in the table, its text is there, free ones have none."""
+    from ck2 import licenses as L, removal, roto_tab
+    from ck2.remove_tab import RemoveTab
+    assert set(removal.KITS) | set(roto_tab.SOFT) <= set(L.LICENSES) and roto_tab.SAM3[0] in L.LICENSES
+    assert not {m for m, _ in roto_tab.MODELS} & set(L.LICENSES)
+    folder = ROOT / "ck2" / "licenses"
+    assert {x.file for x in L.LICENSES.values() if x.file} == {f.name for f in folder.iterdir()}
+    first = {"s-lab.txt": "S-Lab License 1.0", "cc-by-nc-4.0.txt": "Attribution-NonCommercial 4.0 International",
+             "corridorkey.txt": "CORRIDOR KEY LICENCE"}
+    assert all(t in (folder / f).read_text(encoding="utf-8")[:80] for f, t in first.items())
+    for key, lic in L.LICENSES.items():
+        d = L.LicenseDialog(lic)
+        assert lic.name in d.windowTitle() and bool(lic.file) == bool(d.findChildren(L.QPlainTextEdit)), key
+    k = K.KeyTab(s)
+    r = RemoveTab(s, k)
+    for i in range(r.method.count()):
+        r.method.setCurrentIndex(i)
+        name = L.LICENSES[r.method.itemData(i)].name
+        assert r.license.key == r.method.itemData(i) and name in r.uses.text.text() and not r.uses.isHidden()
+    t = roto_tab.RotoTab(s, k, matte=True)
+    old, roto_tab.matanyone_installed = roto_tab.matanyone_installed, lambda e: True
+    pick = lambda e: (t.edges.setCurrentIndex(t.edges.findData(e)), t._edges_note())  # noqa: E731
+    pick("matanyone")
+    assert not t.license.isHidden() and "MatAnyone 2" in t.uses.text.text() and not t.uses.isHidden()
+    pick("sam")
+    assert t.license.isHidden() and t.uses.isHidden()
+    t.tracked, t.edges_used = True, "matanyone"  # the result that is there was made with it
+    t._edges_note()
+    assert not t.uses.isHidden()
+    pick("videomama")  # not installed: the edges would come from SAM
+    t.tracked = False
+    t._edges_note()
+    assert t.uses.isHidden() and not t.license.isHidden()
+    roto_tab.matanyone_installed = old
+    for x in (r, t):
+        x.close()
+    roto_tab.RotoTab._tabs.clear()
     k.shutdown()
 
 
@@ -495,6 +652,7 @@ def test_three(td, K, s):
         p = k.preview
         assert p.mode == "three" and p.current().at == (1, 5, 10) and p.current().fine and not p.three_btn.isHidden()
         assert p.frame == 5 and p.order() == [1, 0, 2] and len(p.canvas.areas()) == 3
+        assert "all three" in p.meta.text()
         p.pick(2)
         assert p.frame == 10 and p.order() == [2, 0, 1] and p.mode == "three"
         assert j.status != "done" and k.start_btn.text() == "Key this clip" and "Test of 3 frames" in k.status.text()
@@ -771,6 +929,8 @@ with tempfile.TemporaryDirectory() as td:
     test_host(td, K, s)
     test_outdated(td, K, s)
     test_fine(td, K, s)
+    test_check(td, K, s)
+    test_licenses(td, K, s)
     test_three(td, K, s)
     test_blue(td, K, s)
     test_outputs(td, K)

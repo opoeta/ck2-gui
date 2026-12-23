@@ -24,21 +24,18 @@ from .roto_tab import matanyone_installed, roto_env_python
 SCRIPT = tools.resource_root() / "ck2" / "setup_roto_env.py"  # a plain file in the packaged app too
 SAM3_URL = "https://huggingface.co/facebook/sam3"
 TOKENS_URL = "https://huggingface.co/settings/tokens"
-MATANYONE_LICENSE_URL = "https://github.com/pq-yang/MatAnyone2/blob/main/LICENSE"
+from .licenses import LICENSES  # noqa: E402
 from .ui import C  # noqa: E402
 
 DIM, OK, WARN = C["t2"], C["ok"], C["warn"]
 
 def license_text() -> str:
+    lic = LICENSES["matanyone"]
     paragraphs = (
-        tr("<b>MatAnyone 2</b> is made by S-Lab, Nanyang Technological University. Its licence is the "
-           "<b>NTU S-Lab License 1.0</b>."),
-        tr("You can use it for free for <b>non-commercial work only</b> (personal projects, learning, "
-           "research). For commercial work, such as paid client jobs, ads or a film you sell, you need "
-           "permission from S-Lab."),
+        *map(tr, lic.about),
         tr("This app does not include it: <b>Accept and install</b> downloads it from its authors "
            "(github.com/pq-yang/MatAnyone2, about 150 MB)."),
-        f"<a href='{MATANYONE_LICENSE_URL}'>{tr('Read the full licence')}</a>")
+        f"<a href='{lic.url}'>{tr('Read the full licence')}</a>")
     return "".join(f"<p>{p}</p>" for p in paragraphs)
 
 

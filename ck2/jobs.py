@@ -538,7 +538,7 @@ def refine_disk(job: Job, out_dir: Path, keys) -> dict:
     except (OSError, ValueError):
         note = None
     return {"pair": pair, "engine": [stamp(p) for p in pair or ()], "note": note,
-            "files": files if all(p.exists() for p in files.values()) else None}
+            "files": files if all(p.exists() for p in files.values()) else None, "check": check_read(out_dir, clip)}
 
 
 def refined(job: Job, disk: dict) -> dict[str, Path] | None:
@@ -579,6 +579,42 @@ def refine_cmd(job: Job, s: RunSettings, engine: Path, keys) -> list[str]:
         "note": {"settings": job.refine, "engine": [stamp(p) for p in pair]},
         "outputs": {k: str(p) for k, p in refined_outputs(out, clip, pair[0].is_dir(), keys).items()}}), encoding="utf-8")
     return [str(venv_python(engine)), str(resource_root() / "ck2" / "refine.py"), "apply", str(f)]
+
+
+# ---------------------------------------------------------------- frames to check (check.py, run by the engine's Python)
+
+def check_file(out_dir: Path, clip: str) -> Path:
+    """What was measured of the clip's matte, and which frames were seen; next to it."""
+    return out_dir / f"{clip}.check.json"
+
+
+def check_read(out_dir: Path, clip: str) -> dict | None:
+    """None: not measured yet, or the clip was keyed again since."""
+    try:
+        d = json.loads(check_file(out_dir, clip).read_text(encoding="utf-8"))
+        return d if d["stamp"] == stamp(find_existing_outputs(out_dir, clip)["alpha"]) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def check_write(out_dir: Path, clip: str, d: dict):
+    f = check_file(out_dir, clip)
+    part = f.with_name(f.name + ".part")
+    part.write_text(json.dumps(d), encoding="utf-8")
+    part.replace(f)
+
+
+def check_cmd(job: Job, s: RunSettings, engine: Path) -> list[str] | None:
+    """argv that measures the matte the engine made of the clip; None: there is none."""
+    from .tools import resource_root
+    out, clip = job_out_dir(job, s), raw_clip_name(job.input)
+    alpha = find_existing_outputs(out, clip).get("alpha")
+    if alpha is None:
+        return None
+    s.temp_dir.mkdir(parents=True, exist_ok=True)
+    f = s.temp_dir / f"ck2_check_{os.getpid()}.json"
+    f.write_text(json.dumps({"alpha": str(alpha), "stamp": stamp(alpha), "out": str(check_file(out, clip))}), encoding="utf-8")
+    return [str(venv_python(engine)), str(resource_root() / "ck2" / "check.py"), "measure", str(f)]
 
 
 # ================================================================ MLX (Mac)

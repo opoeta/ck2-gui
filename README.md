@@ -79,6 +79,11 @@ the **Log**; Ctrl+L opens it.
   presets, and copy and paste (Ctrl+Shift+C, then right-click on clips in the queue).
   **Apply to clip** (Ctrl+Enter) writes `<clip>_alpha_refined` and `<clip>_cutout_refined` next to the engine's
   files, which never change. A clip keyed again gets its adjustments again by itself. Not in the Mac's MLX engine.
+- **Frames to check**, on top of the fine adjust, lists the frames of a finished key that stand out from their
+  neighbours: area, edge, holes, loose specks. It runs by itself after the key, on the processor, and can be
+  stopped. The timeline marks them, the viewer circles the place. N and Shift+N go through them, X marks one as
+  seen, V (held) alternates with the frames beside it. It is a suggestion: it looks at the engine's matte, not at
+  the fine adjust, and misses what lasts three frames or more. Not in the Mac's MLX engine.
 - Opened by a plugin, the window says which program sent the clip. **Key and send** keys it and sends the
   result back by itself when the run ends well, never after an error or a stop. **Send finished result**
   sends what is already there. A clip with adjustments is sent adjusted; what isn't applied yet is applied
@@ -263,6 +268,8 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 - `ck2/apple_gpu.py` – runs the official engine on the Apple GPU (MPS) without modifying it
 - `ck2/fine.py`, `ck2/refine.py` – the fine adjust: its controls, and the maths, which the engine's Python runs
   on the processor (one process for the viewer, one that writes the files); `tests/test_refine.py` needs that Python
+- `ck2/check.py` – the frames to check, measured by the engine's Python; `tests/test_check.py` needs it too
+- `ck2/licenses.py`, `ck2/licenses/` – the models' licences: one table, the seal, and their texts
 - `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto screens: point / box / lasso
   picking, SAM tracking, hint export, garbage matte, MatAnyone 2 edges, EXR and shape export
 - `ck2/ck2_masks.py`, `ck2/setup_roto_env.py` – shared with ck2-davinci-plugin (keep them
@@ -292,10 +299,13 @@ on Hugging Face). MatAnyone 2 is S-Lab's (NTU S-Lab License 1.0, non-commercial 
 SAM 3 and MatAnyone 2 aren't included: they're downloaded when you install the Roto models,
 and MatAnyone 2 only after you accept its licence. ProPainter (the Remove screen) is S-Lab's too
 (S-Lab License 1.0, non-commercial use only) and is also downloaded only after you accept it,
-as are MiniMax-Remover and VideoMaMa (both CC BY-NC 4.0, non-commercial use only). TuNet is
-Apache 2.0 and included; `ck2/tunet/NOTICE` lists the changes.
+as are MiniMax-Remover (CC BY-NC 4.0) and VideoMaMa (code CC BY-NC 4.0, weights Stability AI Community
+License), both for non-commercial use only. TuNet is Apache 2.0 and included; `ck2/tunet/NOTICE` lists the
+changes. The app shows a seal beside each model that has such terms, with the text of its licence.
 
 The GUI code is yours. CorridorKey 2.0 (the model, and the official engine) is under the
-Corridor Key Licence 2.0: it's free to use, including on commercial shots. Anything you
-build on it and release has to be free and keep the CorridorKey name. The MLX port's
+Corridor Key Licence 2.0 (CC BY-NC-SA 4.0 with additional terms): it's free to use, including on
+commercial shots, but an organisation with a revenue of over US$20 million a year needs a paid seat
+for each person who uses it. Anything you build on it and release has to be free and keep the
+CorridorKey name. The MLX port's
 code is Apache 2.0, and its model files keep Corridor's licence.

@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import jobs, removal, ui
+from . import jobs, licenses, removal, ui
 from .i18n import N_, tr
 from .jobs import Job
 from .kit_installer import KitInstaller
@@ -576,6 +576,11 @@ class RotoTab(QWidget):
         self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(
             self.s.get(f"{self.ns}/model", default))))
         f.addRow(ui.label(tr("Model:"), 84), self.model_combo)
+        if self.matte:  # SAM 3 has a licence of its own; SAM 2.1 is free
+            licenses.seal_items(self.model_combo)
+            row = licenses.LicenseRow(self, self.model_combo.currentData())
+            self.model_combo.currentIndexChanged.connect(lambda _: row.set(self.model_combo.currentData()))
+            f.addRow(row)
         f.addRow(self.load_btn)
         self.clip_info = ui.muted(tr("Add clips in the Key screen, then load one here."), note=True)
         f.addRow(self.clip_info)
@@ -628,6 +633,8 @@ class RotoTab(QWidget):
         self.track_status = ui.muted(tr("Not tracked yet."), note=True)
         f.addRow(self.track_status)
 
+        self.uses = ui.StatusLine(parent=self)  # what a non-commercial model makes, said before it is made
+        self.uses.hide()
         if self.matte:
             self._build_matte_ui(pl)
         else:
@@ -645,6 +652,7 @@ class RotoTab(QWidget):
         self.apply_status.setMinimumHeight(18)
         self.apply_btn.setObjectName("primary")
         self.apply_btn.setProperty("big", True)
+        fl.addWidget(self.uses)
         fl.addWidget(self.apply_status)
         fl.addWidget(self.apply_btn)
         rl.addWidget(ui.line())
@@ -728,6 +736,9 @@ class RotoTab(QWidget):
         self.edges.setCurrentIndex(max(0, self.edges.findData(self.s.get(f"{self.ns}/edges", "matanyone"))))
         self.edges.currentIndexChanged.connect(lambda _: (self._save_timer.start(), self._edges_note()))
         f.addRow(self.edges)
+        licenses.seal_items(self.edges)
+        self.license = licenses.LicenseRow(self, self.edges.currentData())
+        f.addRow(self.license)
         self.edges_lbl = ui.muted(note=True)
         f.addRow(self.edges_lbl)
         self.mama = KitInstaller("videomama", self, self._update_enabled)
@@ -763,19 +774,23 @@ class RotoTab(QWidget):
         self._edges_note()
 
     def _edges_note(self):
+        """What the edges will be made with; the result's line tells of the ones that were."""
         if not self.matte:
             return
+        self.license.set(self.edges.currentData())
+        self.edges_lbl.hide()
         self.mama.refresh(self.edges.currentData() == "videomama" and not self.available())
         if self.edges.currentData() == "matanyone" and not matanyone_installed(self.s.engine_dir):
             self.edges_lbl.setText(tr("MatAnyone 2 isn't installed (Settings → Roto models), so the edges "
                                       "come from SAM."))
-        elif self.edges.currentData() == "matanyone":
-            self.edges_lbl.setText(tr("Made by S-Lab, NTU: free for non-commercial use only "
-                                      "(NTU S-Lab License 1.0)."))
-        elif self.edges.currentData() == "videomama":
-            self.edges_lbl.setText(tr(removal.KITS["videomama"]["credit"]))
-        else:
+            self.edges_lbl.show()
+        elif self.edges.currentData() == "sam":
             self.edges_lbl.setText(tr("Solid edges from SAM, no extra licence."))
+            self.edges_lbl.show()
+        pick = self.edges.currentData()
+        ready = (matanyone_installed(self.s.engine_dir) if pick == "matanyone" else
+                 pick == "videomama" and removal.installed(self.s.engine_dir, pick))
+        licenses.warn(self.uses, self.edges_used if self.tracked and not self.stale else pick if ready else None)
 
     def _browse_out(self):
         d = QFileDialog.getExistingDirectory(self, tr("Export folder"), self.out_edit.text() or str(Path.home()))

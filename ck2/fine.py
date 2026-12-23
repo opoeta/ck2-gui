@@ -1,20 +1,26 @@
 """Fine adjust of the Key screen: the controls, their presets and history, and the process that draws the frame.
-The maths is refine.py, run by the engine's Python: the window has neither numpy nor OpenCV."""
+The maths is refine.py, run by the engine's Python: the window has neither numpy nor OpenCV.
+On top of them the list of frames to check (check.py)."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QTimer, Signal
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import QProcess, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QSpinBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from . import tools, ui
+from .check import SENSITIVITY
 from .i18n import N_, tr
+from .procs import ask
+from .raw_dialog import number
 from .refine import DEFAULT
 from .roto_tab import RotoWorker
+from .ui import C
 
 SCRIPT = tools.resource_root() / "ck2" / "refine.py"  # a plain file in the packaged app too
 FIRST = ("despill", "grow", "soften", "black", "white")  # always in view; the rest is in closed sections
@@ -57,6 +63,19 @@ LISTS = {
                                         "engine does), the larger one (gentle) or the smaller one (strong)."),
                {"average": N_("Average"), "soft": N_("Gentle"), "strong": N_("Strong")}),
 }
+
+
+LEVELS = {"low": N_("Low"), "medium": N_("Medium"), "high": N_("High")}
+
+
+def check_text(reason: str, value: float, scale: float = 1.0) -> tuple[str, str]:
+    """What stands out in the frame, and by how much. scale: the size it was measured at."""
+    if reason == "area":
+        v = number(abs(value), 1)
+        return tr("Area"), tr("shrank {v} %", v=v) if value < 0 else tr("grew {v} %", v=v)
+    if reason == "edge":
+        return tr("Edge"), tr("changed {v} %", v=number(value))
+    return tr("Holes") if reason == "holes" else tr("Loose specks"), number(value / scale ** 2) + " px²"
 
 
 def presets_file() -> Path:
@@ -105,12 +124,67 @@ class Refiner(RotoWorker):
         self._feed()
 
 
+class CheckList(QListWidget):
+    """Frames to check: number, reason, how much. The ones seen are grey, and say so."""
+    ROW, MOST = 25, 5
+
+    class Row(QStyledItemDelegate):
+        def sizeHint(self, option, index):
+            return QSize(0, CheckList.ROW)
+
+        def paint(self, p: QPainter, option, index):
+            i, name, value, seen = index.data(Qt.ItemDataRole.UserRole)
+            r = QRectF(option.rect)
+            p.save()
+            if option.state & QStyle.StateFlag.State_Selected:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                p.setPen(QPen(QColor("#27436A"), 1))
+                p.setBrush(QColor(C["accsoft"]))
+                p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 3, 3)
+            p.setPen(QColor(C["t2"] if seen else C["t1"]))
+            fm, mid = option.fontMetrics, Qt.AlignmentFlag.AlignVCenter
+            p.setFont(option.font)
+            n = max(44, fm.horizontalAdvance(str(i + 1)) + 14)
+            w = fm.horizontalAdvance(value)
+            p.drawText(r.adjusted(7, 0, 0, 0), mid, str(i + 1))
+            p.drawText(r.adjusted(0, 0, -7, 0), mid | Qt.AlignmentFlag.AlignRight, value)
+            p.drawText(r.adjusted(n, 0, -w - 14, 0), mid, fm.elidedText(
+                name + (" · " + tr("seen") if seen else ""), Qt.TextElideMode.ElideRight, int(r.width() - n - w - 14)))
+            p.restore()
+
+    def __init__(self):
+        super().__init__()
+        self.setItemDelegate(self.Row(self))
+        self.setAccessibleName(tr("Frames to check"))
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def fill(self, rows):
+        """rows: (Check, name, value)"""
+        self.clear()
+        for c, name, value in rows:
+            it = QListWidgetItem(", ".join([str(c.frame + 1), name, value, *([tr("seen")] if c.seen else [])]))
+            it.setData(Qt.ItemDataRole.UserRole, (c.frame, name, value, c.seen))
+            self.addItem(it)
+        self.setFixedHeight(self.ROW * min(self.MOST, len(rows)) + 2)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            super().keyPressEvent(e)
+        else:
+            e.ignore()  # the viewer's keys
+
+
 class FinePanel(QWidget):
     """The controls of one clip's fine adjust. settings() has only what differs from the default."""
     changed = Signal(bool)     # True: the hand is off the control, so the frame is worth its full size
     copied = Signal()
     marked = Signal(int, int)  # test frame 0–2 goes to this frame
     unmarked = Signal()
+    check_go = Signal(int)     # to this frame to check
+    check_next = Signal()
+    check_seen = Signal()      # the frame shown
+    check_level = Signal()     # another sensitivity
+    check_run = Signal()       # check this clip, or stop checking
 
     def __init__(self, section, parent=None):
         """section(key, title, layout): makes one of the Key screen's collapsible sections."""
@@ -129,6 +203,28 @@ class FinePanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+
+        self.check = section("check", tr("Frames to check"), lay, True)
+        f = self.check.form()
+        self.level = ui.Seg()
+        for k in SENSITIVITY:
+            self.level.add(k, tr(LEVELS[k])).setAccessibleName(tr("Sensitivity") + ": " + tr(LEVELS[k]))
+        self.level.picked.connect(lambda _: self.check_level.emit())
+        self.level_row = ui.Row(ui.muted(tr("Sensitivity"), wrap=False), self.level, equal=False)
+        self.check_list = CheckList()
+        self.check_list.currentRowChanged.connect(
+            lambda r: r < 0 or self._loading or self.check_go.emit(self.check_list.item(r).data(Qt.ItemDataRole.UserRole)[0]))
+        self.seen_btn, self.next_btn = QPushButton(tr("Seen")), QPushButton(tr("Next"))
+        for b, icon, key, sig in ((self.seen_btn, "check", "X", self.check_seen), (self.next_btn, "last", "N", self.check_next)):
+            b.setIcon(ui.icon(icon, C["t1"]))
+            b.setToolTip(key)
+            b.clicked.connect(lambda _=False, sig=sig: sig.emit())
+        self.check_row = ui.Row(self.seen_btn, self.next_btn)
+        self.check_note = ui.muted(note=True)
+        self.check_btn = QPushButton()
+        self.check_btn.clicked.connect(lambda: self.check_run.emit())
+        for w in (self.level_row, self.check_list, self.check_row, self.check_note, self.check_btn):
+            f.addRow(w)
 
         self.frames = section("frames3", tr("Test frames"), lay)
         f = self.frames.form()
@@ -317,6 +413,8 @@ class FinePanel(QWidget):
         else:
             self._base[self.key] = name
             self.preset.setCurrentIndex(self.preset.findText(name))
+        # only one of the user's own can go: the one in use, changed or not
+        self.preset.model().item(self.preset.findData("-")).setEnabled(self._base.get(self.key) in self.presets)
 
     # ------------------------------------------------------------ presets
 
@@ -327,11 +425,18 @@ class FinePanel(QWidget):
             self.preset.addItem(name)
         self.preset.insertSeparator(self.preset.count())
         self.preset.addItem(tr("Save as…"), "…")
+        self.preset.addItem(tr("Delete preset…"), "-")
 
     def _preset_picked(self, i: int):
         if self.preset.itemData(i) == "…":
             self._say()
             self._save_as()
+        elif self.preset.itemData(i) == "-":
+            self._say()
+            name = self._base.get(self.key, "")
+            if ask(self, tr("Delete the preset?"), tr("{name}: clips that were adjusted with it keep their values.", name=name),
+                   tr("Delete"), tr("Cancel")):
+                self.delete_preset(name)
         else:
             self._base[self.key] = self.preset.itemText(i)
             self.put(self.presets.get(self.preset.itemText(i), {}))
@@ -346,14 +451,45 @@ class FinePanel(QWidget):
 
     def save_preset(self, name: str):
         """Under a name that is there already the new values take the place of the old ones."""
-        saved = {**load_presets(), name: self.settings()}
+        self._base[self.key] = name
+        self._store({**load_presets(), name: self.settings()})
+
+    def delete_preset(self, name: str):
+        self._base = {k: v for k, v in self._base.items() if v != name}
+        self._store({n: p for n, p in load_presets().items() if n != name})
+
+    def _store(self, saved: dict):
         f = presets_file()
         part = f.with_suffix(".part")
         part.write_text(json.dumps(saved, indent=1, ensure_ascii=False), encoding="utf-8")
         part.replace(f)
-        self._base[self.key] = name
         self._fill_presets()
         self._say()
+
+    # ------------------------------------------------------------ frames to check
+
+    def show_check(self, rows, frame: int, note: str, button: str, summary: str):
+        """rows: (Check, name, value) of the clip's frames, None: it wasn't checked. button: "" hides it."""
+        self._loading = True
+        self.level_row.setVisible(rows is not None)
+        self.check_list.setVisible(bool(rows))
+        self.check_row.setVisible(bool(rows))
+        if rows:
+            self.check_list.fill(rows)
+        self.check_note.setText(note)
+        self.check_btn.setVisible(bool(button))
+        self.check_btn.setText(button)
+        self.check.set_summary(summary)
+        self._loading = False
+        self.check_at(frame)
+
+    def check_at(self, frame: int):
+        """The playhead moved: its row, if it has one."""
+        was, self._loading = self._loading, True
+        rows = [self.check_list.item(r).data(Qt.ItemDataRole.UserRole)[0] for r in range(self.check_list.count())]
+        self.check_list.setCurrentRow(rows.index(frame) if frame in rows else -1)
+        self.seen_btn.setEnabled(frame in rows)
+        self._loading = was
 
     # ------------------------------------------------------------ test frames
 

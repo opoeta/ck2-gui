@@ -22,10 +22,12 @@ from PySide6.QtWidgets import (
 )
 
 from . import jobs, raw, ui
-from .fine import FinePanel, Refiner
+from .check import SENSITIVITY, judge
+from .fine import FinePanel, Refiner, check_text
 from .i18n import N_, tr
 from .jobs import Job, RunSettings
-from .preview import Info, Media, PreviewPane, Src, _frames, frame_args, is_still
+from .licenses import LicenseRow
+from .preview import Check, Info, Media, PreviewPane, Src, _frames, frame_args, is_still
 from .plat import BACKEND, WRAPPED, notify
 from .procs import Cmd, CommandRunner, LogView, ask
 from .raw_dialog import RawDialog, Reader as RawReader
@@ -66,6 +68,7 @@ MLX = BACKEND == "mlx"   # MLX port UI (fixed sizes, no EXR)
 MPS = BACKEND == "mps"   # official engine on the Apple GPU
 FINE = not MLX           # the Mac port hands out a foreground that is despilled already: nothing to work on
 REFINE_RE = re.compile(r"^refine (\d+)/(\d+)")
+CHECK_RE = re.compile(r"^check (\d+)/(\d+)\s*$", re.M)
 PHASES = [
     ("Loading CorridorKey v2", N_("Loading model…")),
     ("Auto VRAM:", None),  # shown verbatim
@@ -120,7 +123,7 @@ class DropList(QListWidget):
             super().dropEvent(e)
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Space):
+        if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Space) or e.text().upper() in tuple("123FNTVX"):
             e.ignore()  # the viewer's keys: a list of one column has no use for them
         else:
             super().keyPressEvent(e)
@@ -226,6 +229,11 @@ class KeyTab(QWidget):
         self._test_srcs: list[Src] = []
         self.refiner = Refiner(self)
         self.refiner.log.connect(lambda t: self.log.feed(t))
+        self.checker = CommandRunner(self)  # looks for frames to check, after the key: it holds nothing up
+        self.checker.output.connect(self._check_output)
+        self.checker.finished.connect(self._checked)
+        self._check: tuple[Job, float] | None = None  # the clip it is on, since when
+        self._check_todo: list[Job] = []
         self._disks: dict[int, dict] = {}   # what jobs.refine_disk found, until something is written
         self._applying = False  # the run writes adjusted files now, it doesn't key
         self._apply_only = False
@@ -393,6 +401,8 @@ class KeyTab(QWidget):
         self.preview.test_marks.connect(self.test_marks)
         self.preview.strip.marked.connect(self._mark)
         self.preview.refine = self._draw_fine
+        self.preview.seen.connect(self._check_seen)
+        QApplication.instance().focusChanged.connect(self._let_go)
         top.addWidget(self.preview, 1)
         self.log = LogView()
         self.log.persist("key")
@@ -464,6 +474,14 @@ class KeyTab(QWidget):
             self.fine.copied.connect(self._copy_fine)
             self.fine.marked.connect(self._mark)
             self.fine.unmarked.connect(lambda: self._mark(None))
+            level = self.s.get("key/check_level", "medium")
+            self.fine.level.set(level if level in SENSITIVITY else "medium")
+            self.fine.check_level.connect(self._check_level)
+            self.fine.check_go.connect(self.preview.goto)
+            self.fine.check_next.connect(lambda: self.preview.step_check(1))
+            self.fine.check_seen.connect(lambda: self._check_seen(self.preview.frame))
+            self.fine.check_run.connect(self._check_asked)
+            self.preview.moved.connect(self.fine.check_at)
             page("fine", tr("Fine adjust"), self.fine)
         column("out", tr("Output"))
 
@@ -673,6 +691,10 @@ class KeyTab(QWidget):
         ui.Wrap(self.frame_linear)
         f.addRow(self.frame_linear)
 
+        row = QVBoxLayout()  # the engine keys every clip: its licence is told once, under its settings
+        row.setContentsMargins(26, 10, 12, 10)
+        row.addWidget(LicenseRow(self, "engine"))
+        cols["key"].addLayout(row)
         for lay in cols.values():
             lay.addStretch()
             ui.align_labels(lay.parentWidget())
@@ -845,8 +867,13 @@ class KeyTab(QWidget):
 
     def keyReleaseEvent(self, e):
         if not e.isAutoRepeat():
-            self.preview.hold_before(False)
+            self._let_go()
         super().keyReleaseEvent(e)
+
+    def _let_go(self, *_):
+        """What is held ends with the key, and with the focus: a key let go in another window isn't heard here."""
+        self.preview.hold_before(False)
+        self.preview.hold_near(False)
 
     def _settings_changed(self, *_):
         self._summaries()
@@ -938,6 +965,8 @@ class KeyTab(QWidget):
         self._clips = {j.input: self._clips[j.input] for j in self.jobs if j.input in self._clips}
         self.queue_stack.setCurrentIndex(1 if self.jobs else 0)
         self.count_lbl.setText(str(len(self.jobs)) if self.jobs else "")
+        if self._check and self._check[0] not in self.jobs:
+            self._hold_check()
         self._actions()
         if not self._running and self._test is None:
             self._idle_status()
@@ -963,6 +992,13 @@ class KeyTab(QWidget):
         if j and j is self._test_job and len(self._test_srcs[0].at) > 1:
             text = f"<b>{tr('Test of {n} frames.', n=len(self._test_srcs[0].at))}</b> " + tr("The fine adjust works on all of them.")
             self.status_line.set("eye", text + (" " + tr("The clip isn't keyed yet.") if j.status != "done" else ""))
+            return
+        found = self._found(j) if j and j.status == "done" else None
+        if found and not all(c.seen for c, *_ in found):
+            total, seen = self._disk(j)["check"]["count"], sum(c.seen for c, *_ in found)
+            self.status_line.set("warn", tr("Keyed. <b>Frames to check: {n} of {total}</b> (seen: {seen}).", n=len(found),
+                                            total=total, seen=seen) if seen else
+                                 tr("Keyed. <b>Frames to check: {n} of {total}</b>.", n=len(found), total=total))
             return
         self.status_line.set("", tr("Ready to key.") if self.host and n else tr("Add clips to start.") if not n
                              else tr("Ready. Clips keyed: {done} of {n}.", done=done, n=n) if done
@@ -1527,6 +1563,7 @@ class KeyTab(QWidget):
             self.preview.set_sources([])
             if FINE:
                 self.fine.load(None, {})
+            self._show_checks()
         else:
             self._disks.clear()
             if FINE and self.fine.key != str(j.input):
@@ -1640,6 +1677,7 @@ class KeyTab(QWidget):
         if prefer is None and self._tab() == "fine":
             self._show_fine()
         self._say_done()
+        self._show_checks()
 
     def _show_result(self, j: Job):
         """The alpha after a run, on a frame that was keyed: a short range ends before a playhead further on."""
@@ -1663,6 +1701,7 @@ class KeyTab(QWidget):
     def _tab_changed(self, i: int):
         self.pages.setCurrentIndex(i)
         self._show_marks()
+        self._show_checks()
         if self._tab() == "fine":
             self._show_fine()
 
@@ -1783,6 +1822,7 @@ class KeyTab(QWidget):
         self.save_settings()
         self._cur_settings, self._retry, self._retried = self.run_settings(), None, set()
         self._run_list, self._apply_only = todo, True
+        self._hold_check()
         self._stop_all, self._done_count, self._total, self._not_applied = False, 0, len(todo), []
         self._set_running(True)
         self._run_next()
@@ -1854,6 +1894,119 @@ class KeyTab(QWidget):
         j = self._sel()
         if j and FINE:
             self.test_frame(tuple(dict.fromkeys(self._marks(j))))
+
+    # ---------------------------------------------------------------- frames to check
+
+    def _found(self, j: Job) -> list[tuple[Check, str, str]] | None:
+        """The clip's frames that stand out at the sensitivity of now, each with its reason and value. None: not checked."""
+        d = self._disk(j)["check"] if FINE else None
+        if d is None:
+            return None
+        seen, res = d.get("seen", ()), []
+        for i, (reason, value) in judge(d["scores"], d["typical"], self.fine.level.current()).items():
+            name, much = check_text(reason, value, d["scale"])
+            res.append((Check(i, f"{name} {much}", d["boxes"].get(str(i)), i in seen), name, much))
+        return res
+
+    def _show_checks(self):
+        if not FINE:
+            return
+        j = self._sel()
+        d, found = self._disk(j)["check"] if j else None, self._found(j) if j else None
+        note, button = tr("Key the clip to have its frames checked."), ""
+        if found is not None:
+            note = " ".join([*([] if found else [tr("No frame stands out.")]), tr(
+                "A suggestion, not a verdict: each frame of the engine's matte, without the fine adjust, is compared with its "
+                "4 neighbours. A scene cut (grey line) doesn't count.")])
+        elif j and (self._check and self._check[0] is j or j in self._check_todo):
+            note, button = tr("Measuring the frames…"), tr("Stop checking")
+        elif j and self._disk(j)["pair"]:
+            note, button = tr("This clip wasn't checked yet."), tr("Check this clip")
+        left = sum(not c.seen for c, *_ in found or ())
+        self.fine.show_check(found, self.preview.frame, note, button,
+                             tr("To check: {n}", n=left) if left else "" if found is None else tr("Nothing to check"))
+        self.preview.set_checks([c for c, *_ in found or ()], d["cuts"] if d else [], self._tab() == "fine")
+
+    def _check_next(self):
+        """The next clip that was keyed, once nothing else runs: neither the key nor what goes back to another
+        program waits for this."""
+        while self._check_todo and not (self._check or self.checker.running or self._running):
+            j = self._check_todo.pop(0)
+            if j not in self.jobs or self._disk(j)["check"]:
+                continue
+            try:
+                argv = jobs.check_cmd(j, self.run_settings(), self.s.engine_dir)
+            except OSError as e:
+                self.log.line(f"[error] {e}")
+                continue
+            if argv:
+                self._check = j, time.monotonic()
+                self.checker.run([Cmd(argv, quiet=True)])
+        self._show_checks()
+
+    def _hold_check(self):
+        """Something more important starts, or the clip left the queue. What is still to check goes on after it."""
+        if self._check:
+            self._check_todo.insert(0, self._check[0])
+            self._check = None  # before stop(): its end isn't a failure
+            self.checker.stop()
+
+    def _check_asked(self):
+        """The section's button: check the clip, or stop."""
+        j = self._sel()
+        if self._check and self._check[0] is j or j in self._check_todo:
+            self._hold_check()
+            self._check_todo.clear()
+            self._show_checks()
+        else:
+            self._check_todo.insert(0, j)
+            self._check_next()
+
+    def _check_output(self, text: str):
+        if self._check is None:
+            return
+        at = CHECK_RE.findall(text)
+        if at and self._sel() is self._check[0]:
+            self.fine.check_note.setText(tr("Measuring the frames…") + " {}/{}".format(*at[-1]))
+        rest = CHECK_RE.sub("", text)
+        if rest.strip():
+            self.log.feed(rest)
+
+    def _checked(self, ok: bool):
+        now, self._check = self._check, None
+        if now:
+            j = now[0]
+            self._disks.pop(id(j), None)
+            found = self._found(j) if ok else None
+            if found is None:
+                self.log.line(tr("The frames of {name} could not be checked. The key itself is fine.", name=j.name))
+            else:
+                self.log.line(tr("Frames to check in {name}: {n} of {total} (measured in {s} s).", name=j.name, n=len(found),
+                                 total=self._disk(j)["check"]["count"], s=round(time.monotonic() - now[1])))
+                if found and self._sel() is j and not self._running and self._test is None and not self._fail:
+                    self._idle_status()
+        self._check_next()
+
+    def _check_seen(self, frame: int):
+        j = self._sel()
+        d = self._disk(j)["check"] if j else None
+        if d is None or frame not in [c.frame for c in self.preview.checks]:
+            return
+        d["seen"] = sorted(set(d.get("seen", ())) ^ {frame})
+        try:
+            jobs.check_write(jobs.job_out_dir(j, self.run_settings()), jobs.raw_clip_name(j.input), d)
+        except OSError as e:
+            self.log.line(f"[error] {e}")  # it stays seen until the clip is chosen again
+        self._checks_changed()
+
+    def _check_level(self):
+        self.s.set("key/check_level", self.fine.level.current())
+        self._checks_changed()
+
+    def _checks_changed(self):
+        self._show_checks()
+        if not self._running and self._test is None:
+            self._idle_status()
 
     # ================================================================ running
 
@@ -1946,6 +2099,7 @@ class KeyTab(QWidget):
         self._done_count = 0
         self._total = len(todo)
         self._apply_only, self._not_applied = False, []
+        self._hold_check()
         self.refiner.stop_worker()  # its frames take memory the engine can use
         self._set_running(True)
         self.run_started.emit()
@@ -2079,6 +2233,8 @@ class KeyTab(QWidget):
             return
         if ok:
             j.status, j.made = "done", jobs.recipe(j, self._cur_settings)
+            if FINE and j not in self._check_todo:
+                self._check_todo.append(j)
         elif self._stop_all:
             j.status = "cancelled"
         else:
@@ -2147,6 +2303,8 @@ class KeyTab(QWidget):
             self._show_result(j)
         if self.host and not self._stop_all and not failed and self.jobs and self.jobs[0].status == "done":
             self._send()  # "Key and send": only a run that ended well goes back by itself
+        else:
+            self._check_next()
 
     def stop(self):
         self.stop_raw()
@@ -2299,6 +2457,9 @@ class KeyTab(QWidget):
             self._raw_info.stop()
         if self._raw_dlg:
             self._raw_dlg.reject()
+        self._hold_check()
+        self._check_todo.clear()
+        self.checker.wait(3000)
         self.preview.cleanup()
         self.refiner.stop_worker()
         for f in self.preview_files:
