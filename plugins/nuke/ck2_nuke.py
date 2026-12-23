@@ -1,5 +1,5 @@
-"""CorridorKey for Nuke: exports the selected node, runs the CorridorKey app in the background and
-builds the keyed branch. Nuke 13 or newer."""
+"""CorridorKey for Nuke: exports the selected node, opens it in the CorridorKey app and builds the keyed
+branch from what is sent back; removal runs in the background. Nuke 13 or newer."""
 import os
 import shutil
 import threading
@@ -107,7 +107,7 @@ def start(title, args, out, temp, finish):
     return t
 
 
-def key(node, first, last, parent, low_vram=False):
+def key(node, first, last, parent):
     out = ck2.new_folder(parent, node.name())
     src = os.path.join(out, node.name())
     try:
@@ -115,8 +115,8 @@ def key(node, first, last, parent, low_vram=False):
     except Exception:
         shutil.rmtree(out, ignore_errors=True)
         raise
-    args = ["key", "--input", src, "--output_dir", out, "--outputs", "alpha", "fg", "--format", "exr", "--linear",
-            "--fps", nuke.root().fps()] + (["--low_vram"] if low_vram else [])
+    args = ["ui", "--host", "Nuke", "--input", src, "--output_dir", out, "--outputs", "alpha", "fg", "--format", "exr",
+            "--linear", "--fps", nuke.root().fps()]
     return start("CorridorKey: key " + node.name(), args, out, [src], lambda o: build_key(node, o, first))
 
 
@@ -181,9 +181,9 @@ def key_selected():
     nodes = nuke.selectedNodes()
     if len(nodes) != 1:
         raise ck2.Failed("Select one node: the Read with the green or blue screen (or any node after it).")
-    a = _ask("CorridorKey: key " + nodes[0].name(), nodes[0], [("Low graphics memory", False)])
+    a = _ask("CorridorKey: key " + nodes[0].name(), nodes[0], [])
     if a:
-        key(nodes[0], a[0], a[1], a[2], low_vram=a[3][0])
+        key(nodes[0], a[0], a[1], a[2])
 
 
 @_command

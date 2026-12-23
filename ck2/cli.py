@@ -141,8 +141,10 @@ def ui(a, run):
     out = a.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     answer = out / "ck2_answer.json"
-    run.run(tools.gui_cmd("--host", json.dumps({"name": a.host, "out": str(out), "frames": a.frames}),
-                          str(a.input.resolve())))
+    say("log", text="Key the clip in the CorridorKey window, then send it back")
+    run.run(tools.gui_cmd("--host", json.dumps({
+        "name": a.host, "out": str(out), "frames": a.frames, "outputs": a.outputs, "format": a.format,
+        "fps": a.fps, "linear": a.linear}), str(a.input.resolve())))
     if not answer.exists():
         run.cancelled = True
         return None
@@ -317,6 +319,11 @@ def parser() -> argparse.ArgumentParser:
     u = sub.add_parser("ui", help="open the app's window for one clip; ends when the cutout is sent back")
     u.add_argument("--input", type=Path, required=True)
     u.add_argument("--output_dir", type=Path, required=True)
+    u.add_argument("--outputs", nargs="+", choices=jobs.ALL_OUTPUTS, default=["cutout"],
+                   help="what you need; the person can add others")
+    u.add_argument("--format", choices=("video", "exr"), default="video")
+    u.add_argument("--fps", type=float, default=24, help="for folders of frames")
+    u.add_argument("--linear", action="store_true", help="the frames are scene-linear")
     u.add_argument("--host", default="", help="name of the program that asks")
     u.add_argument("--frames", type=int, default=-1, help="only the first N frames")
     u.set_defaults(fn=ui)

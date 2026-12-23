@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.expanduser("~"), ".ck2-gui", "resolve"))
 import ck2_client as ck2  # noqa: E402
 import ck2_resolve  # noqa: E402
 
-MOVIES = (".mp4", ".mov", ".mkv", ".avi", ".mxf", ".m4v", ".webm")
+MOVIES = (".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm")  # what the app reads by itself
 
 
 class Progress:

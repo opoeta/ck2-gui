@@ -1,6 +1,6 @@
 """CorridorKey for Autodesk Flame: Media Panel > right-click a clip > CorridorKey > Key.
-Exports the clip as EXR, runs the CorridorKey app in the background and imports foreground and matte
-next to the clip. Flame 2022 or newer (Linux, macOS)."""
+Exports the clip as EXR, opens it in the CorridorKey app and imports the foreground and matte that are
+sent back next to the clip. Flame 2022 or newer (Linux, macOS)."""
 import os
 import shutil
 import sys
@@ -66,8 +66,8 @@ def _key(selection):
         exporter = flame.PyExporter()
         exporter.foreground = True  # the frames must be there when it returns
         exporter.export(clip, _preset(), source)
-        args = ["key", "--input", _frames_folder(source), "--output_dir", out, "--outputs", "alpha", "fg",
-                "--format", "exr"] + (["--linear"] if _is_linear(clip) else [])
+        args = ["ui", "--host", "Flame", "--input", _frames_folder(source), "--output_dir", out,
+                "--outputs", "alpha", "fg", "--format", "exr"] + (["--linear"] if _is_linear(clip) else [])
     except Exception as e:
         shutil.rmtree(out, ignore_errors=True)
         return _message(str(e))

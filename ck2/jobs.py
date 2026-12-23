@@ -39,7 +39,7 @@ MLX_PRECISION_TEXT = {
 # Padded (height, width) shapes the published MLX profiles exist for.
 MLX_PROFILES = [(768, 1280), (1024, 1536)]
 
-VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
+VIDEO_EXT = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm"}
 FRAME_EXT = {".png", ".jpg", ".jpeg", ".exr"}
 
 # Files download_weights.py puts in place; the runtime refuses to start without them.

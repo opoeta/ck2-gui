@@ -22,7 +22,8 @@ Without the window: `ck2-task --cli plugins` installs the plugins of every progr
 
 ## Nuke
 
-- **Key selected Read…** (menu CorridorKey): select one Read, or any node after it. You get two Reads
+- **Key selected Read…** (menu CorridorKey): select one Read, or any node after it. It opens in the CorridorKey
+  app; key it there and press **Send to Nuke**. You get two Reads
   (foreground, matte) joined with Copy and Premult.
 - **Remove with a mask…**: select the plate and the mask (a Read and a Roto, for example). White = erase.
 - The frames are first exported with Nuke's own progress bar (Nuke waits for that part), then the app works in
@@ -32,8 +33,8 @@ Without the window: `ck2-task --cli plugins` installs the plugins of every progr
 ## After Effects
 
 - Turn on *Preferences > Scripting & Expressions > Allow Scripts to Write Files and Access Network*.
-- *Window > CorridorKey.jsx*, select a footage layer, **Key selected layer**. The cutout (ProRes 4444 with
-  alpha) appears above it with the same trim, transform and effects; the original layer is hidden.
+- *Window > CorridorKey.jsx*, select a footage layer, **Key selected layer**. It opens in the
+  CorridorKey app; key it there and press **Send to After Effects**. The cutout (ProRes 4444 with alpha) appears above it with the same trim, transform and effects; the original layer is hidden.
 - Video files and EXR / PNG / JPG sequences (alone in their folder). Only the footage itself is keyed, not
   the effects on the layer.
 - After an update of After Effects with a new settings folder (25.4 -> 25.5) install the plugin again.
@@ -49,7 +50,8 @@ A UXP panel, because Adobe is retiring CEP and an unsigned CEP panel needs a reg
 3. UXP can't start a program with arguments, only open a file. So the panel opens a small script, and
    Premiere asks for your permission the first time. A command window (Terminal on macOS) stays open during the key.
 
-*Window > UXP Plugins > CorridorKey*, select one clip in the timeline, **Key selected clip**. The cutout goes on
+*Window > UXP Plugins > CorridorKey*, select one clip in the timeline, **Key selected clip**. It opens in the
+CorridorKey app; key it there and press **Send to Premiere**. The cutout goes on
 the first free track above, and the original clip is disabled. Video files at normal speed only.
 
 ## DaVinci Resolve
@@ -66,7 +68,8 @@ the first free track above, and the original clip is disabled. Video files at no
 ## Flame
 
 - Media Panel, right-click a clip, *CorridorKey > Key*. The clip is exported as EXR with Flame's own preset
-  (Flame waits for that part), then foreground and matte are imported next to the clip.
+  (Flame waits for that part) and opens in the CorridorKey app. Key it there and press **Send to Flame**: foreground
+  and matte are imported next to the clip.
 - The results are scene-linear EXR. If the clip was video (Rec.709), check the colour space of the imported clips.
 - Before Flame 2026 the plugin goes into `/opt/Autodesk/shared/python`. If that folder is protected, the
   installer shows the `sudo` command to run.
@@ -74,4 +77,5 @@ the first free track above, and the original clip is disabled. Video files at no
 ## Known limits
 
 - The app can't start in the middle of a clip: a trimmed clip is keyed from the first frame of its file.
+- R3D and BRAW from After Effects and Premiere: DaVinci Resolve Studio must be open, the app reads them through it.
 - Object removal is only in the Nuke plugin.

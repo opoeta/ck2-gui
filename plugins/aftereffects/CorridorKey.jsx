@@ -1,10 +1,10 @@
-// CorridorKey for After Effects: keys the selected footage layer with the CorridorKey app and puts the
-// cutout on top of it. Installed in "ScriptUI Panels", opened from the Window menu.
+// CorridorKey for After Effects: opens the selected footage layer in the CorridorKey app and puts the
+// cutout that is sent back on top of it. Installed in "ScriptUI Panels", opened from the Window menu.
 (function (host) {
     var windows = $.os.indexOf("Windows") === 0;
     var home = ($.getenv(windows ? "USERPROFILE" : "HOME") || Folder("~").fsName) + "/.ck2-gui";
     var dir = home + "/aftereffects";
-    var STILLS = /\.(exr|png|jpe?g)$/i, MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm)$/i;
+    var STILLS = /\.(exr|png|jpe?g)$/i, MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm|r3d|braw|crm)$/i;
     var job = null;  // the running one: {layer, started}
 
     new Folder(dir).create();  // ck2_job.js is put above this code when the panel is installed
@@ -55,7 +55,7 @@
         if (!cli) throw new Error("CorridorKey not found: open the CorridorKey app once, then try again.");
         cli = ck2Parse(cli).cli;
 
-        var args = ["key"];
+        var args = ["ui", "--host", "After Effects"];
         if (MOVIES.test(file.name)) {
             args.push("--input", file.fsName);
         } else if (STILLS.test(file.name) && !src.isStill) {
@@ -65,7 +65,7 @@
             args.push("--input", file.parent.fsName, "--fps", fps);
             if (/\.exr$/i.test(file.name)) args.push("--linear");
         } else {
-            throw new Error("CorridorKey reads mp4, mov, mkv, avi, mxf and EXR / PNG / JPG sequences, not " + file.displayName);
+            throw new Error("CorridorKey reads mp4, mov, mkv, avi, mxf, r3d, braw and EXR / PNG / JPG sequences, not " + file.displayName);
         }
         if (!layer.timeRemapEnabled && layer.stretch === 100)  // nothing after the end of the layer is needed
             args.push("--frames", Math.max(1, Math.min(Math.round(item.duration * fps),

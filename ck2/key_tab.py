@@ -106,7 +106,7 @@ class KeyTab(QWidget):
     sent = Signal()  # the cutout went back to the program that opened this window
 
     def __init__(self, settings: AppSettings, parent=None, host: dict | None = None):
-        """host: {"name", "out", "frames"} when a plugin opened this window for one clip (cli.ui)."""
+        """host: what cli.ui passes when a plugin opened this window for one clip (cli.ui)."""
         super().__init__(parent)
         self.s, self.host = settings, host
         self._raw: list[Job] = []  # camera RAW that Resolve still has to turn into a movie, the first one now
@@ -625,8 +625,10 @@ class KeyTab(QWidget):
             mlx_fit=self.mlx_fit.isChecked(),
         )
         if self.host:  # what the plugin can use; the host needs the card's memory too
-            s = replace(s, outputs=[*{*s.outputs, "cutout"}], output_format="video", cutout_linear=False,
-                        num_frames=self.host["frames"], start_mode="begin", shared_vram=MLX or WRAPPED)
+            h = self.host
+            s = replace(s, outputs=[*{*s.outputs, *h["outputs"]}], output_format=h["format"], cutout_linear=False,
+                        frame_fps=h["fps"], frame_linear=h["linear"], num_frames=h["frames"], start_mode="begin",
+                        shared_vram=MLX or WRAPPED)
         return s
 
     # ================================================================ engine state

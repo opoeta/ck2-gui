@@ -335,7 +335,8 @@ def uninstall(host: str) -> list[str]:
 
 def _in_creative_cloud() -> bool:
     base = _appdata() if IS_WIN else Path.home() / "Library/Application Support"
-    return any((base / "Adobe/UXP/Plugins/External").glob(PREMIERE_ID + "*"))
+    manifest = json.loads((tools.resource_root() / "plugins/premiere/manifest.json").read_text(encoding="utf-8"))
+    return (base / "Adobe/UXP/Plugins/External" / f"{PREMIERE_ID}_{manifest['version']}").is_dir()  # this version
 
 
 def installed(host: str) -> str:

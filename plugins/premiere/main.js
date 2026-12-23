@@ -1,5 +1,5 @@
-// CorridorKey for Premiere (UXP): keys the clip selected in the timeline with the CorridorKey app and puts
-// the cutout on a video track above it. UXP can't start a program with arguments, only open a file with the
+// CorridorKey for Premiere (UXP): opens the clip selected in the timeline in the CorridorKey app and puts
+// the cutout that is sent back on a video track above it. UXP can't start a program with arguments, only open a file with the
 // user's consent, so it opens a small script (job.cmd / run.command) in ~/.ck2-gui/premiere.
 const fs = require("fs");
 const os = require("os");
@@ -10,7 +10,7 @@ const ck2 = require("./ck2_job.js");
 const windows = os.platform().startsWith("win");
 const home = os.homedir().replace(/\\/g, "/") + "/.ck2-gui";
 const dir = home + "/premiere";
-const MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm)$/i;
+const MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm|r3d|braw|crm)$/i;
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = async (path) => { try { return await fs.readFile(path, { encoding: "utf-8" }); } catch (e) { return ""; } };
@@ -115,7 +115,7 @@ async function key() {
   try {
     const target = await selectedClip();
     const out = await newFolder(target.path.replace(/\\/g, "/"));
-    const outputs = await run(["key", "--input", target.path, "--output_dir", out, "--outputs", "cutout",
+    const outputs = await run(["ui", "--host", "Premiere", "--input", target.path, "--output_dir", out, "--outputs", "cutout",
                                ...await framesNeeded(target.clip, target.item)]);
     await place(target, outputs.cutout);
     $("info").textContent = "Done: the cutout is on the track above.";
