@@ -529,7 +529,8 @@ def train(config):
                 # <<< LPIPS por device >>>
                 if device_type != 'cuda': logging.debug(f"LPIPS running on {device_type}. May be slow.")
                 loss_fn_lpips = lpips.LPIPS(net='vgg').to(device).eval(); [p.requires_grad_(False) for p in loss_fn_lpips.parameters()]; status['success'] = True; logging.info("LPIPS model initialized.")
-            except Exception as e: logging.error(f"LPIPS init failed: {e}. Disabling.", exc_info=True); status['error'] = str(e); use_lpips = False
+            except Exception as e:  # training on without it would make another model than the one asked for
+                logging.error(f"The network of the texture loss (VGG-16, 528 MB) could not be loaded: {e}"); cleanup_ddp(); raise SystemExit(1)
         if world_size > 1: dist.broadcast_object_list([status], src=0); status = status[0]; use_lpips = status['success']
         if rank > 0 and use_lpips:
              try: loss_fn_lpips = lpips.LPIPS(net='vgg').to(device).eval(); [p.requires_grad_(False) for p in loss_fn_lpips.parameters()]
@@ -591,6 +592,7 @@ def train(config):
 
                 if 'optimizer_state_dict' in ckpt:
                      optimizer.load_state_dict(ckpt['optimizer_state_dict'])
+                     for g in optimizer.param_groups: g['lr'] = config.training.lr  # the one chosen now, not the checkpoint's
                      logging.debug("Loaded optimizer state_dict.")
                 else:
                     if is_main_process(): logging.warning("Optimizer state missing in checkpoint.")
@@ -906,6 +908,8 @@ if __name__ == "__main__":
     # --- Convert to Namespace & Validate ---
     try: config = dict_to_sns(merged_dict)
     except Exception as e: logging.error(f"CRITICAL: Config conversion failed: {e}. Exiting.", exc_info=True); exit(1) # Keep Error
+
+    if isinstance(getattr(config.training, 'lr', None), str): config.training.lr = float(config.training.lr)  # YAML reads 5e-05 as text
 
     # --- Configuration Validation (Keep concise, errors are critical) ---
     missing, error_msgs = [], []

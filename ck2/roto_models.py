@@ -1,9 +1,9 @@
 """Setup tab: "Roto models" – the optional environment for real roto.
 
-The Roto tab (and the DaVinci Resolve "CorridorKey Roto" node) run in <engine>/roto-env:
+The soft edges and SAM 3 of the Mask tab (and the DaVinci Resolve "CorridorKey Roto" node) run in <engine>/roto-env:
 SAM 3 needs transformers 5, which the engine itself can't use. MatAnyone 2 (soft edges for
 hair) is optional and non-commercial, so it's only downloaded after its licence is accepted.
-The Hint tab doesn't need any of this."""
+The rest of the Mask tab doesn't need any of this."""
 from __future__ import annotations
 
 import html
@@ -19,7 +19,8 @@ from .i18n import tr
 from .bugreport import plugin_conf
 from .plat import BACKEND
 from .procs import Cmd, CommandRunner, LogView, ask
-from .roto_tab import matanyone_installed, roto_env_python
+from .mask_tab import matanyone_installed
+from .roto_tab import roto_env_python
 
 SCRIPT = tools.resource_root() / "ck2" / "setup_roto_env.py"  # a plain file in the packaged app too
 SAM3_URL = "https://huggingface.co/facebook/sam3"
@@ -67,9 +68,9 @@ class RotoModelsPanel(QGroupBox):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 0)
 
-        desc = QLabel(tr("The <b>Roto</b> screen and the DaVinci Resolve <b>CorridorKey Roto</b> node run "
-                         "in their own environment next to the engine (<code>roto-env</code>, a few GB, "
-                         "made once). The Hint screen doesn't need it."))
+        desc = QLabel(tr("The soft edges and SAM 3 of the <b>Mask</b> screen, and the DaVinci Resolve <b>CorridorKey "
+                         "Roto</b> node, run in their own environment next to the engine (<code>roto-env</code>, a few "
+                         "GB, made once). The rest of the Mask screen doesn't need it."))
         desc.setWordWrap(True)
         desc.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(desc)
@@ -172,8 +173,8 @@ class RotoModelsPanel(QGroupBox):
 
     def _remove_all(self):
         if not ask(self, tr("Remove the Roto models?"),
-                   tr("This deletes the Roto models and their environment (a few GB). The Hint screen keeps "
-                      "working."), tr("Remove models"), tr("Cancel")):
+                   tr("This deletes the Roto models and their environment (a few GB). The Mask screen keeps "
+                      "working, with solid edges."), tr("Remove models"), tr("Cancel")):
             return
         self._run(["--uninstall"], tr("Removing the Roto models"))
 

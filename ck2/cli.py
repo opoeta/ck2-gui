@@ -250,7 +250,8 @@ def train(a, run):
     """Until "cancel", which saves the model: that is the normal end, so it reports done."""
     eng, T = _tunet(a)
     T.write_config(a.model, a.original, a.finished, resolution=a.resolution, size=a.size,
-                   batch_size=a.batch_size, flip=a.flip, affine=a.affine, gamma=a.gamma)
+                   batch_size=a.batch_size, flip=a.flip, affine=a.affine, gamma=a.gamma,
+                   loss=T.read_config(a.model).get("training", {}).get("loss", "l1"))  # a trained model can't change it
     argv, env = T.prepare_cmd(eng, a.original, a.finished, a.model, a.resolution, a.batch_size)
     run.run(argv, eng, env, _tunet_line(T))
     if run.cancelled:

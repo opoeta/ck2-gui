@@ -277,11 +277,12 @@ class Matter:
         self.model.load_weights(torch.load(str(weights), map_location=self.device))
 
     def run_full(self, frames: list, anchor: int, mask: np.ndarray, write, cancelled=lambda: False,
-                 progress=lambda i: None, log=print):
-        """run() at the frames' full resolution. If the GPU runs out of memory, it tries again
+                 progress=lambda i: None, log=print, most: int | None = None):
+        """run() at the frames' full resolution, or at `most` lines. If the GPU runs out of memory, it tries again
         smaller (2160, 1440, 1080 lines) and says so. Returns the lines used (None: full)."""
         h, w = cv2.imread(str(frames[anchor])).shape[:2]
-        tries = [None] + [n for n in (2160, 1440, 1080) if n < min(w, h)]
+        most = most if most and most < min(w, h) else None
+        tries = [most] + [n for n in (2160, 1440, 1080) if n < (most or min(w, h))]
         for k, max_short in enumerate(tries):
             try:
                 self.run(frames, anchor, mask, write, cancelled, max_short=max_short, progress=progress)

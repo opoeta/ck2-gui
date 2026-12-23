@@ -336,22 +336,33 @@ if os.environ.get("CK2_NO_SHARED_VRAM") == "1":
         print("[ck2] couldn't limit GPU memory: %s" % e, flush=True)
 """
 
+# After cv2_paths.py, in the same file.
+PATHS_HOOK = """
+if os.name == "nt":
+    try:
+        import cv2
+        patch(cv2)
+    except ImportError:
+        pass
+"""
+
 WINDOW_RE = re.compile(r"window (\d+)/(\d+)")  # the engine's progress lines
 CHUNK_RE = re.compile(r"(?:hann_|stage1: )chunk=(\d+)")
 OOM_WORDS = ("out of memory", "outofmemoryerror", "insufficient memory")
 CHUNKS = [80, 48, 24, 8, 1]
 
 
-def vram_env(shared: bool, hook_dir: Path) -> dict[str, str]:
-    """Environment for the engine: {} when it may use shared GPU memory."""
-    if shared:
-        return {}
+def engine_hook(shared: bool, hook_dir: Path) -> dict[str, str]:
+    """Environment for the engine: images in any folder (cv2_paths.py), and no shared GPU memory if it may not use it."""
+    from .tools import resource_root
     hook_dir.mkdir(parents=True, exist_ok=True)
     f = hook_dir / "sitecustomize.py"
-    if not f.exists() or f.read_text(encoding="utf-8") != VRAM_HOOK:
-        f.write_text(VRAM_HOOK, encoding="utf-8")
+    text = VRAM_HOOK + (resource_root() / "ck2" / "cv2_paths.py").read_text(encoding="utf-8") + PATHS_HOOK
+    if not f.exists() or f.read_text(encoding="utf-8") != text:
+        f.write_text(text, encoding="utf-8")
     old = os.environ.get("PYTHONPATH", "")
-    return {"CK2_NO_SHARED_VRAM": "1",
+    return {**({} if shared else {"CK2_NO_SHARED_VRAM": "1"}),
+            "OPENCV_IO_ENABLE_OPENEXR": "1",  # OpenCV looks at it when it is imported: the hook does that before the engine
             "PYTHONPATH": str(hook_dir) + (os.pathsep + old if old else "")}
 
 
@@ -429,8 +440,7 @@ def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str
     if WRAPPED:
         env.update(CK2_GPU_DEVICE=BACKEND, PYTORCH_ENABLE_MPS_FALLBACK="1")
         args = [str(APPLE_GPU_WRAPPER), str(engine), "infer", *args[1:]]  # the wrapper runs infer.py
-    else:
-        env.update(vram_env(s.shared_vram, s.temp_dir / "ck2_vram_hook"))
+    env.update(engine_hook(s.shared_vram or WRAPPED, s.temp_dir / "ck2_vram_hook"))
     return [str(venv_python(engine)), *args], env
 
 

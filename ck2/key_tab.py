@@ -153,7 +153,7 @@ class ClipRow(QStyledItemDelegate):
             p.fillRect(QRectF(r.left(), r.top(), 2, r.height()), QColor(C["acc"]))
         elif option.state & QStyle.StateFlag.State_MouseOver:
             p.fillRect(r, QColor(C["bg2"]))
-        frames, im = tab.clip_data(j)
+        frames, im, _ = tab.clip_data(j)
         th = QRectF(r.left() + 12, r.center().y() - 21.5, 76, 43)
         p.fillRect(th, QColor("#000000"))
         if im is not None:
@@ -197,7 +197,7 @@ def _with_button(field: QWidget, *buttons: QWidget) -> QHBoxLayout:
 
 class KeyTab(QWidget):
     request_setup = Signal()
-    request_hint = Signal(object)  # Job: make its hint on the Hint screen
+    request_hint = Signal(object)  # Job: make its hint on the Mask screen
     log_wanted = Signal()          # something failed: the log should be on screen
     jobs_changed = Signal()
     run_started = Signal()
@@ -545,7 +545,7 @@ class KeyTab(QWidget):
                 f.setRowVisible(wdg, False)
             f.addRow(note(tr("The Mac engine always trusts hints at 0.95 and reuses its own "
                              "matte as the next hint.")))
-        self.hint_link = QPushButton(tr("Make or redo the hint on the Hint screen"))
+        self.hint_link = QPushButton(tr("Make or redo the hint on the Mask screen"))
         self.hint_link.setObjectName("quiet")
         self.hint_link.setIcon(ui.icon("hint", C["acc"]))
         self.hint_link.clicked.connect(lambda: self._sel() and self.request_hint.emit(self._sel()))
@@ -912,10 +912,10 @@ class KeyTab(QWidget):
     # ================================================================ the queue's rows
 
     def clip_data(self, j: Job) -> list:
-        """[frames, small picture] of a clip: asked for once, painted when they arrive."""
+        """[frames, small picture, size] of a clip: asked for once, painted when they arrive."""
         m = self._clips.get(j.input)
         if m is None:
-            m = self._clips[j.input] = [0, None]
+            m = self._clips[j.input] = [0, None, (0, 0)]
 
             def pictured(im):
                 m[1] = im
@@ -924,12 +924,22 @@ class KeyTab(QWidget):
 
             def known(inf: Info | None):
                 if inf:
-                    m[0] = inf.n
+                    m[0], m[2] = inf.n, (inf.w, inf.h)
+                    if self._tiny(j):
+                        self.log.line("[warn] " + self._tiny(j))
+                        if not self._running and self._test is None:
+                            self._idle_status()
                     self.media.thumb(j.input, j.kind == "frames" and self.frame_linear.isChecked(),
                                      inf.n // 2, 86, pictured)
                 self.list.viewport().update()
             self.media.info(j.input, known)
         return m
+
+    def _tiny(self, j: Job) -> str:
+        """Measured: with 301 x 169 and 302 x 170 the engine kept a strip of the background; from 320 x 180 on it didn't."""
+        w, h = self.clip_data(j)[2]
+        return tr("{name} is only {w} × {h} pixels. In a picture this small the key can keep part of the background: "
+                  "enlarge the clip first.", name=j.name, w=w, h=h) if 0 < min(w, h) < 180 else ""
 
     def _dot(self, tab: str, color: str, tip: str):
         d = self._dots[tab]
@@ -995,6 +1005,9 @@ class KeyTab(QWidget):
         if j and j is self._test_job and len(self._test_srcs[0].at) > 1:
             text = f"<b>{tr('Test of {n} frames.', n=len(self._test_srcs[0].at))}</b> " + tr("The fine adjust works on all of them.")
             self.status_line.set("eye", text + (" " + tr("The clip isn't keyed yet.") if j.status != "done" else ""))
+            return
+        if j and self._tiny(j):
+            self.status_line.set("warn", self._tiny(j))
             return
         found = self._found(j) if j and j.status == "done" else None
         if found and not all(c.seen for c, *_ in found):

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Hint / Roto worker: SAM click-to-track, hint export, garbage-matte fill, and for the
-Roto tab MatAnyone 2 soft edges, EXR export and Fusion shapes.
+"""Worker of the Mask and Remove screens: SAM click-to-track, hint export, garbage-matte fill, soft edges
+(MatAnyone 2, VideoMaMa), EXR export and Fusion shapes.
 
-Runs as a long-lived process so the model stays loaded between clicks: the Hint tab in the
-CorridorKey engine's venv (SAM 2.1), the Roto tab in <engine>/roto-env (SAM 2.1 / SAM 3,
-MatAnyone 2). Protocol: one
+Runs as a long-lived process so the model stays loaded between clicks: in the CorridorKey engine's venv (SAM 2.1),
+or in <engine>/roto-env where the final matte or SAM 3 is wanted. Protocol: one
 JSON command per line on stdin; replies are single stdout lines starting with
 "@@" followed by JSON. Anything else printed (library logs, tqdm) is just log.
 
@@ -14,14 +13,13 @@ Commands
   prompts {objects, frame, out}            -> {ok, frame, out}   (mask preview)
   track {objects, out_dir, objects_dir?}  -> progress..., {ok, frames}
                                            (objects_dir: each object's mask too, for shapes)
-  matte {frames_dir, masks_dir, anchor, out_dir}            -> progress..., {ok, frames}
+  matte {frames_dir, masks_dir, anchor, out_dir, lines?}    -> progress..., {ok, frames}
                                            (MatAnyone 2 soft alpha, 16-bit PNGs)
-  export_matte {alpha_dir, src, kind, out_dir, name, alpha, cutout, linear}
+  export_matte {alpha_dir, src, kind, out_dir, name, alpha, cutout, settings}
                                            -> progress..., {ok, out, frames}
   shapes {objects_dir, size, out}          -> {ok, out, keyframes}
-  preview {masks_dir, frame, kind, ...}    -> {ok, out}          (hint/garbage look)
-  export_hint {masks_dir, size, out_dir, grow, soften}         -> {ok, out, frames}
-  garbage {masks_dir, src, kind, out, margin, feather, screen, fps, linear}
+  export_hint {masks_dir, size, out_dir, grow, soften, limit}  -> {ok, out, frames}
+  garbage {masks_dir, src, kind, out, margin, feather, screen, fps, linear, limit?}
                                            -> progress..., {ok, out, screen, frames}
   remove {masks_dir, src, kind, out, grow, lines, code_dir, linear}
                                            -> progress..., {ok, out, frames}
@@ -58,6 +56,7 @@ import torch  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ck2_masks as M  # noqa: E402
 import clean as C  # noqa: E402
+import refine as R  # noqa: E402
 
 EXR_HALF = [cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF]
 
@@ -238,34 +237,21 @@ class Roto:
     # ------------------------------------------------------------ shaping
 
     @staticmethod
-    def _shape(prob: np.ndarray, size, grow: int, soften: int) -> np.ndarray:
-        """prob uint8 at mask res -> float32 0..1 at `size` (w, h)."""
-        w, h = size
-        m = cv2.resize(prob, (w, h), interpolation=cv2.INTER_LINEAR)
-        m = (m >= 128).astype(np.uint8) * 255
-        if grow:
-            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * abs(grow) + 1,) * 2)
-            m = cv2.dilate(m, k) if grow > 0 else cv2.erode(m, k)
-        m = m.astype(np.float32) / 255.0
-        if soften > 0:
-            m = cv2.GaussianBlur(m, (0, 0), sigmaX=soften / 2.0)
-        return np.clip(m, 0, 1)
-
-    @staticmethod
     def _mask_files(masks_dir: str) -> list[Path]:
         files = sorted(Path(masks_dir).glob("*.png"))
         if not files:
             raise ValueError("no tracked masks yet: press Track first")
         return files
 
-    def export_hint(self, masks_dir: str, size, out_dir: str, grow: int, soften: int):
+    def export_hint(self, masks_dir: str, size, out_dir: str, grow: float, soften: float,
+                    limit: float = .5):
         files = self._mask_files(masks_dir)
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         for old in out.glob("*.png"):
             old.unlink()
         for i, f in enumerate(files):
-            m = self._shape(cv2.imread(str(f), cv2.IMREAD_GRAYSCALE), size, grow, soften)
+            m = C.shape(cv2.imread(str(f), cv2.IMREAD_GRAYSCALE), size, grow, soften, limit)
             cv2.imwrite(str(out / f"{i:06d}.png"), (m * 255).round().astype(np.uint8))
             if i % 10 == 0:
                 reply(progress=i + 1, total=len(files))
@@ -273,25 +259,7 @@ class Roto:
 
     # ------------------------------------------------------------ garbage fill
 
-    @staticmethod
-    def _screen_fill(img: np.ndarray, keep: np.ndarray, screen: str):
-        """Median colour of the screen outside the keep area. img float32 RGB."""
-        outside = img[keep < 0.01]
-        if outside.shape[0] < 64:
-            outside = img.reshape(-1, 3)
-        r, g, b = outside[:, 0], outside[:, 1], outside[:, 2]
-        if screen == "auto":
-            screen = "green" if np.median(g - np.maximum(r, b)) >= np.median(b - np.maximum(r, g)) \
-                else "blue"
-        ch = 1 if screen == "green" else 2
-        others = [c for c in (0, 1, 2) if c != ch]
-        sel = outside[(outside[:, ch] > outside[:, others[0]] * 1.15)
-                      & (outside[:, ch] > outside[:, others[1]] * 1.15)]
-        if sel.shape[0] < 64:
-            sel = outside
-        return np.median(sel, axis=0).astype(np.float32), screen
-
-    def garbage(self, masks_dir, src, kind, out, margin, feather, screen, fps, linear):
+    def garbage(self, masks_dir, src, kind, out, margin, feather, screen, fps, linear, limit=.5):
         files = self._mask_files(masks_dir)
         srcp, outp = Path(src), Path(out)
         w, h, frames = self._source_frames(srcp, kind)
@@ -301,8 +269,8 @@ class Roto:
         count = 0
         for i, img in enumerate(frames):
             f = files[min(i, len(files) - 1)]
-            keep = self._shape(cv2.imread(str(f), cv2.IMREAD_GRAYSCALE), (w, h), margin, feather)
-            fill, used = self._screen_fill(img, keep, screen if screen != "auto" or i == 0 else used)
+            keep = C.shape(cv2.imread(str(f), cv2.IMREAD_GRAYSCALE), (w, h), margin, feather, limit)
+            fill, used = C.screen_fill(img, keep, screen if screen != "auto" or i == 0 else used)
             out_img = img * keep[..., None] + fill[None, None, :] * (1 - keep[..., None])
             write(i, out_img)
             count += 1
@@ -336,7 +304,7 @@ class Roto:
             if linear:
                 img = _to_srgb(img)
             clip.append((cv2.resize(img, small, interpolation=cv2.INTER_AREA) * 255).round().astype(np.uint8))
-            m = (self._shape(prob(i), (w, h), grow, 0) >= 0.5).astype(np.uint8) * 255
+            m = (C.shape(prob(i), (w, h), grow, 0) >= 0.5).astype(np.uint8) * 255
             masks.append((cv2.resize(m, small, interpolation=cv2.INTER_AREA) > 0).astype(np.uint8) * 255)
             if i % 5 == 0:
                 reply(progress=i + 1, total=len(files))
@@ -356,7 +324,7 @@ class Roto:
             new = cv2.resize(painted, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32) / 255
             if linear:
                 new = _to_linear(new)
-            a = self._shape(prob(i), (w, h), grow + rim, rim * 2 / 3)[..., None]
+            a = C.shape(prob(i), (w, h), grow + rim, rim * 2 / 3)[..., None]
             write(i, np.where(a > 0, img * (1 - a) + new * a, img))
 
         self._paint_out(method, clip, masks, code, frame_done)
@@ -477,7 +445,7 @@ class Roto:
 
     # ------------------------------------------------------------ Roto: soft edges / export
 
-    def matte(self, frames_dir: str, masks_dir: str, anchor: int, out_dir: str):
+    def matte(self, frames_dir: str, masks_dir: str, anchor: int, out_dir: str, lines: int | None = None):
         """MatAnyone 2 from the tracked mask on `anchor`: soft alpha (hair, motion blur)."""
         env = Path(sys.prefix)
         if not M.matanyone_ready(env):
@@ -500,7 +468,7 @@ class Roto:
 
         used = mt.run_full(frames, anchor, (mask >= 128).astype(np.uint8), write,
                            progress=lambda d: reply(progress=d, total=len(frames)) if d % 4 == 0 else None,
-                           log=lambda t: print(t, flush=True))
+                           log=lambda t: print(t, flush=True), most=lines)
         print(f"[roto] MatAnyone 2 at {'full resolution' if used is None else f'{used} lines'}", flush=True)
         del mt
         if self.device == "cuda":
@@ -563,20 +531,29 @@ class Roto:
         return w, h, frames()
 
     def export_matte(self, alpha_dir: str, src: str, kind: str, out_dir: str, name: str,
-                     alpha: bool = True, cutout: bool = True):
+                     alpha: bool = True, cutout: bool = True, settings: dict | None = None):
         """Full-resolution EXRs: <name>_alpha.######.exr (the matte) and <name>_cutout.######.exr
-        (RGBA, premultiplied, the source's own colour values)."""
+        (RGBA, premultiplied, unlike the Key screen's; the source's own colour values).
+        settings: the fine adjust of the matte (refine.py), as the viewer shows it."""
         files = sorted(Path(alpha_dir).glob("*.png"))
         if not files:
             raise ValueError("track first")
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         w, h, frames = self._source_frames(Path(src), kind)
-        n = 0
-        for i, img in enumerate(frames):
-            raw = cv2.imread(str(files[min(i, len(files) - 1)]), cv2.IMREAD_UNCHANGED)
+        p, n = {**R.DEFAULT, **(settings or {})}, 0
+
+        def matte(i):
+            if i >= len(files):
+                return None
+            raw = cv2.imread(str(files[i]), cv2.IMREAD_UNCHANGED)
             a = raw.astype(np.float32) / (65535.0 if raw.dtype == np.uint16 else 255.0)
-            a = np.clip(cv2.resize(a, (w, h), interpolation=cv2.INTER_CUBIC), 0, 1)
+            return np.clip(cv2.resize(a, (w, h), interpolation=cv2.INTER_CUBIC), 0, 1)
+        before, now, after = None, None, matte(0)
+        for i, img in enumerate(frames):
+            if i < len(files):  # a longer source keeps the last mask
+                before, now, after = now, after, matte(i + 1)
+            a = R.refine_alpha(now, p, 1.0, before, after)
             if alpha:
                 cv2.imwrite(str(out / f"{name}_alpha.{i:06d}.exr"), a, EXR_HALF)
             if cutout:
@@ -601,27 +578,6 @@ class Roto:
         Path(out).parent.mkdir(parents=True, exist_ok=True)
         Path(out).write_text(M.fusion_setting(objs, full_w, full_h, scale))
         return {"out": out, "keyframes": sum(len(v) for v in objs.values())}
-
-    # ------------------------------------------------------------ preview
-
-    def preview(self, masks_dir, frame, frames_dir, kind, out, grow=0, soften=0,
-                margin=60, feather=30, screen="auto"):
-        f = Path(masks_dir) / f"{int(frame):06d}.png"
-        if not f.exists():
-            raise ValueError("track first to preview this frame")
-        img_path = sorted(Path(frames_dir).glob("*.jpg"))[int(frame)]
-        img = cv2.imread(str(img_path))[..., ::-1].astype(np.float32) / 255
-        h, w = img.shape[:2]
-        prob = cv2.imread(str(f), cv2.IMREAD_GRAYSCALE)
-        if kind == "hint":
-            m = self._shape(prob, (w, h), grow, soften)
-            res = np.repeat(m[..., None], 3, axis=2)
-        else:
-            keep = self._shape(prob, (w, h), margin, feather)
-            fill, _ = self._screen_fill(img, keep, screen)
-            res = img * keep[..., None] + fill * (1 - keep[..., None])
-        cv2.imwrite(out, (np.clip(res[..., ::-1], 0, 1) * 255).round().astype(np.uint8))
-        return {"out": out}
 
 
 def main():

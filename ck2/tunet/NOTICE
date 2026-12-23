@@ -8,7 +8,8 @@ Changes made by ck2-gui:
   a "tunet.stop" file in the model folder ends training with a last checkpoint; checkpoints are
   written to a temporary file first; a checkpoint that can't be resumed stops the run instead of
   being overwritten; nothing is saved when no step ran; exit code 1 on failure; previews are made
-  without gradients; folder names with [ ] work.
+  without gradients; folder names with [ ] work; a new learning rate also counts when training goes
+  on; training ends if the network of the LPIPS loss can't be loaded; "5e-05" is read as a number.
 - inference.py: that device choice; weights_only=True; image borders are no longer black; folder
   names with [ ] work.
 - utils/convert_nuke.py: weights_only=True; no 3 second pause; TorchScript's functions imported

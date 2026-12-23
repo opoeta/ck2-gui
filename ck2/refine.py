@@ -31,6 +31,8 @@ os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")
 try:
     import cv2
     import numpy as np
+    from cv2_paths import patch
+    patch(cv2)
 except ImportError:  # the window's own Python has neither: it only needs DEFAULT
     cv2 = np = None
 

@@ -39,6 +39,15 @@ def test_pure(td):
     assert parse_probe(b'{"streams": [{"nb_frames": "7", "r_frame_rate": "25/1", "width": 4, "height": 2}]}').n == 7
     assert parse_probe(b"") is None and parse_probe(b'{"streams": []}') is None and parse_probe(b"x") is None
 
+    env = jobs.engine_hook(False, td / "hook")  # what the engine starts with
+    compile((td / "hook" / "sitecustomize.py").read_text(encoding="utf-8"), "hook", "exec")
+    assert env["CK2_NO_SHARED_VRAM"] == "1" and env["PYTHONPATH"].startswith(str(td / "hook"))
+    assert "CK2_NO_SHARED_VRAM" not in jobs.engine_hook(True, td / "hook")
+    from ck2.train_tab import Rate
+    assert all(abs(Rate.rate(Rate.steps(x)) / x - 1) < .06 for x in (1e-5, 3e-5, 1e-4, 2e-4, 5e-4))
+    r = subprocess.run([sys.executable, str(ROOT / "ck2_gui.py"), "--version"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.strip()
+
     # What Resolve's helper says, for the window: one sentence, an unknown one as it came.
     assert raw.explain("") == raw.ERRORS[0] and "Preferences > System > General" in raw.ERRORS[0]
     assert raw.explain("Resolve can't read D:/x/A001.R3D") == "Resolve can't read this clip."
@@ -573,9 +582,9 @@ def test_check(td, K, s):
 
 def test_licenses(td, K, s):
     """The seals: every model with terms of its own is in the table, its text is there, free ones have none."""
-    from ck2 import licenses as L, removal, roto_tab
+    from ck2 import licenses as L, mask_tab, removal, roto_tab
     from ck2.remove_tab import RemoveTab
-    assert set(removal.KITS) | set(roto_tab.SOFT) <= set(L.LICENSES) and roto_tab.SAM3[0] in L.LICENSES
+    assert set(removal.KITS) | set(mask_tab.SOFT) <= set(L.LICENSES) and roto_tab.SAM3[0] in L.LICENSES
     assert not {m for m, _ in roto_tab.MODELS} & set(L.LICENSES)
     folder = ROOT / "ck2" / "licenses"
     assert {x.file for x in L.LICENSES.values() if x.file} == {f.name for f in folder.iterdir()}
@@ -594,21 +603,22 @@ def test_licenses(td, K, s):
             continue
         name = L.LICENSES[r.method.itemData(i)].name
         assert r.license.key == r.method.itemData(i) and name in r.uses.text.text() and not r.uses.isHidden()
-    t = roto_tab.RotoTab(s, k, matte=True)
-    old, roto_tab.matanyone_installed = roto_tab.matanyone_installed, lambda e: True
-    pick = lambda e: (t.edges.setCurrentIndex(t.edges.findData(e)), t._edges_note())  # noqa: E731
+    t = mask_tab.MaskTab(s, k)
+    t._kit = lambda: True
+    old, mask_tab.matanyone_installed = mask_tab.matanyone_installed, lambda e: True
+    pick = lambda e: (t.edges.setCurrentIndex(t.edges.findData(e)), t._update_enabled())  # noqa: E731
     pick("matanyone")
+    assert t.uses.isHidden()  # the final matte isn't wanted
+    t.matte.box.setChecked(True)
     assert not t.license.isHidden() and "MatAnyone 2" in t.uses.text.text() and not t.uses.isHidden()
     pick("sam")
     assert t.license.isHidden() and t.uses.isHidden()
-    t.tracked, t.edges_used = True, "matanyone"  # the result that is there was made with it
-    t._edges_note()
-    assert not t.uses.isHidden()
     pick("videomama")  # not installed: the edges would come from SAM
-    t.tracked = False
-    t._edges_note()
-    assert t.uses.isHidden() and not t.license.isHidden()
-    roto_tab.matanyone_installed = old
+    assert t.uses.isHidden() and not t.license.isHidden() and "VideoMaMa" in t.edges_lbl.text()
+    t.edges_used = "videomama"  # the edges that are there were made with it
+    t._update_enabled()
+    assert not t.uses.isHidden()
+    mask_tab.matanyone_installed = old
     for x in (r, t):
         x.close()
     roto_tab.RotoTab._tabs.clear()
@@ -873,17 +883,17 @@ def test_raw(td, K, s):
 
 
 def test_visit(td, K, s):
-    """A look at Hint, Roto or Remove starts no model and makes no folder; a click in the viewer does."""
+    """A look at Mask or Remove starts no model and makes no folder; a click in the viewer does."""
     from PySide6.QtTest import QTest
     from ck2 import roto_tab
+    from ck2.mask_tab import MaskTab
     from ck2.remove_tab import RemoveTab
     (td / "visit").mkdir()
     clip = frames(td / "visit" / "clip")
     k = K.KeyTab(s)
     k.add_paths([clip])
     j = k.jobs[-1]
-    for t, name in ((roto_tab.RotoTab(s, k), "clip_roto"), (roto_tab.RotoTab(s, k, matte=True), "clip_rotomatte"),
-                    (RemoveTab(s, k), "clip_remove")):
+    for t, name in ((MaskTab(s, k), "clip_roto"), (RemoveTab(s, k), "clip_remove")):
         asked = []
         t.available, t.load_clip = lambda: None, lambda force=False: asked.append(force)
         t.refresh_clips()
@@ -909,6 +919,96 @@ def test_visit(td, K, s):
     k.shutdown()
 
 
+def test_mask(td, K, s):
+    """The Mask screen: the projects of the two old screens open unchanged, and what each destination needs."""
+    from ck2 import roto_tab
+    from ck2.mask_tab import FINAL, GARBAGE, MaskTab
+    clip = frames(td / "shot", 6)
+    k = K.KeyTab(s)
+    k.add_paths([clip])
+    j = k.jobs[-1]
+    pick = {"1": {"2": {"points": [[5, 5], [9, 9]], "labels": [1, 1], "box": None, "regions": []}}}
+    for n, (name, w, edges) in enumerate((("shot_roto", 32, ""), ("shot_rotomatte", 64, "sam"))):
+        for sub, ext in (("frames", "jpg"), ("masks", "png")):
+            (td / name / sub).mkdir(parents=True)
+            for i in range(6):
+                im = QImage(w, w * 3 // 4, QImage.Format.Format_RGB32)
+                im.fill(QColor("white" if sub == "masks" else "green"))
+                im.save(str(td / name / sub / f"{i:06d}.{ext}"))
+        f = td / name / "roto.json"
+        f.write_text(json.dumps({"prompts": pick, "obj": "1", "tracked": True, "stale": False, "edges": edges, "model": "x"}))
+        os.utime(f, (n + 1, n + 1))  # the second one is newer
+    files = lambda: {f: f.read_bytes() for d in ("shot_roto", "shot_rotomatte") for f in (td / d).rglob("*") if f.is_file()}  # noqa: E731
+    before = files()
+    t = MaskTab(s, k)
+    for w in t.drawers:
+        w.ask = lambda *a: None  # no engine here: nothing is drawn
+    t.clip_combo.setCurrentIndex(t.clip_combo.count() - 1)
+    t.open_clip()
+    wait(lambda: t.nframes == 6, "the old project")
+    t.full = (64, 48)
+    assert t.dir.name == "shot_rotomatte" and t._wanted() == ["matte"] and t.edges.currentData() == "sam"
+    assert not t.work_box.isHidden() and t.work_combo.count() == 2 and t.frame == 2
+    for name in t.SHOWS:
+        t._show(name)
+    t._save_state()
+    t.work_combo.setCurrentIndex(0)
+    t._work_picked()
+    wait(lambda: t.nframes == 6, "the other project")
+    t.full = (64, 48)
+    assert t.dir.name == "shot_roto" and t._wanted() == ["hint", "garbage"] and t._ready() and not t._needs_full()
+    t.want_hint()
+    t._save_state()
+    t._reopen()
+    assert files() == before and not t.worker.running()  # opening and looking wrote nothing
+
+    # A slider shows what it changes and is kept, in this project only.
+    t.margin.setValue(90)
+    assert t._shown() == GARBAGE
+    t.sliders["grow"].setValue(-10)
+    assert t._shown() == FINAL and t._fine() == {"grow": -1.0}
+    t._save_state()
+    after = files()
+    assert {f.name for f in after if after[f] != before.get(f)} == {"roto.json"}
+    assert after[td / "shot_rotomatte" / "roto.json"] == before[td / "shot_rotomatte" / "roto.json"]
+    assert json.loads((td / "shot_roto" / "roto.json").read_text())["destinos"]["margin"] == 90
+
+    # The hint and the garbage matte are made of what is tracked; the worker's answers move the clip on.
+    sent = []
+    t._ensure_worker = lambda: True
+    t.worker.send = lambda cb=None, **c: sent.append((cb, c))
+    done = []
+    t.applied.connect(done.append)
+    t.deliver()
+    assert [c["cmd"] for _, c in sent] == ["export_hint"] and sent[0][1]["limit"] == .5 and t.working()
+    sent[0][0]({"ok": True, "out": str(td / "h")})
+    assert sent[1][1]["cmd"] == "garbage" and sent[1][1]["margin"] == 90
+    sent[1][0]({"ok": True, "out": str(td / "g"), "screen": "green"})
+    assert done == [j] and j.hint_path == td / "h" and j.input == td / "g" and j.original_input == clip and not t.working()
+    assert t._source(j) == clip
+
+    # A step that fails ends the chain and changes nothing.
+    sent.clear()
+    t.deliver()
+    sent[0][0]({"ok": False})
+    assert len(sent) == 1 and len(done) == 1 and not t.working()
+
+    # The final matte wants the clip's own resolution.
+    t.matte.box.setChecked(True)
+    t.edges.setCurrentIndex(t.edges.findData("sam"))
+    t._refresh()
+    assert t._needs_full() and "32 px" in t.state.text.text()
+    t._scale_prompts(2)
+    assert t.prompts["1"]["2"]["points"] == [[10, 10], [18, 18]]
+    t.matte.box.setChecked(False)
+    t.stale = True
+    t._refresh()
+    assert not t._needs_full() and "tracked again" in t.state.text.text()
+    for x in (t, k):
+        x.shutdown()
+    roto_tab.RotoTab._tabs.clear()
+
+
 def test_remove(td, K, s):
     """The Remove screen's bookkeeping: old projects, the painting, the range, and the names of the clips it saves."""
     from ck2 import roto_tab
@@ -932,7 +1032,7 @@ def test_remove(td, K, s):
     r.clip_combo.setCurrentIndex(r.clip_combo.count() - 1)
     r.open_clip()
     wait(lambda: r.nframes == 40, "the old project")
-    assert r.tracked and r.prompts == old["prompts"] and r.strokes == [] and r._can_remove()
+    assert r.tracked and r.prompts == old["prompts"] and r.strokes == [] and r._ready()
     assert r.method.currentData() == "plate" and r.range.value() == (0, 39)
     assert r.pages.currentIndex() == 1  # tracked: the result is what comes next
 
@@ -1023,6 +1123,7 @@ with tempfile.TemporaryDirectory() as td:
     test_outputs(td, K)
     test_raw(td, K, s)
     test_visit(td, K, s)
+    test_mask(td, K, s)
     test_remove(td, K, s)
     del s  # QSettings writes its file when it goes: before the folder does
 print("ok")

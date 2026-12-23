@@ -429,7 +429,7 @@ class Canvas(QWidget):
         cur = pane.current()
         name = pane.tag_of(cur) if cur else ""
         test = cur is not None and (cur.at is not None or cur.fine is not None and not pane.before)
-        first = tr("Engine") if pane.pair() else tr("Original")
+        first = tr("Engine") if pane.pair() else pane.first()
         if pane.mode == "three":
             for area, k in zip(areas, pane.order()):
                 p.save()
@@ -884,9 +884,14 @@ class PreviewPane(QWidget):
         i = self.combo.currentIndex()
         return self._sources[i] if 0 <= i < len(self._sources) else None
 
+    def first(self) -> str:
+        """The name of what a comparison is with."""
+        tag = self._sources and self._sources[0].tag or "Original"
+        return tr(tag)
+
     def tag_of(self, s: Src) -> str:
         if s.tag:
-            return tr("Original") if self.before else tr(s.tag)
+            return self.first() if self.before else tr(s.tag)
         if self.before and s.fine:
             return tr("Engine")
         if s.fine and s.at is None:

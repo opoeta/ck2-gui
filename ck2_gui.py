@@ -7,7 +7,7 @@
 
 Run with:  uv run --script ck2_gui.py   (or ./ck2-gui, ck2-gui.bat, or the packaged app)
 `--task <name> ...` runs one background setup step (used by the app itself).
-`--cli key|remove|info ...` is for other programs: see docs/CLI.md.
+`--cli key|remove|info ...` is for other programs: see docs/CLI.md. `--version` prints the version.
 """
 import sys
 from pathlib import Path
@@ -17,6 +17,10 @@ if not getattr(sys, "frozen", False):
 
 
 def entry() -> int:
+    if sys.argv[1:] == ["--version"]:
+        from ck2 import __version__
+        print(__version__)
+        return 0
     if len(sys.argv) > 1 and sys.argv[1] == "--task":
         from ck2.tools import run_task
         return run_task(sys.argv[2:])

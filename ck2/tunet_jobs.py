@@ -82,7 +82,9 @@ def frames_dir(path: Path, model_dir: Path, side: str) -> Path:
 
 def write_config(model_dir: Path, original: Path, finished: Path, *, resolution: int = 512,
                  size: int = 64, batch_size: int = 2, amp: bool = True, flip: bool = False,
-                 affine: bool = False, gamma: bool = False) -> Path:
+                 affine: bool = False, gamma: bool = False, lr: float = 1e-4, loss: str = "l1",
+                 lpips_weight: float = 1.0, epoch: int = 500, overlap: float = 0.25, keep: int = 4,
+                 preview: int = 35) -> Path:
     """<model_dir>/tunet.yaml, on top of ck2/tunet/base/base.yaml. JSON is valid YAML."""
     model_dir = Path(model_dir).resolve()
     augs = []
@@ -97,10 +99,12 @@ def write_config(model_dir: Path, original: Path, finished: Path, *, resolution:
     config = {
         "data": {"src_dir": str(frames_dir(Path(original).resolve(), model_dir, "original")),
                  "dst_dir": str(frames_dir(Path(finished).resolve(), model_dir, "finished")),
-                 "output_dir": str(model_dir), "resolution": resolution},
+                 "output_dir": str(model_dir), "resolution": resolution, "overlap_factor": overlap},
         "model": {"model_size_dims": size},
-        "training": {"batch_size": batch_size, "use_amp": amp},
-        "logging": {"log_interval": 5, "preview_batch_interval": 35},
+        "training": {"batch_size": batch_size, "use_amp": amp, "lr": lr, "loss": loss, "lambda_lpips": lpips_weight,
+                     "iterations_per_epoch": epoch},
+        "saving": {"keep_last_checkpoints": keep},
+        "logging": {"log_interval": 5, "preview_batch_interval": preview},
         "dataloader": {"num_workers": 2, "datasets": {"shared_augs": augs}},
     }
     model_dir.mkdir(parents=True, exist_ok=True)

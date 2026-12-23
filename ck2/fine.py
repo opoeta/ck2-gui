@@ -78,6 +78,15 @@ def check_text(reason: str, value: float, scale: float = 1.0) -> tuple[str, str]
     return tr("Holes") if reason == "holes" else tr("Loose specks"), number(value / scale ** 2) + " px²"
 
 
+def control(k: str) -> ui.Slider:
+    """The slider of one of refine.py's settings."""
+    name, tip, lo, hi, kw = CONTROLS[k]
+    w = ui.Slider(lo, hi, round(DEFAULT[k] * kw["scale"]), title=tr(name), **kw)
+    w.title.setToolTip(tr(tip))
+    w.bar.setToolTip(tr(tip) + "\n" + tr("Ctrl: ten times finer. Shift: big steps. Double click: the default."))
+    return w
+
+
 def presets_file() -> Path:
     return tools.data_dir() / "fine_presets.json"
 
@@ -314,10 +323,7 @@ class FinePanel(QWidget):
         self.load(None, {})
 
     def _slider(self, k: str) -> ui.Slider:
-        name, tip, lo, hi, kw = CONTROLS[k]
-        w = self.sliders[k] = ui.Slider(lo, hi, round(DEFAULT[k] * kw["scale"]), title=tr(name), **kw)
-        w.title.setToolTip(tr(tip))
-        w.bar.setToolTip(tr(tip) + "\n" + tr("Ctrl: ten times finer. Shift: big steps. Double click: the default."))
+        w = self.sliders[k] = control(k)
         w.valueChanged.connect(self._moved)
         return w
 

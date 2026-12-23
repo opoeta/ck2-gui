@@ -49,8 +49,8 @@ On a Mac, check the **Mac engine** in Settings first.
 
 ### The window
 
-A rail on the left switches between the screens: **Key**, **Hint**, **Roto**, **Remove**, **Train** and
-**Settings** (Ctrl+1 to Ctrl+6). The bar at the bottom shows the engine, the card and the newest line of
+A rail on the left switches between the screens: **Key**, **Mask**, **Remove**, **Train** and
+**Settings** (Ctrl+1 to Ctrl+6; Ctrl+2 and Ctrl+3 both open Mask). The bar at the bottom shows the engine, the card and the newest line of
 the **Log**; Ctrl+L opens it.
 
 **Key** has the clips on the left, the viewer in the middle and the inspector on the right:
@@ -142,7 +142,7 @@ git tag v1.0.0 && git push origin v1.0.0
 GitHub Actions (`.github/workflows/release.yml`) builds the `.exe`, AppImage and `.dmg`
 and publishes them. "Run workflow" on the Actions tab builds them without a release.
 
-## Picking what to keep (Hint, Roto and Remove screens)
+## Picking what to keep (Mask and Remove screens)
 
 The screens pick the same way, on any frame (the toolbar above the picture, or its key):
 
@@ -156,49 +156,48 @@ The screens pick the same way, on any frame (the toolbar above the picture, or i
 The mask shows straight away. Then **Track through the whole clip**, scrub through it, fix any
 frame where it drifts and track again. Your picks are saved with the clip.
 
-## Hint screen: help CorridorKey key the right thing
+## Mask screen: one selection, several destinations
 
-A quick, tracked helper matte (SAM 2.1). It isn't final roto: see the Roto screen for that.
+Add the clip in **Key**, open **Mask** and click the viewer to load it. The first time, SAM 2.1 downloads
+from Hugging Face (Large ≈ 0.9 GB). Pick what to keep and track it once (above), then tick in **Destination**
+what you want made of it. The viewer follows the adjustments of the hint, the garbage matte and the final matte
+live; nothing is written until you press the button at the bottom.
 
-1. Add the clip in **Key**, open **Hint** and click the viewer to load it. The first time,
-   SAM 2.1 downloads from Hugging Face (Large ≈ 0.9 GB).
-2. Pick what to keep and track it (above).
-3. **Hint:** shrink/grow and soften settings for CorridorKey's hint.
-   **Garbage matte:** everything farther than the margin from what you picked (crew, stands,
-   other actors) is painted with the clip's own screen colour, so it can't appear in any
-   output.
-4. Click **Use for this clip in the Key queue**. This writes `<clip>_roto/hint/` in the clip's output folder (PNG
-   hints) and `<clip>_roto/<clip>.mov` (the garbage-matted clip, ProRes 4444), and points
-   the Key job at them. Outputs still go to `out_<clip>/`.
+- **Hint for the Key screen:** a soft helper matte for CorridorKey, in `<clip>_roto/hint/` (PNG) in the clip's
+  output folder. The clip in Key points at it. **Threshold** (Advanced) is how sure SAM has to be; the mask is cut
+  there first, then shrunk or grown, then softened.
+- **Garbage matte:** everything farther than the margin from what you picked (crew, stands, other actors) is
+  painted with the clip's own screen colour, so it can't appear in any output. Written as `<clip>_roto/<clip>.mov`
+  (ProRes 4444), which the clip in Key then uses as its input. Outputs still go to `out_<clip>/`.
+- **Final matte:** real roto, also without a green screen, in the export folder (default `<clip>_roto_export/`
+  next to the clip) at the clip's full resolution. **Edges:** **MatAnyone 2** makes soft edges with hair detail
+  and motion blur, **VideoMaMa** the finest hair (both need **Settings → Roto models**, and are free for
+  non-commercial use only); **SAM only** gives solid edges and needs nothing more. The fine adjust of the Key screen
+  works on it too.
+  - `<clip>_alpha.######.exr`: the matte;
+  - `<clip>_cutout.######.exr`: RGBA, **premultiplied**, in the clip's own colour values. The cutout of the Key
+    screen is another kind: the engine writes straight alpha, and linear colours when it is EXR.
+- **Shapes for Fusion:** `<clip>_shapes.setting`, one keyframed Polygon mask per object. Drag it into Fusion's node
+  editor to fix the roto by hand. Shapes have solid edges, so the hair stays in the matte: a common setup is
+  the matte for the hair and the shapes to clean up the body.
 
-The Hint screen runs in the official engine's Python environment, using the same GPU (NVIDIA
-or the Apple GPU). It isn't available with the MLX engine. SAM is unloaded automatically
-when keying starts, so CorridorKey gets the GPU memory. (The folder keeps its old
-`_roto` name; one next to the clip, from an earlier version, is still used.)
+The hint and the garbage matte are made from frames 1280 pixels wide. The final matte needs the clip's **full
+resolution**: if you tick it on a clip that was tracked for a hint, the screen says that it **has to be tracked
+again** and does it with the same selection. Only SAM looks at a smaller copy (1024 lines; the model always works at
+that size). At 4K MatAnyone 2 needs a lot of GPU memory: if it runs out, it tries again at 2160, 1440, then 1080
+lines and says so in the log; **Resolution** (Advanced) sets it by hand.
 
-## Roto screen: real roto without a green screen
+**Projects of the Hint and Roto screens** (versions before this one) open where they are: `<clip>_roto` and
+`<clip>_rotomatte`, also next to the clip. Nothing in them changes until you change something, and neither is deleted.
+A clip that has both shows them under **Work**.
 
-Needs **Settings → Roto models** once (below).
-
-1. Open **Roto**, pick what to keep and track it (above). **Model:** SAM 2.1, or **SAM 3**
-   (newest; needs a Hugging Face token).
-2. **Edges:** **MatAnyone 2** makes soft edges with hair detail and motion blur (it runs
-   after the tracking; free for non-commercial use only). **SAM only** gives solid edges.
-   After tracking, the picture shows the soft matte.
-3. **Export** writes to the chosen folder (default `<clip>_roto_export/` next to the clip), at
-   the clip's full resolution:
-   - `<clip>_alpha.######.exr`: the matte;
-   - `<clip>_cutout.######.exr`: RGBA, premultiplied, in the clip's own colour values;
-   - `<clip>_shapes.setting`: one keyframed Polygon mask per object. Drag it into
-     Fusion's node editor to fix the roto by hand. Shapes have solid edges, so the hair
-     stays in the matte: a common setup is the matte for the hair and the shapes to clean
-     up the body.
-
-Roto works at the clip's **full resolution**: the masks, exact lassos and MatAnyone 2's edges are all made at full size. Only SAM looks at a smaller copy (1024 lines; the model always works at that size). At 4K MatAnyone 2 needs a lot of GPU memory: if it runs out, it tries again at 2160, 1440, then 1080 lines and says so in the log.
+The screen runs in the official engine's Python environment, on the same GPU (NVIDIA or the Apple GPU); only the
+soft edges and SAM 3 use the environment of the Roto models. It isn't available with the MLX engine. SAM is unloaded
+automatically when keying starts, so CorridorKey gets the GPU memory.
 
 ### Settings → Roto models
 
-The Roto screen (and the DaVinci Resolve plugin's **CorridorKey Roto** node) runs in its own
+The soft edges and SAM 3 (and the DaVinci Resolve plugin's **CorridorKey Roto** node) run in their own
 environment next to the engine, `roto-env` (a few GB, with PyTorch for your GPU), because
 SAM 3 needs a newer `transformers` than the engine can use. **Install** creates it.
 
@@ -257,8 +256,9 @@ removed area. The clean plate keeps them.
 [TuNet](https://github.com/tpc2233/tunet) learns the change between two versions of the same
 frames, for example beauty work or a cleaned face, and then does it on the rest of the shot. Choose the
 original and the finished frames (folders with matching names, or two videos), press **Train**
-and stop when the preview looks right. The model is saved when you stop, and training goes on
-from there next time. Then apply it to a clip, or export it for Nuke or Flame.
+and stop when the preview looks right and the loss curve is flat. The model is saved when you stop, and
+training goes on from there next time. **Advanced** has the learning rate, the loss (L1, or L1 + LPIPS for texture),
+the tile overlap and the augmentations; they are written to `tunet.yaml` in the model's folder. Then apply it to a clip, or export it for Nuke or Flame.
 
 Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copied.
 
@@ -280,8 +280,9 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
   masks, seam, grain) in the engine's Python; `tests/test_clean.py` needs it too
 - `ck2/check.py` – the frames to check, measured by the engine's Python; `tests/test_check.py` needs it too
 - `ck2/licenses.py`, `ck2/licenses/` – the models' licences: one table, the seal, and their texts
-- `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto screens: point / box / lasso
-  picking, SAM tracking, hint export, garbage matte, MatAnyone 2 edges, EXR and shape export
+- `ck2/roto_tab.py` – picking and tracking, shared by the Mask screen (`ck2/mask_tab.py`) and the Remove screen;
+  `ck2/roto_worker.py` – SAM, hint export, garbage matte, MatAnyone 2 edges, EXR and shape export
+- `ck2/cv2_paths.py` – lets OpenCV read and write paths with accents on Windows, in the app's scripts and the engine
 - `ck2/ck2_masks.py`, `ck2/setup_roto_env.py` – shared with ck2-davinci-plugin (keep them
   identical): lasso and SAM helpers, MatAnyone 2, Fusion shapes; the Roto environment installer
 - `ck2/roto_models.py` – Settings → Roto models

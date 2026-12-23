@@ -141,6 +141,9 @@ QSlider::sub-page:horizontal:disabled { background:#4A4F57; border-color:#4A4F57
 QSlider[fine="true"]::sub-page:horizontal:disabled { background:@field; border-color:@line; }
 QSlider::handle:horizontal:disabled { background:#6A6F77; }
 
+QFrame#dest { border:1px solid @line2; border-radius:4px; background:@bg2; }
+QFrame#dest[on="true"] { border-color:@acc; }
+
 QProgressBar { min-height:4px; max-height:4px; border:1px solid @line2; border-radius:3px; background:@field; }
 QProgressBar::chunk { background:@acc; border-radius:2px; }
 QProgressBar[state="ok"]::chunk { background:@ok; }
@@ -270,6 +273,11 @@ def head(text: str) -> QLabel:
     f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
     lbl.setFont(f)
     return lbl
+
+
+def foldable(path) -> str:
+    """A path as rich text that can break after each folder."""
+    return re.sub(r"([\\/])", "\\1\u200b", html.escape(str(path)))
 
 
 def muted(text: str = "", note: bool = False, wrap: bool = True) -> QLabel:
@@ -496,12 +504,12 @@ class Slider(QWidget):
     the default back. value() counts in steps of 1/scale (scale 100: 95 is shown as 0.95). Arrows and wheel move
     one step, with Shift ten; with Ctrl a tenth of one, where the value has decimals. Double click: the default.
     With a title: the title, the field and the button in one line, the bar under them in the pane's whole width.
-    most: what the field takes beyond the bar's ends; sub: parts of a step; digits: decimals always shown."""
+    most: what the field takes beyond the bar's ends; sub: parts of a step; digits: decimals always shown; field: one that shows the value in another unit."""
     valueChanged = Signal(float)
 
     def __init__(self, lo: int, hi: int, value: int, default: int | None = None, scale: float = 1,
                  suffix: str = "", parent=None, title: str = "", most: tuple[int, int] | None = None,
-                 sub: int | None = None, digits: int | None = None):
+                 sub: int | None = None, digits: int | None = None, field: Number | None = None):
         super().__init__(parent)
         self.default, self._scale = value if default is None else default, scale
         self._sub = sub or (10 if scale > 1 else 1)  # the bar counts in these parts of a step
@@ -513,7 +521,7 @@ class Slider(QWidget):
         self.bar = _Track(Qt.Orientation.Horizontal) if title else QSlider(Qt.Orientation.Horizontal)
         self.bar.setProperty("fine", bool(title))
         self.bar.setRange(lo * self._sub, hi * self._sub)
-        self.field = Number(len(str(scale)) - 1, len(str(self._sub)) - 1) if digits is None else Number(digits)
+        self.field = field or Number(len(str(scale)) - 1, len(str(self._sub)) - 1) if digits is None else Number(digits)
         self.field.setRange(low / scale, high / scale)
         self.field.setSuffix(suffix)
         self.field.nudge = self._nudge

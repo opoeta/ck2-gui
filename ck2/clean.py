@@ -8,6 +8,8 @@ One function, Take.clean(), makes both the viewer's picture and the final file, 
   clean.py worker       one JSON command per line on stdin, one "@@" + JSON line per answer
       {cmd: frame, take, frame, view: clean|mask, out}  -> {ok, w, h, scale, ms, plate?}: raw RGBA, 8 bits, in `out`
       {cmd: write, take, format: same|mov|png, fps, out}  -> progress..., {ok, out, frames, ms}
+      {cmd: shape, view: hint|garbage, mask, picture, width, grow, soften, limit, screen, out}
+                            -> {ok, w, h, scale, ms}: what the Mask screen makes of a tracked mask (see shape())
       quit
 
 `take` = {work, source, count, linear, track, strokes, method, first, last, grow, feather, grain, ramp,
@@ -109,7 +111,7 @@ def save_fill(folder: Path, fill: dict):
 
 if cv2 is not None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from refine import Clip, ahead, reply, screen8, to_linear, to_srgb
+    from refine import Clip, _blur, _grow, ahead, reply, screen8, to_linear, to_srgb
 
 
 # ---------------------------------------------------------------- masks
@@ -143,6 +145,29 @@ def cover(m, grow: float, feather: float = 0.0):
     d = cv2.distanceTransform((~hard).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     a = np.clip((grow + feather - d) / max(feather, 1.0) + (feather < 1), 0, 1)
     return np.maximum(a * a * (3 - 2 * a), m)
+
+
+def shape(prob, size, grow: float, soften: float, limit: float = .5):
+    """A tracked mask (uint8, SAM's probability) -> float 0..1 at `size` (w, h): cut at `limit`, then grown or shrunk,
+    then made soft. The hint, the garbage matte and their previews all come from here."""
+    m = (cv2.resize(prob, tuple(size), interpolation=cv2.INTER_LINEAR) >= limit * 256).astype(np.uint8) * 255
+    return np.clip(_blur(_grow(m, grow).astype(np.float32) / 255, soften), 0, 1)
+
+
+def screen_fill(img, keep, screen: str):
+    """(colour, "green" or "blue"): the median of the screen outside the area to keep. img: float32 RGB."""
+    outside = img[keep < 0.01]
+    if outside.shape[0] < 64:
+        outside = img.reshape(-1, 3)
+    r, g, b = outside[:, 0], outside[:, 1], outside[:, 2]
+    if screen == "auto":
+        screen = "green" if np.median(g - np.maximum(r, b)) >= np.median(b - np.maximum(r, g)) else "blue"
+    ch = 1 if screen == "green" else 2
+    others = [c for c in (0, 1, 2) if c != ch]
+    sel = outside[(outside[:, ch] > outside[:, others[0]] * 1.15) & (outside[:, ch] > outside[:, others[1]] * 1.15)]
+    if sel.shape[0] < 64:
+        sel = outside
+    return np.median(sel, axis=0).astype(np.float32), screen
 
 
 def box_of(on, margin: int):
@@ -713,6 +738,25 @@ class Worker:
             im = np.dstack([screen8(c, take.linear), np.full(c.shape[:2], 255, np.uint8)])
         im.tofile(m["out"])
         return dict(ok=True, w=im.shape[1], h=im.shape[0], scale=1.0, ms=round((time.perf_counter() - t0) * 1000), **more)
+
+    def do_shape(self, m):
+        t0, prob = time.perf_counter(), cv2.imread(m["mask"], cv2.IMREAD_GRAYSCALE)
+        pic = cv2.imread(m["picture"], cv2.IMREAD_COLOR)
+        if prob is None or pic is None:
+            return dict(ok=False, error="no frame")
+        k = min(1.0, 1280 / pic.shape[1])
+        w, h = (round(v * k) for v in pic.shape[1::-1])
+        px = w / m["width"]  # radii are pixels of the clip
+        a = shape(prob, (w, h), m["grow"] * px, m["soften"] * px, m["limit"])
+        im = np.full((h, w, 4), 255, np.uint8)
+        if m["view"] == "hint":
+            im[..., :3] = (a * 255 + .5).astype(np.uint8)[..., None]
+        else:
+            img = cv2.resize(pic, (w, h), interpolation=cv2.INTER_AREA)[..., ::-1].astype(np.float32) / 255
+            fill, _ = screen_fill(img, a, m["screen"])
+            im[..., :3] = ((img * a[..., None] + fill * (1 - a[..., None])) * 255 + .5).astype(np.uint8)
+        im.tofile(m["out"])
+        return dict(ok=True, w=w, h=h, scale=k, ms=round((time.perf_counter() - t0) * 1000))
 
     def do_write(self, m):
         t0, take, out = time.perf_counter(), self.take(m["take"]), Path(m["out"])

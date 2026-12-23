@@ -1,7 +1,7 @@
 """Remove tab: pick an object, track it with SAM 2.1, correct the mask with a brush, and take the object out: with a
 clean plate made from the clip (no AI, no GPU), or painted by ProPainterX or MiniMax-Remover.
 
-Same picking and tracking as the Hint tab, in the engine's own venv. clean.py draws what the viewer shows and writes
+Same picking and tracking as the Mask tab, in the engine's own venv. clean.py draws what the viewer shows and writes
 the clean clip, a new file next to the original that joins the Key queue as its own clip."""
 from __future__ import annotations
 
@@ -9,16 +9,14 @@ import copy
 import itertools
 import json
 import math
-import os
 import shutil
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QSizePolicy, QSlider, QStackedWidget, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget,
+    QCheckBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QWidget,
 )
 
 from . import clean, jobs, licenses, removal, ui
@@ -26,7 +24,7 @@ from .fine import Refiner, picture
 from .i18n import N_, tr
 from .jobs import Job
 from .kit_installer import KitInstaller
-from .preview import ZOOMS, PreviewPane, Src
+from .preview import Src
 from .roto_tab import UNDO_KEY, RotoTab, RotoWorker
 from .tools import resource_root
 
@@ -48,36 +46,6 @@ def _discard(part: Path):
     except OSError:
         pass  # still open: it stays, under its own name
 
-
-class Timeline(QSlider):
-    """The frame slider, with bands (frames painted, or to be made again) and marks (frames with a selection)."""
-
-    def __init__(self, orientation):
-        super().__init__(orientation)
-        self.bands: list[tuple[int, int]] = []
-        self.marks: list[int] = []
-
-    def show_on(self, bands, marks):
-        if (bands, marks) != (self.bands, self.marks):
-            self.bands, self.marks = bands, marks
-            self.update()
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        opt, st = QStyleOptionSlider(), self.style()
-        self.initStyleOption(opt)
-        groove, handle = (st.subControlRect(QStyle.ComplexControl.CC_Slider, opt, sc, self) for sc in
-                          (QStyle.SubControl.SC_SliderGroove, QStyle.SubControl.SC_SliderHandle))
-        n, y = max(1, self.maximum()), handle.center().y() + 1
-        x = lambda i: groove.x() + handle.width() / 2 + i / n * (groove.width() - handle.width())  # noqa: E731
-        p = QPainter(self)
-        p.setClipRegion(QRegion(self.rect()) - QRegion(handle, QRegion.RegionType.Ellipse))
-        p.setPen(QPen(QColor(ui.C["acc"]), 1))
-        p.setBrush(QColor(79, 163, 255, 90))
-        for a, b in self.bands:
-            p.drawRect(QRectF(x(a) - 1, y - 6, max(3.0, x(b) - x(a) + 2), 11))
-        for i in self.marks:
-            p.fillRect(QRectF(x(i) - 1, y - 8, 2, 15), QColor(ui.C["warn"]))
 
 
 class Frames(QWidget):
@@ -143,120 +111,52 @@ class RemoveTab(RotoTab):
     RESET_TEXT = N_("This deletes the selection, the tracked masks, the painting and what the AI made for {name}. "
                     "Clips you saved stay. You cannot undo this.")
     WORK = (*RotoTab.WORK, "fill", "test")
-    SCRUB, STAYS = Timeline, True
-    _stopped_by_user = False
+    FOLDER, AFTER = "_remove", (4, 5)
+    SHOWS, RESULT = (N_("Mask"), N_("Original"), N_("Clean")), ("Clean",)
 
     def _build_ui(self):
         self.strokes: list[dict] = []
-        self.full = (0, 0)
-        self.fps = 24.0
         self.testing: tuple[int, int] | None = None  # the frames of the last test, while they are what is shown
         self.plate: dict | None = None  # what clean.py says of the clean plate
         self._fill: dict = {"frames": {}}
         self._saved: tuple[str, Path] | None = None  # the settings of the clip saved last, and where it is
-        self._track_id = ""
-        self._quiet = True  # controls are being set, not used
-        self._after = None
         self._at, self._image, self._range, self._format = 0, "", None, ""
         self.painter, self.masker = Refiner(self, SCRIPT), Refiner(self, SCRIPT)
         self.writer = RotoWorker(self)
+        self.drawers = [self.painter, self.masker]
         for w in (self.painter, self.masker, self.writer):
             w.log.connect(lambda t: self.log.feed(t))
         for w in (self.painter, self.writer):
             w.progress.connect(self._on_progress)
-        self._tick = QTimer(self, singleShot=True, interval=80)
-        self._tick.timeout.connect(self._refresh)
-        self._clock = QTimer(self)  # playing where the mask is edited
-        self._clock.timeout.connect(self._next_frame)
         super()._build_ui()
-
-        # ---- the picture: where the mask is edited, or the result
-        left = self.view.parentWidget()
-        lay = left.layout()
-        edit = QWidget()
-        el = QVBoxLayout(edit)
-        el.setContentsMargins(0, 0, 0, 0)
-        el.setSpacing(0)
-        for _ in range(3):  # its toolbar, a line and the view
-            el.addWidget(lay.itemAt(0).widget())
-        el.setStretch(2, 1)
-        self.pane = PreviewPane(self.key.preview.media)
-        self.pane.only_picture()
-        self.pane.refine = self._draw
-        self.pane.before_btn.setToolTip(tr("Hold to see the original (\\)"))
-        self.pane.moved.connect(self._pane_moved)
-        self.pane.played.connect(self._pane_played)
-        self.pages = QStackedWidget()
-        self.pages.addWidget(edit)
-        self.pages.addWidget(self.pane)
-        lay.insertWidget(0, self.pages, 1)
 
         for tool, text, tip in (("brush", tr("Brush") + "  N", tr("Paint what the automatic mask missed, a shadow for example.")),
                                 ("eraser", tr("Eraser") + "  E", tr("Take away from the mask, painted or automatic."))):
             self.tool_btns[tool] = self.tool_seg.add(tool, text, "remove" if tool == "eraser" else tool, tip)
-        self.show_combo = ui.Combo()
-        self.show_combo.setAccessibleName(tr("Show"))
-        self.show_combo.setFixedWidth(118)
-        for text in (N_("Mask"), N_("Original"), N_("Clean")):
-            self.show_combo.addItem(tr(text), text)
-        self.show_combo.activated.connect(lambda _: self._show_picked())
-        self.zoom_combo = ui.Combo()
-        self.zoom_combo.setAccessibleName(tr("Zoom"))
-        self.zoom_combo.setFixedWidth(86)
-        for z in ZOOMS:
-            self.zoom_combo.addItem(f"{int(z * 100)}%" if z else tr("Fit"), z)
-        self.zoom_combo.activated.connect(lambda _: self._zoom(self.zoom_combo.currentData()))
-        self._show_lbl = ui.muted(tr("Show"), wrap=False)
-        for w in (self._show_lbl, self.show_combo, self.zoom_combo):
-            self.tools.addWidget(w)
-        self.tools.setSpacing(8)
+        self.pane.before_btn.setToolTip(tr("Hold to see the original (\\)"))
         self.view.mask_item.setOpacity(1)
-        self.legend = QLabel(tr("Mask: automatic (dashed) + painted (dotted)").upper(), self.view)
-        self.legend.setStyleSheet("background:rgba(0,0,0,184); color:#FFFFFF; font-size:10px; font-weight:bold; "
-                                  "border:1px solid rgba(255,255,255,72); border-radius:3px; padding:2px 6px")
-        self.legend.move(12, 12)
-        self.legend.hide()
+        self.legend.setText(tr("Mask: automatic (dashed) + painted (dotted)").upper())
         self.view.painted.connect(self._painted)
         self.view.sized.connect(lambda w: self.size.setValue(max(1, round(w * self._per_px()))))
-        self.view.zoomed.connect(self._zoomed)
-
-        # ---- one transport for both
-        self.play_btn = ui.IconButton("play", tr("Play (Space)"), px=20)
-        self.play_btn.clicked.connect(self.play)
         self.test_btn = QPushButton(tr("Test this stretch"))
         self.test_btn.setIcon(ui.icon("test", ui.C["t1"]))
         self.test_btn.setToolTip(tr("Removes the object on {n} frames around this one, to see the result and how long the "
                                     "clip will take. The rest stays as it is (T)", n=STRETCH))
         self.test_btn.clicked.connect(self.test)
-        self.nav.removeWidget(self.next_btn)
-        self.nav.insertWidget(2, self.play_btn)
-        self.nav.insertWidget(3, self.next_btn)
         self.nav.insertWidget(5, self.test_btn)
-        self.frame_lbl.setFont(ui.mono())
-        self.frame_lbl.setMinimumWidth(96)
-
-        # ---- the foot: what the clip needs next, and how far the work is
-        foot = self.apply_btn.parentWidget().layout()
-        self.state = ui.StatusLine()
-        foot.insertWidget(0, self.state)
-        foot.insertWidget(foot.indexOf(self.apply_btn), self.prog)
-        foot.addWidget(self.stop_btn)
-        self.apply_status.setMinimumHeight(0)
-
-        for i, sec in enumerate(self.steps):
-            sec.toggled.connect(lambda on, i=i: on and not self._quiet and i > 0 and self._go(i >= 4))
-        self.obj_combo.currentIndexChanged.connect(lambda _: self._tick.start())
-        QApplication.instance().focusChanged.connect(self._let_go)
         self.key.frame_linear.toggled.connect(lambda _: (self._go(False), self._go(True)) if self.pages.currentIndex() else None)
         self._set_options(self._defaults())
         self._brush()
         self._arrange()
         self._set_tool(self.view.tool)
-        self._quiet = False
+
+    def _step_opened(self, i: int):
+        if i:
+            self._go(i >= 4)
 
     # ================================================================ the steps after tracking
 
-    def _build_hint_ui(self, pl):
+    def _build_steps(self, pl):
         f = self._step(pl, tr("4 · Correct the mask"))
         self.size = ui.Slider(1, 300, 40, 40, suffix=" px", title=tr("Brush size"), most=(1, 1000))
         self.size.setToolTip(tr("In pixels of the clip. [ and ] change it, and so does Shift + drag on the picture."))
@@ -294,6 +194,11 @@ class RemoveTab(RotoTab):
         licenses.seal_items(self.method)
         self.license = licenses.LicenseRow(self, "")
         f.addRow(self.license)
+        self._exr = False
+        self.eight = ui.StatusLine()
+        self.eight.set("warn", tr("The AI fills in 8 bits: brightness above 1.0 is cut in the removed area. The rest of the "
+                                  "picture keeps it."))
+        f.addRow(self.eight)
         self.source = ui.Combo()
         self._narrow(self.source)
         self.source.addItem(tr("Median of the clip (automatic)"), "median")
@@ -382,24 +287,6 @@ class RemoveTab(RotoTab):
         self.to_queue.toggled.connect(self._changed)
         f.addRow(self.to_queue)
 
-        self.apply_btn = QPushButton()
-        self.apply_btn.clicked.connect(lambda: self._action() if self._action else None)
-        self._action = None
-        self.apply_status = QLabel("")
-
-    def _step(self, pl, title: str):
-        f = ui.step(pl, title)
-        self.steps.append(f.section)
-        return f
-
-    def _arrange(self):
-        """Opens the steps that come next."""
-        self._quiet, was = True, self._quiet
-        ready = self._can_remove()
-        for i, sec in enumerate(self.steps):
-            sec.set_open(i in ((4, 5) if ready else (0, 1, 2)))
-        self._quiet = was
-
     # ================================================================ settings
 
     def _defaults(self) -> dict:
@@ -443,28 +330,19 @@ class RemoveTab(RotoTab):
         return {**super()._state(), "strokes": self.strokes, "remove": self._options()}
 
     def _load_state(self) -> dict:
-        self._stop_play()
-        self.pages.setCurrentIndex(0)
-        self.pane.set_sources([])
         st = super()._load_state()
         self.strokes = st.get("strokes") or []
         self.testing = self.plate = self._saved = None
         self._fill = clean.load_fill(self.dir / "fill")
         self._set_options({**self._defaults(), **(st.get("remove") or {})})
-        self.apply_status.setText("")
-        self.prog.setValue(0)
         return st
 
     def _ai(self) -> bool:
         return self.method.currentData() != "plate"
 
-    def _can_remove(self) -> bool:
+    def _ready(self) -> bool:
         """There is a mask of now: tracked, painted, or both."""
         return self.nframes > 0 and (self.tracked and not self.stale or bool(self.strokes) and not self._clean_prompts())
-
-    def _track_stamp(self) -> str:
-        f = self.dir / "masks" / "000000.png"
-        return str(f.stat().st_mtime_ns) if self.tracked and f.is_file() else ""
 
     def _take(self, frame: int | None = None) -> dict:
         """What clean.py has to know. frame: for the viewer, which may show a test."""
@@ -500,6 +378,7 @@ class RemoveTab(RotoTab):
             w.setVisible(not ai)
         for w in (self._lines_lbl, self.lines, self.ramp, self.test_btn):
             w.setVisible(ai)
+        self.eight.setVisible(ai and self._exr)
         kind = self.source.currentData()
         self.source_btn.setVisible(not ai and kind != "median")
         self.source_btn.setText(tr("Frame {n} · use the one on screen", n=self._at + 1) if kind == "frame" else
@@ -529,7 +408,7 @@ class RemoveTab(RotoTab):
         if d:
             self.folder.setText(d)
 
-    # ================================================================ what differs from Hint
+    # ================================================================ what differs from Mask
 
     def _mark(self, j: Job) -> str:
         return "  ✓ " + tr("tracked") if (self._roto_dir(j) / "masks").is_dir() else ""
@@ -546,98 +425,32 @@ class RemoveTab(RotoTab):
             self.kit.set_kit(kit)
         self.kit.setVisible(self._ai())
         self.kit.refresh(self._ai() and not self.available())
-        has = self.nframes > 0
-        for sec in self.steps[3:]:
-            sec.body.setEnabled(has)
-        for w in (self.play_btn, self.prev_btn, self.next_btn, self.scrub, self.show_combo, self.zoom_combo):
-            w.setEnabled(has)
-        self.undo_btn.setEnabled(has and bool(self.undo))
-        working = self.working()
-        for w in (self.track_btn, self.reset_btn, self.undo_btn):  # a clip being saved reads the masks
-            w.setEnabled(w.isEnabled() and not working)
-        self.prog.setVisible(working)
-        self.apply_btn.setVisible(not working)
-        self._tick.start()
 
     def _frames_ready(self):
         size = jobs.probe(self._source(self.job))
-        self.full = (size.width, size.height) if size else (0, 0)
-        self.fps = size.fps if size and size.fps else self.key.run_settings().frame_fps
-        files = sorted((self.dir / "frames").glob("*.jpg"))
+        count = len(list((self.dir / "frames").glob("*.jpg")))
         for w in (self.span, self.range):
-            w.set_count(len(files))
-        a, b = self._range or (0, len(files) - 1)
-        self.range.set(a, min(b, len(files) - 1))
+            w.set_count(count)
+        a, b = self._range or (0, count - 1)
+        self.range.set(a, min(b, count - 1))
         self._quiet, was = True, self._quiet
         self.format.clear()
-        exr = self.job.kind == "frames" and size and size.ext == ".exr"
+        self._exr = exr = bool(self.job.kind == "frames" and size and size.ext == ".exr")
+        self._method_shown()
         for k in ("same", "mov", "png") if exr else ("mov", "png") if self.job.kind == "video" else ("png", "mov"):
             self.format.addItem(tr(FORMATS[k]), k)
         self.format.setCurrentIndex(max(0, self.format.findData(self._format)))
         self._quiet = was
         super()._frames_ready()
-        self._track_id = self._track_stamp()
         self._brush()
-        self._arrange()
-        if self._can_remove():
+        if self._ready():
             self._go(True)
         self._refresh()
 
-    def _sam_open(self) -> bool:
-        return self.worker.running() and self.worker.session_dir == str(self.dir / "frames")
-
-    def _open_sam(self, then=None):
-        """SAM takes GPU memory, so it opens when the selection is used: not to look at a clip that is tracked."""
-        self._after = then or self._after
-        if self.worker.doing(("load_model", "open")) or not self._ensure_worker():
-            return
-
-        def ready():
-            then, self._after = self._after, None
-            if then:
-                then()
-        super()._open_sam(ready)
-
-    def _ready_for_prompts(self) -> bool:
-        if not self.nframes or self.working():
-            return False
-        if not self._sam_open():
-            self._open_sam()
-        return self.worker.running()
-
-    def _request_prompt_mask(self):
-        if self._sam_open():
-            super()._request_prompt_mask()
-        self._show_overlay()
-
-    def _reopen(self):
-        self.worker.stop_worker()  # SAM comes back when it is needed
-        self._update_enabled()
-
-    def release(self):
-        super().release()
-        self.painter.stop_worker()  # its frames take memory the engine can use
-
-    def load_clip(self, force: bool = False):
-        if force and self.job:
-            self._save_state()  # it is read from the file again
-        super().load_clip(force)
-
-    def track(self):
-        if self._clean_prompts() and not self._sam_open():
-            self._open_sam(self.track)
-            return
-        self._go(False)
-        super().track()
-
-    def _update_track_status(self):
-        super()._update_track_status()
-        stamp = self._track_stamp() if self.nframes else ""
-        if stamp != self._track_id:
-            self._track_id = stamp
-            if stamp:
-                self._arrange()
-        self._tick.start()
+    def goto(self, i: int, force=False):
+        super().goto(i, force)
+        if self.nframes and self.span.value()[0] == self.span.value()[1]:
+            self.span.set(self.frame, self.frame)
 
     def _reset_all(self):
         if super()._reset_all():
@@ -647,11 +460,6 @@ class RemoveTab(RotoTab):
             self._paint_shown()
 
     # ================================================================ painting
-
-    def _per_px(self) -> float:
-        """Pixels of the clip for one of the picture on screen."""
-        w = self.view.frame_item.pixmap().width()
-        return self.full[0] / w if w and self.full[0] else 1.0
 
     def _brush(self):
         self.view.set_brush(self.size.value() / self._per_px(), self.soft.value() / 100)
@@ -704,12 +512,10 @@ class RemoveTab(RotoTab):
         self._update_enabled()
 
     def _undo(self):
-        if not self.nframes or not self.undo or self.working():
-            return
-        self._go(False)
-        if self.undo[-1][0] != "paint":
+        if not self.nframes or not self.undo or self.working() or self.undo[-1][0] != "paint":
             super()._undo()
             return
+        self._go(False)
         _, f, self.strokes = self.undo.pop()
         self.goto(int(f))
         self._paint_shown()
@@ -734,91 +540,41 @@ class RemoveTab(RotoTab):
         if tool in TOOLS and tool in self.tool_btns:
             self.tool_btns[tool].setChecked(True)
             self.view.set_tool(tool)
+            self._go(False)
+            self._help()
+            if not self._quiet:
+                for sec in self.steps[4:]:  # room for the brush's own controls
+                    sec.set_open(False)
+                self.steps[3].set_open(True)
         else:
             super()._set_tool(tool)
         self.exact_cb.setVisible(self.view.tool == "lasso")
-        if not hasattr(self, "pages"):  # still being built
-            return
-        self._go(False)
-        if tool in TOOLS and not self._quiet:
-            for sec in self.steps[4:]:  # room for the brush's own controls
-                sec.set_open(False)
-            self.steps[3].set_open(True)
-        self._help()
 
     def _help(self):
-        key = lambda *a: " · ".join(f"<b style='color:{ui.C['t1']}'>{k}</b> {t}" for k, t in a)  # noqa: E731
         undo = QKeySequence(UNDO_KEY).toString(QKeySequence.SequenceFormat.NativeText)
         if self.pages.currentIndex():
-            text = key((tr("Space"), tr("play")), ("I / O", tr("mark the range")),
-                       *([("T", tr("test the stretch around this frame"))] if self._ai() else []),
-                       ("\\", tr("hold to see the original")), (tr("Wheel"), tr("zoom")), ("← →", tr("frames")))
+            text = self._keys((tr("Space"), tr("play")), ("I / O", tr("mark the range")),
+                              *([("T", tr("test the stretch around this frame"))] if self._ai() else []),
+                              ("\\", tr("hold to see the original")), (tr("Wheel"), tr("zoom")), ("← →", tr("frames")))
         elif self.view.paints:
-            text = key((tr("Drag"), tr("paints") if self.view.tool == "brush" else tr("erases")),
-                       *([("Alt", tr("erases"))] if self.view.tool == "brush" else []), ("[ ]", tr("size")),
-                       (undo, tr("undo")), (tr("Wheel"), tr("zoom")), ("← →", tr("frames")), (tr("Blue band"), tr("painted frames")))
+            text = self._keys((tr("Drag"), tr("paints") if self.view.tool == "brush" else tr("erases")),
+                              *([("Alt", tr("erases"))] if self.view.tool == "brush" else []), ("[ ]", tr("size")),
+                              (undo, tr("undo")), (tr("Wheel"), tr("zoom")), ("← →", tr("frames")), (tr("Blue band"), tr("painted frames")))
         else:
-            super()._set_tool(self.view.tool)
+            super()._help()
             return
         self.help_lbl.setText(text)
         self.help_lbl.setToolTip("")
 
-    def _go(self, result: bool):
-        """To the result, or to where the mask is edited."""
-        if result == bool(self.pages.currentIndex()) or not self.nframes:
-            return
-        self._stop_play()
-        self.pages.setCurrentIndex(int(result))
-        if result:
-            src, linear = self._source(self.job), self._take()["linear"]
-            self.pane.frame = self.frame
-            self.pane.set_sources([Src("Original", src, linear), *(
-                Src(name, src, linear, fine={"view": name}, tag=name) for name in (N_("Clean"), N_("Mask")))], "Clean", self.frame)
-        else:
-            self.goto(self.frame, force=True)
-        self._help()
-        self._tick.start()
-
-    def _show_picked(self):
-        if self.show_combo.currentData() == "Clean":
-            self.show_combo.setCurrentIndex(0)
-            self._go(True)
-        else:
-            self._show_overlay()
-
-    def _to_mask(self):
-        self.pane.combo.blockSignals(True)
-        self.pane.combo.setCurrentIndex(1)
-        self.pane.combo.blockSignals(False)
-        self._go(False)
-
-    def _zoom(self, z: float):
-        if z:
-            self.view.set_zoom(z * self._per_px())  # 100 %: one pixel of the clip on one of the screen
-        else:
-            self.view.fit()
-
-    def _zoomed(self, z: float):
-        z = round(z / self._per_px(), 3) if z else 0
-        i = self.zoom_combo.findData(z)
-        self.zoom_combo.setPlaceholderText(f"{z * 100:.0f}%")
-        self.zoom_combo.setCurrentIndex(i)
-
-    def _python_cpu(self) -> Path:
-        return jobs.venv_python(self.s.engine_dir)
-
-    def _raw(self, name: str) -> Path:
-        """Where clean.py puts the pixels of a picture for the viewer."""
-        self.s.temp_dir.mkdir(parents=True, exist_ok=True)
-        f = self.s.temp_dir / f"ck2_clean_{os.getpid()}_{name}.raw"
-        self.key.preview_files.add(f)  # deleted when the app closes
-        return f
+    def _sources(self) -> list[Src]:
+        src, linear = self._source(self.job), self._take()["linear"]
+        return [Src("Original", src, linear), *(Src(name, src, linear, fine={"view": name}, tag=name) for name in ("Clean", "Mask"))]
 
     def _show_overlay(self):
         """The mask, what was painted, and where the clean plate has nothing to show."""
         if not self.nframes or self.pages.currentIndex():
             return
-        shown = self.show_combo.currentData() == "Mask"
+        shown = self._edited == "Mask"
         self.legend.setVisible(shown and bool(self.strokes))
         if not shown:
             self.view.mask_item.setPixmap(QPixmap())
@@ -827,18 +583,16 @@ class RemoveTab(RotoTab):
         mask = self._mask_file()
 
         def drawn(m):
-            if m["ok"] and f == self.frame and job is self.job and self._preview_img is None \
-                    and self.show_combo.currentData() == "Mask":
+            if m["ok"] and f == self.frame and job is self.job and self._edited == "Mask":
                 self.view.mask_item.setPixmap(QPixmap.fromImage(picture(out, m)))
         self.masker.ask(self._python_cpu(), 0, dict(cmd="frame", view="mask", take=self._take(), frame=f,
                                                     base=str(mask) if mask else "", out=str(out)), drawn)
 
     def _draw(self, slot: int, src: Src, frame: int, _before: bool, _quick: bool, answer):
         """A frame of the result, for the viewer: the same function writes the file."""
-        if src.label == "Mask":
-            QTimer.singleShot(0, self._to_mask)
+        if self._left(slot, src):
             return
-        if not self._can_remove():
+        if not self._ready():
             answer(None, tr("Select what to remove and track the clip, or paint it with the brush."))
             return
         e = self._fill["frames"].get(str(frame))
@@ -873,91 +627,17 @@ class RemoveTab(RotoTab):
 
     # ---- moving and playing
 
-    def goto(self, i: int, force=False):
-        super().goto(i, force)
-        if not self.nframes:
-            return
-        a, b = self.span.value()
-        if a == b:
-            self.span.set(self.frame, self.frame)
-        if self.pages.currentIndex() and self.pane.frame != self.frame:
-            self.pane.goto(self.frame)
-
-    def _show_frame_number(self):
-        self.frame_lbl.setText(f"{self.frame + 1} / {self.nframes}")
-
-    def _pane_moved(self, i: int):
-        if self.pages.currentIndex() and self.nframes and self.pane.count and i != self.frame:
-            self.goto(i)
-
-    def _pane_played(self):
-        on = self.pane.playing
-        self._play_icon(on)
-        if on and self.pages.currentIndex() and self.pane.frame != self.frame:
-            self.frame = self.pane.frame  # the picture under it is read when it is shown again
-            self.scrub.blockSignals(True)
-            self.scrub.setValue(self.frame)
-            self.scrub.blockSignals(False)
-            self._show_frame_number()
-
-    def _play_icon(self, on: bool):
-        self.play_btn.set_icon("pause" if on else "play", 20)
-        self.play_btn.setToolTip(tr("Pause (Space)") if on else tr("Play (Space)"))
-
-    def play(self):
-        if not self.nframes:
-            return
-        if self.pages.currentIndex():
-            self.pane.play()
-        elif self._clock.isActive():
-            self._stop_play()
-        else:
-            if self.frame >= self.nframes - 1:
-                self.goto(0)
-            self._clock.start(round(1000 / self.fps))
-            self._play_icon(True)
-
-    def _next_frame(self):
-        if self.frame >= self.nframes - 1:
-            self._stop_play()
-        else:
-            self.goto(self.frame + 1)
-
-    def _stop_play(self):
-        self.pane.pause()
-        self._clock.stop()
-        self._play_icon(False)
-
-    def hideEvent(self, e):
-        self._stop_play()
-        super().hideEvent(e)
-
     def keyPressEvent(self, e):
-        result, key = bool(self.pages.currentIndex()), e.key()
+        key = e.key()
         size = lambda k: lambda: self.size.setValue(max(1, round(self.size.value() * k + (k > 1))))  # noqa: E731
         fn = {Qt.Key.Key_N: lambda: self._set_tool("brush"), Qt.Key.Key_E: lambda: self._set_tool("eraser"),
               Qt.Key.Key_BracketLeft: size(.9), Qt.Key.Key_BracketRight: size(1.1),
               Qt.Key.Key_I: lambda: self._range_end(False), Qt.Key.Key_O: lambda: self._range_end(True),
-              Qt.Key.Key_T: self.test, Qt.Key.Key_Space: self.play}.get(key)
+              Qt.Key.Key_T: self.test}.get(key)
         if fn and self.nframes and not e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
             fn()
-        elif not (result and self.nframes and self.pane.key(e)):
+        else:
             super().keyPressEvent(e)
-
-    def keyReleaseEvent(self, e):
-        if not e.isAutoRepeat():
-            self._let_go()
-        super().keyReleaseEvent(e)
-
-    def _let_go(self, *_):
-        self.pane.hold_before(False)
-        self.pane.hold_near(False)
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        small = self.width() < 1300
-        self.pane.set_small(small)
-        self._show_lbl.setVisible(not small)
 
     # ================================================================ what the clip needs next
 
@@ -971,15 +651,7 @@ class RemoveTab(RotoTab):
     def _refresh(self):
         """The summaries, the notes and the one button, from what there is."""
         has, ai = self.nframes > 0, self._ai()
-        s = self.steps
-        s[0].set_summary(f"{self.job.name} ✓" if has else "")
-        objs = self._clean_prompts()
-        points = sum(len(p.get("points") or []) + bool(p.get("box")) + len(p.get("regions") or [])
-                     for o in objs.values() for p in o.values())
-        s[1].set_summary(tr("Objects: {n} · picks: {m}", n=len(objs), m=points) if objs else "")
-        fixed = sorted({int(f) for o in objs.values() for f in o})
-        s[2].set_summary("" if not has or not self.tracked else tr("Track again") if self.stale else
-                         tr("Frames: {n} ✓", n=self.nframes) + (" · " + tr("corrected: {n}", n=len(fixed) - 1) if len(fixed) > 1 else ""))
+        s, (objs, fixed) = self.steps, self._summaries()
         painted = self._painted_frames()
         s[3].set_summary(tr("Painted frames: {n}", n=len(painted)) if painted else "")
         a, b = self.range.value()
@@ -992,7 +664,7 @@ class RemoveTab(RotoTab):
         self.copy_btn.setEnabled(has and self.frame > 0)
         self.wipe_btn.setEnabled(bool(has and clean.strokes_at(self.strokes, self.frame)))
 
-        ready = self._can_remove()
+        ready = self._ready()
         todo = self._todo() if has and ai and ready else []
         made = [i for i in todo if str(i) in self._fill["frames"]]
         others = [self._fill["frames"][str(i)] for i in made]
@@ -1004,15 +676,15 @@ class RemoveTab(RotoTab):
         self._say_note(ready, todo)
         self.test_btn.setEnabled(ready and ai and self.kit.installed() and not self.working() and not self.available())
 
-        text, icon, self._action, kind, say = tr("Save clean clip"), "check", self.save, "", ""
+        text, icon, action, kind, say = tr("Save clean clip"), "check", self.save, "", ""
         if not has:
-            self._action = None
+            action = None
         elif not ready:
-            self._action = self.track if objs else None
+            action = self.track if objs else None
             text, icon = (tr("Track clip"), "play") if objs else (text, icon)
             say = "" if objs else tr("Select what to remove, or paint it with the brush.")
         elif ai and todo:
-            self._action, icon = self.run, "remove"
+            action, icon = self.run, "remove"
             la, lb = todo[0] + 1, todo[-1] + 1
             if made:
                 text, kind = tr("Redo frames {a}–{b}", a=la, b=lb), "warn"
@@ -1026,7 +698,7 @@ class RemoveTab(RotoTab):
                 if self._fill.get("open"):
                     kind, say = "warn", tr("Stopped earlier: goes on from frame {n}.", n=la)
             if not self.kit.installed():
-                self._action = None
+                action = None
         else:
             left = sum(str(i) not in self._fill["frames"] for i in range(self.nframes)) if ai else self.nframes - (b - a + 1)
             if self._saved and self._saved[0] == self._settings():
@@ -1037,13 +709,9 @@ class RemoveTab(RotoTab):
                     " " + self._time(self.nframes * pace).capitalize() + "." if pace else "")
                 if left:
                     say += " " + tr("Frames that stay as in the original: {n}.", n=left)
-        self.apply_btn.setText(text)
-        self.apply_btn.setIcon(ui.icon(icon, ui.C["onacc"], on=ui.C["onacc"]))
-        self.apply_btn.setEnabled(self._action is not None and not self.worker.busy() and not self.writer.busy()
-                                  and not (self._action != self.save and self.available()))
-        self.state.set(kind, say)
-        self.state.setVisible(bool(say) and not self.working())
-        self.apply_status.setVisible(bool(self.apply_status.text()))
+        if self.writer.busy() or action != self.save and self.available():
+            action = None
+        self._say(text, icon, action, kind, say)
 
     def _say_note(self, ready: bool, todo: list[int]):
         """Step 5: what the method will need, or what is wrong with the plate."""
@@ -1194,7 +862,4 @@ class RemoveTab(RotoTab):
 
     def shutdown(self):
         super().shutdown()
-        self._clock.stop()
-        for w in (self.painter, self.masker, self.writer):
-            w.stop_worker()
-        self.pane.cleanup()
+        self.writer.stop_worker()

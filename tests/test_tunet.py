@@ -52,8 +52,9 @@ with tempfile.TemporaryDirectory() as td:
     c = json.loads(cfg.read_text(encoding="utf-8"))
     assert c == t.read_config(model)
     assert c["data"] == {"src_dir": str(a.resolve()), "dst_dir": str(model.resolve() / "frames_finished"),
-                         "output_dir": str(model.resolve()), "resolution": 1024}
-    assert c["model"]["model_size_dims"] == 128 and c["training"] == {"batch_size": 3, "use_amp": False}
+                         "output_dir": str(model.resolve()), "resolution": 1024, "overlap_factor": .25}
+    assert c["model"]["model_size_dims"] == 128 and c["training"] == {
+        "batch_size": 3, "use_amp": False, "lr": 1e-4, "loss": "l1", "lambda_lpips": 1.0, "iterations_per_epoch": 500}
     assert [x["_target_"] for x in c["dataloader"]["datasets"]["shared_augs"]] == ["albumentations.Affine"]
     assert not (model / t.STOP).exists(), "a Stop from the last run must not end the next one"
     assert t.read_config(td / "nowhere") == {}

@@ -32,6 +32,9 @@ don't know.
 | `ui` | `--input`, `--output_dir` | Opens the app's window for one clip and waits. `--host` is your program's name (shown in the window, which then offers **Key and send** and **Send the finished result**), `--frames`, `--fps`, `--linear`, `--format` and `--outputs` (default `cutout`) as in `key`. Ends with `done` when the result is sent back, by the person or by itself after a key that ended well (`outputs` has at least what you asked for; if the person used the fine adjust, the paths are of the adjusted files, `…_refined`), or with `cancelled` (exit code 3) when they close the window |
 | `plugins` | none | Installs the plugins of every program found (`--install nuke premiere …` for some of them). `outputs` says `current` or `pending` (Premiere: open the `.ccx`). A `log` line with a `command` needs an administrator. `--export <folder>` only writes `CorridorKey.jsx` and `CorridorKey.ccx` |
 
+The `cutout` of `key` is RGBA with straight (not premultiplied) alpha; as EXR its colours are linear, as a video they
+have the clip's own curve. The `train` options that only the window has (learning rate, loss…) keep their defaults.
+
 `--input` is a video file or a folder of frames. `key` also takes camera RAW (R3D, BRAW, ARRIRAW, DNG, MXF) when DaVinci Resolve Studio is open, and R3D and BRAW without it when `ck2-raw` is installed: a movie of the whole clip is first made in `out_<clip>` next to it. `<command> --help` lists everything. `--output_dir` is
 written to directly: use a new folder per job, same-named files in it are replaced. `remove` never
 overwrites.

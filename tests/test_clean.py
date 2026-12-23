@@ -107,6 +107,29 @@ def test_masks(td: Path):
     assert clean.spans([3, 4, 5, 9]) == [(3, 5), (9, 9)] and clean.spans([]) == []
 
 
+def test_shape(_td: Path):
+    """The hint and the garbage matte: cut at the threshold first, then grown, then softened; fractions count."""
+    ramp = np.tile(np.linspace(0, 255, 200, dtype=np.uint8), (100, 1))
+    edge = lambda *a: int((clean.shape(ramp, (200, 100), *a)[50] < .5).sum())  # noqa: E731
+    assert abs(edge(0, 0) - 100) <= 1 and abs(edge(0, 0, .25) - 50) <= 1 and abs(edge(0, 0, .75) - 150) <= 1
+    assert edge(0, 0) - edge(10, 0) == 10 and edge(-10, 0) - edge(0, 0) == 10
+    assert abs(edge(10, 12) - edge(10, 0)) <= 1, "softening must not move the edge"
+    a, b, c = (clean.shape(ramp, (200, 100), g, 0)[50].sum() for g in (3, 3.5, 4))
+    assert a < b < c, "half a pixel must count"
+
+
+def test_paths(td: Path):
+    """Accents in a path: OpenCV on Windows can't open them by itself (cv2_paths.py)."""
+    d = td / "José ação"
+    d.mkdir()
+    im = rng.random((20, 30, 3), dtype=np.float32) * 4
+    for ext, data in ((".exr", im), (".png", (im * 60).astype(np.uint8)), (".png", (im * 16000).astype(np.uint16))):
+        f = d / f"é{ext}"
+        assert cv2.imwrite(str(f), data) and f.is_file()
+        assert np.array_equal(cv2.imread(str(f), cv2.IMREAD_UNCHANGED), data), ext
+    assert cv2.imread(str(d / "não.png")) is None
+
+
 def test_plate(td: Path):
     bg = background()
     gains, obj, shadow = make(td, bg)

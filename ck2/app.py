@@ -16,9 +16,9 @@ from PySide6.QtWidgets import (
 from . import i18n, ui
 from .i18n import tr
 from .key_tab import KeyTab
+from .mask_tab import MaskTab
 from .procs import ask
 from .remove_tab import RemoveTab
-from .roto_tab import RotoTab
 from .settings import AppSettings
 from . import cli
 from .gpu import GPUS
@@ -125,10 +125,9 @@ class MainWindow(QMainWindow):
         self.setup = SetupTab(self.s)
         self.key = KeyTab(self.s, host=host)
         self.key.sent.connect(self.close)
-        self.hint = RotoTab(self.s, self.key)              # helper matte for CorridorKey's Hint input
-        self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
-        self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
-        self.train = TrainTab(self.s, self.key)            # TuNet: learns a look from example frames
+        self.mask = MaskTab(self.s, self.key)      # tracks a selection: hint, garbage matte, final matte, shapes
+        self.remove = RemoveTab(self.s, self.key)  # paints tracked objects out of the clip
+        self.train = TrainTab(self.s, self.key)    # TuNet: learns a look from example frames
         nat = QKeySequence.SequenceFormat.NativeText
         rail = QFrame()
         rail.setObjectName("railbox")
@@ -137,16 +136,16 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 8, 0, 8)
         rl.setSpacing(0)
         self.rail = QButtonGroup(self)
-        for i, (tab, icon, name) in enumerate((
-                (self.key, "key", tr("Key")), (self.hint, "hint", tr("Hint")), (self.roto, "roto", tr("Roto")),
-                (self.remove, "remove", tr("Remove")), (self.train, "train", tr("Train")),
-                (self.setup, "setup", tr("Settings")))):
+        for i, (tab, icon, name, digits) in enumerate((  # Mask took the place of two screens and kept both their keys
+                (self.key, "key", tr("Key"), "1"), (self.mask, "hint", tr("Mask"), "23"), (self.remove, "remove", tr("Remove"), "4"),
+                (self.train, "train", tr("Train"), "5"), (self.setup, "setup", tr("Settings"), "6"))):
             self.tabs.addTab(tab, name)
-            keys = QKeySequence(f"Ctrl+{i + 1}")
-            b = RailButton(icon, name, f"{name} ({keys.toString(nat)})")
+            keys = [QKeySequence(f"Ctrl+{d}") for d in digits]
+            b = RailButton(icon, name, f"{name} ({', '.join(k.toString(nat) for k in keys)})")
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
-            QShortcut(keys, self).activated.connect(lambda i=i: self.tabs.setCurrentIndex(i))
+            for k in keys:
+                QShortcut(k, self).activated.connect(lambda i=i: self.tabs.setCurrentIndex(i))
             self.rail.addButton(b, i)
             rl.addWidget(b)
         rl.addStretch()
@@ -156,7 +155,7 @@ class MainWindow(QMainWindow):
         rl.addWidget(bug)
         self.tabs.tabBar().hide()
         self.tabs.setDocumentMode(True)
-        for t in (self.hint, self.roto, self.remove):
+        for t in (self.mask, self.remove):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
             self.train.run_started.connect(t.release)
@@ -164,8 +163,8 @@ class MainWindow(QMainWindow):
         self.key.others_working = self._busy_sam
         self.setup.can_restart = lambda: not (self.key.busy or self.setup.busy or self._busy_sam())
         self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
-        self.hint.applied.connect(self.key.job_updated)
-        self.setup.roto_models_changed.connect(self.roto.refresh_clips)
+        self.mask.applied.connect(self.key.job_updated)
+        self.setup.roto_models_changed.connect(self.mask.refresh_clips)
 
         self.setup.engine_changed.connect(self.key.refresh_engine)
         self.key.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
@@ -249,12 +248,11 @@ class MainWindow(QMainWindow):
     def report_bug(self):
         from .bugreport import BugReportDialog
         logs = {"setup": self.setup.log.toPlainText(), "key": self.key.log.toPlainText(),
-                "hint": self.hint.log.toPlainText(), "roto": self.roto.log.toPlainText(),
-                "remove": self.remove.log.toPlainText(), "train": self.train.log.toPlainText()}
+                "mask": self.mask.log.toPlainText(), "remove": self.remove.log.toPlainText(), "train": self.train.log.toPlainText()}
         BugReportDialog(self.s, logs, self).exec()
 
     def _screens(self):
-        return self.key, self.hint, self.roto, self.remove, self.train, self.setup
+        return self.key, self.mask, self.remove, self.train, self.setup
 
     def set_log(self, on: bool):
         """One switch for every screen: the log of the screen in view opens at its bottom."""
@@ -275,12 +273,14 @@ class MainWindow(QMainWindow):
         fn()
 
     def _hint_for(self, job):
-        """From the inspector's link: the Hint screen with that clip."""
-        self.tabs.setCurrentWidget(self.hint)
-        i = self.hint.clip_combo.findData(self.key.jobs.index(job)) if job in self.key.jobs else -1
+        """From the inspector's link: the Mask screen with that clip, and the hint ticked."""
+        self.tabs.setCurrentWidget(self.mask)
+        i = self.mask.clip_combo.findData(self.key.jobs.index(job)) if job in self.key.jobs else -1
         if i >= 0:
-            self.hint.clip_combo.setCurrentIndex(i)
-            self.hint.open_clip()
+            self.mask.clip_combo.setCurrentIndex(i)
+            self.mask.open_clip()
+            if self.mask.job is job:
+                self.mask.want_hint()
 
     def _update_engine_lbl(self):
         prob = self.s.problem()
@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
         self.engine_ic.setPixmap(ui.pixmap("warn" if bad else "ok", ui.C["warn" if bad else "ok"], 42))
 
     def _busy_sam(self) -> str:
-        return next((t.name for t in (self.hint, self.roto, self.remove) if t.working()),
+        return next((t.name for t in (self.mask, self.remove) if t.working()),
                     "Train" if self.train.busy else "")
 
     def _tab_changed(self, i):
@@ -308,7 +308,7 @@ class MainWindow(QMainWindow):
             self.setup.check_all()  # slower import checks run in the background
         if self.tabs.currentWidget() is self.key:
             self.key.refresh_engine()
-        if self.tabs.currentWidget() in (self.hint, self.roto, self.remove):
+        if self.tabs.currentWidget() in (self.mask, self.remove):
             self.tabs.currentWidget().refresh_clips()
 
     def closeEvent(self, e):
@@ -329,8 +329,7 @@ class MainWindow(QMainWindow):
         self.key.stop_raw(8000)
         self.key.save_settings()
         self.key.shutdown()
-        self.hint.shutdown()
-        self.roto.shutdown()
+        self.mask.shutdown()
         self.remove.shutdown()
         self.train.shutdown()
         e.accept()
