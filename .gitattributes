@@ -1,0 +1,4 @@
+# Shell scripts must keep Unix line ends, also when the folder is copied from Windows to a Mac.
+*.sh text eol=lf
+*.command text eol=lf
+ck2-gui text eol=lf

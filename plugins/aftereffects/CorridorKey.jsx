@@ -7,8 +7,7 @@
     var STILLS = /\.(exr|png|jpe?g)$/i, MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm)$/i;
     var job = null;  // the running one: {layer, started}
 
-    var lib = new File(dir + "/ck2_job.js");
-    if (lib.exists) $.evalFile(lib);
+    new Folder(dir).create();  // ck2_job.js is put above this code when the panel is installed
 
     // ------------------------------------------------------------ files
 

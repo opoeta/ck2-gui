@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -33,7 +34,8 @@ TESTED = {"nuke"}  # opened in the real program; the others only ran against sta
 
 
 class HostError(Exception):
-    """The message says what the user can do about it."""
+    """The message says what the user can do about it. command: what the administrator has to run, or ""."""
+    command = ""
 
 
 # ---------------------------------------------------------------- the programs
@@ -123,18 +125,46 @@ def _ccx(src: Path) -> bytes:
     return buf.getvalue()
 
 
+def _panel(src: Path) -> bytes:
+    """The After Effects panel as one file, so that it also works when it's copied by hand."""
+    return (src / "shared/ck2_job.js").read_bytes() + b"\n" + (src / "aftereffects/CorridorKey.jsx").read_bytes()
+
+
+def export(folder: Path) -> list[Path]:
+    """The two Adobe plugins as files, to install by hand or on another computer."""
+    src, folder = tools.resource_root() / "plugins", Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    out = {folder / "CorridorKey.jsx": _panel(src), folder / "CorridorKey.ccx": _ccx(src)}
+    for f, data in out.items():
+        f.write_bytes(data)
+    return list(out)
+
+
+def add_to_premiere() -> bool:
+    """Hands the .ccx to Adobe's own installer (part of the Creative Cloud app). False: the user opens the file."""
+    name = "UnifiedPluginInstallerAgent"
+    agent = Path("Adobe/Adobe Desktop Common/RemoteComponents/UPI") / name
+    agent = (Path(os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")) / agent / f"{name}.exe" if IS_WIN
+             else Path("/Library/Application Support") / agent / f"{name}.app/Contents/MacOS" / name)
+    try:
+        subprocess.run([str(agent), "/install" if IS_WIN else "--install", str(where("premiere")[0])], timeout=120,
+                       capture_output=True, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return _in_creative_cloud()
+
+
 def _files(host: str) -> dict[Path, bytes]:
     """Everything the plugin consists of: {destination: content}."""
     src, app = tools.resource_root() / "plugins", _app_dir(host)
-    client, job = (src / "shared" / "ck2_client.py"), (src / "shared" / "ck2_job.js")
+    client = src / "shared" / "ck2_client.py"
     to = where(host)
     if host == "nuke":
         return {to[0] / f.name: f.read_bytes() for f in (src / "nuke/ck2_nuke.py", src / "nuke/menu.py", client)}
     if host == "premiere":
         return {to[0]: _ccx(src), app / "run.command": (src / "premiere/run.command").read_bytes().replace(b"\r\n", b"\n")}
     if host == "aftereffects":
-        panel = (src / "aftereffects/CorridorKey.jsx").read_bytes()
-        return {app / job.name: job.read_bytes(), **{t: panel for t in to}}
+        return {t: _panel(src) for t in to}
     script = (src / host / to[0].name).read_bytes()
     out = {app / client.name: client.read_bytes()}
     if host == "flame":
@@ -217,8 +247,10 @@ def _remove(f: Path, entry: dict):
 
 def _needs_admin(e: PermissionError, host: str, command: str) -> HostError:
     if IS_LINUX or IS_MAC:
-        return HostError(tr("{file} belongs to the administrator. Run this in a terminal:", file=e.filename)
-                         + "\n" + command)
+        err = HostError(tr("{file} belongs to the administrator. Run this in a terminal:", file=e.filename)
+                        + "\n" + command)
+        err.command = command
+        return err
     return HostError(tr("Windows doesn't allow writing {file}. Close {program} and check the folder's permissions.",
                         file=e.filename, program=HOSTS[host]["name"]))
 

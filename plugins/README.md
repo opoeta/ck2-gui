@@ -11,9 +11,12 @@ It makes a backup (`*.ck2-backup`) of any file of yours that it has to change or
 |---|---|
 | Nuke 13+ | Yes, on Nuke 17.1v2 for Windows in terminal mode: real key and removal of 8 frames, cancel, result nodes, mask and anamorphic formats. **Not tested:** the menu, the panel and the progress window (they need the Nuke window), other versions, macOS, Linux |
 | After Effects | **Not in After Effects.** The panel ran against a stand-in, and its background script made a real cutout with the app on Windows |
-| Premiere Pro 25.6+ | **Not in Premiere**, nor the installation through Creative Cloud. Ran against a stand-in written from Adobe's documentation |
+| Premiere Pro 25.6+ | Adobe's installer accepted it for Premiere 26.5 on Windows. **Not used in Premiere yet.** Ran against a stand-in written from Adobe's documentation |
 | DaVinci Resolve | **Not in Resolve.** Ran against a stand-in |
 | Flame 2022+ | **Not in Flame.** Ran against a stand-in |
+
+Without the window: `ck2-task --cli plugins` installs the plugins of every program found, and
+`--cli plugins --export <folder>` writes `CorridorKey.jsx` (After Effects) and `CorridorKey.ccx` (Premiere).
 
 `python tests/test_host_plugins.py` checks installing, removing and the communication with the app.
 

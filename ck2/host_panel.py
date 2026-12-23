@@ -85,6 +85,9 @@ class HostPanel(QGroupBox):
 
     def install(self, host: str):
         self._do(host, hp.install)
+        if hp.installed(host) == "pending" and hp.add_to_premiere():
+            self.todo[host] = [s for s in self.todo[host] if ".ccx" not in s]
+            self.render_rows()
 
     def uninstall(self, host: str):
         name = hp.HOSTS[host]["name"]

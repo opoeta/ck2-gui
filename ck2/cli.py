@@ -219,6 +219,27 @@ def export(a, run):
     return {a.to: str(a.model.resolve() / a.to)}
 
 
+def plugins(a, run):
+    """Without the window: the plugins of every program found, or of the ones named."""
+    from . import host_plugins as hp
+    if a.export:
+        return {f.suffix[1:]: str(f) for f in hp.export(a.export.resolve())}
+    announce()  # how the plugins find this app
+    out = {}
+    for host in a.install or [h for h in hp.HOSTS if hp.find(h)]:
+        try:
+            steps = hp.install(host)
+        except hp.HostError as e:
+            say("log", text=f"{hp.HOSTS[host]['name']}: {e}", host=host, command=e.command)
+            continue
+        if host == "premiere" and hp.add_to_premiere():
+            steps = [s for s in steps if ".ccx" not in s]
+        for s in steps:
+            say("log", text=f"{hp.HOSTS[host]['name']}: {s}", host=host)
+        out[host] = hp.installed(host)
+    return out
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ck2-task --cli", description="CorridorKey for other programs")
     sub = p.add_subparsers(dest="what", required=True)
@@ -269,6 +290,12 @@ def parser() -> argparse.ArgumentParser:
     e.add_argument("--model", type=Path, required=True)
     e.add_argument("--to", choices=("nuke", "flame"), required=True)
     e.set_defaults(fn=export)
+
+    g = sub.add_parser("plugins", help="install the plugins for Nuke, Flame, After Effects, Premiere and Resolve")
+    g.add_argument("--install", nargs="*", choices=("nuke", "flame", "aftereffects", "premiere", "resolve"),
+                   default=[], help="default: every program found")
+    g.add_argument("--export", type=Path, help="only write the two Adobe plugins as files into this folder")
+    g.set_defaults(fn=plugins)
     return p
 
 

@@ -41,6 +41,7 @@ jobs:
           cat ck2/__init__.py
 
       - name: Python packages
+        if: matrix.name != 'macos'
         run: python -m pip install pyinstaller "PySide6>=6.7" certifi pillow
 
       - name: Linux libraries for Qt
@@ -48,13 +49,35 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libfuse2
 
       - name: Icons
+        if: matrix.name != 'macos'
         run: python packaging/make_icons.py
 
       - name: uv, ffmpeg and Python inside the app
+        if: matrix.name != 'macos'
         run: python packaging/vendor.py
 
       - name: PyInstaller
+        if: matrix.name != 'macos'
         run: pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/ck2-gui.spec
+
+      - name: Build and install like a user, with folders that stand for the programs (macOS)
+        if: matrix.name == 'macos'
+        run: |
+          mkdir -p "/Applications/Nuke16.0v1" "/Applications/DaVinci Resolve/DaVinci Resolve.app" \
+            "/Applications/Adobe After Effects 2026" "/Applications/Adobe Premiere Pro 2026" \
+            "$HOME/Library/Preferences/Adobe/After Effects/26.0"
+          sudo mkdir -p /opt/Autodesk/flame_2026
+          bash packaging/build_mac.sh
+          test -f "$HOME/.nuke/CorridorKey/ck2_nuke.py"
+          test -f "$HOME/Library/Preferences/Autodesk/flame/python/ck2_flame.py"
+          test -f "$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/CorridorKey.py"
+          test -f "$HOME/Library/Preferences/Adobe/After Effects/26.0/Scripts/ScriptUI Panels/CorridorKey.jsx"
+          test -f "$HOME/.ck2-gui/premiere/CorridorKey.ccx"
+          grep -q "/Applications/CorridorKey 2.0.app" "$HOME/.ck2-gui/cli.json"
+          codesign --verify --deep "/Applications/CorridorKey 2.0.app"
+          sleep 10 && pgrep -f "CorridorKey 2.0.app/Contents/MacOS/ck2-gui"
+          pkill -f "CorridorKey 2.0.app/Contents/MacOS/"
+          bash packaging/build_mac.sh --plugins
 
       - name: Smoke test (task mode)
         shell: bash
@@ -84,8 +107,7 @@ jobs:
       - name: DMG (macOS)
         if: matrix.name == 'macos'
         run: |
-          mkdir -p build/dmg && cp -R "dist/CorridorKey 2.0.app" build/dmg/ && ln -s /Applications build/dmg/Applications
-          hdiutil create -volname "CorridorKey 2.0" -srcfolder build/dmg -ov -format UDZO "dist/CK2-$VERSION-macOS-arm64.dmg"
+          bash packaging/build_mac.sh --dmg
 
       - uses: actions/upload-artifact@v4
         with:

@@ -80,6 +80,15 @@ git clone https://github.com/roosaramendis/ck2-gui && cd ck2-gui
 ck2-gui.bat          # Windows, needs uv
 ```
 
+### Build and install on a Mac
+
+```sh
+bash packaging/build_mac.sh
+```
+Builds the app on an Apple Silicon Mac (macOS 14+), puts it in Applications and installs the
+plugins of every Nuke, Flame, DaVinci Resolve, After Effects and Premiere it finds. It brings its
+own Python and tools. `--plugins` repeats only the plugins, `--dmg` only makes the `.dmg`.
+
 ### Make a release (maintainer)
 
 ```sh

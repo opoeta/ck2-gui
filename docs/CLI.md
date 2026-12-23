@@ -26,6 +26,7 @@ don't know.
 | `train` | `--original`, `--finished`, `--model` | TuNet: learns the change from one side to the other. Runs until `cancel`, which saves and ends with `done`. `progress` has `total` 0 and a `loss`. Starts again from the model if the folder has one. Options: `--resolution`, `--size`, `--batch_size`, `--flip`, `--affine`, `--gamma` |
 | `apply` | `--model`, `--input` | TuNet: runs the model on a clip. Option: `--output` |
 | `export` | `--model`, `--to nuke\|flame` | TuNet: writes the model for Nuke (`.pt` + `.nk`) or Flame (`.onnx` + `.json`) |
+| `plugins` | none | Installs the plugins of every program found (`--install nuke premiere …` for some of them). `outputs` says `current` or `pending` (Premiere: open the `.ccx`). A `log` line with a `command` needs an administrator. `--export <folder>` only writes `CorridorKey.jsx` and `CorridorKey.ccx` |
 
 `--input` is a video file or a folder of frames. `<command> --help` lists everything. `--output_dir` is
 written to directly: use a new folder per job, same-named files in it are replaced. `remove` never
