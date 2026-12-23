@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QMessageBox, QPlainTextEdit, QVBoxLayout)
 
 from . import __version__, dcc_plugins, tools
+from .i18n import english, tr
 from .plat import BACKEND, IS_MAC, IS_WIN, mac_hardware
 
 MAX_URL = 7000  # browsers/GitHub cut long URLs; the rest goes in the zip
@@ -75,6 +76,11 @@ def plugin_conf() -> Path:
 
 
 def summary(settings) -> str:
+    with english():  # this goes into the GitHub issue
+        return _summary(settings)
+
+
+def _summary(settings) -> str:
     inst = dcc_plugins.installed()
     plugins = ", ".join(f"{k} {v.get('version', '?')}" for k, v in inst.items()) or "none"
     eng = settings.engine_dir
@@ -141,30 +147,32 @@ class BugReportDialog(QDialog):
         super().__init__(parent)
         self.s = settings
         self.logs = logs
-        self.setWindowTitle("Report a bug")
+        self.setWindowTitle(tr("Report a bug"))
         self.resize(620, 420)
         lay = QVBoxLayout(self)
-        intro = QLabel("This opens a GitHub issue with your system info and the latest log lines filled "
-                       "in, and saves all logs as a zip. Drag the zip into the issue and press "
-                       "<b>Submit new issue</b>. Nothing is sent until you do that "
-                       "(you need a free GitHub account).<br><span style='color:#9a9a9a'>The logs contain "
-                       "folder paths (your user name) – check them if that matters to you.</span>")
+        about = tr("This opens a GitHub issue with your system info and the latest log lines filled "
+                   "in, and saves all logs as a zip. Drag the zip into the issue and press "
+                   "<b>Submit new issue</b>. Nothing is sent until you do that "
+                   "(you need a free GitHub account).")
+        paths = tr("The logs contain folder paths (your user name). Check them if that matters to you.")
+        intro = QLabel(f"{about}<br><span style='color:#9a9a9a'>{paths}</span>")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         form = QFormLayout()
         self.part = QComboBox()
-        self.part.addItem("CorridorKey app (ck2-gui)", tools.APP_REPO)
+        self.part.addItem(tr("This app (CorridorKey 2.0)"), tools.APP_REPO)
         for p in dcc_plugins.cached_catalog()[0]:
             self.part.addItem(p["manifest"].get("name", p["repo"]), p["repo"])
-        form.addRow("Problem is in:", self.part)
+        form.addRow(tr("Problem is in:"), self.part)
         lay.addLayout(form)
-        lay.addWidget(QLabel("What happened, and what did you expect?"))
+        lay.addWidget(QLabel(tr("What happened, and what did you expect?")))
         self.desc = QPlainTextEdit()
-        self.desc.setPlaceholderText("e.g. I pressed Key clip in Resolve's Fusion page, played the clip, "
-                                     "and the viewer stayed at CAPTURING 192/231…")
+        self.desc.setAccessibleName(tr("What happened, and what did you expect?"))
+        self.desc.setPlaceholderText(tr("e.g. I pressed Key clip in Resolve's Fusion page, played the clip, "
+                                        "and the viewer stayed at CAPTURING 192/231…"))
         lay.addWidget(self.desc, 1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        go = bb.addButton("Create report", QDialogButtonBox.ButtonRole.AcceptRole)
+        go = bb.addButton(tr("Create report"), QDialogButtonBox.ButtonRole.AcceptRole)
         go.setDefault(True)
         bb.accepted.connect(self.go)
         bb.rejected.connect(self.reject)
@@ -200,7 +208,7 @@ class BugReportDialog(QDialog):
             log = "…\n" + log[len(log) // 4:]  # drop the oldest lines until it fits
         reveal(zip_path)
         QDesktopServices.openUrl(QUrl(url, QUrl.ParsingMode.TolerantMode))
-        QMessageBox.information(self, "Report a bug",
-                                f"Saved {zip_path}\n\nYour browser opens the GitHub issue. Drag the zip "
-                                "into it, then press 'Submit new issue'. Thanks!")
+        QMessageBox.information(self, tr("Report a bug"),
+                                tr("Saved {path}\n\nYour browser opens the GitHub issue. Drag the zip "
+                                   "into it, then press 'Submit new issue'.", path=zip_path))
         self.accept()

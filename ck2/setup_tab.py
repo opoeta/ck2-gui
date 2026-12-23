@@ -12,29 +12,31 @@ from PySide6.QtCore import QProcess, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
 from . import gpu
 from . import jobs
 from . import tools
+from .i18n import LANGUAGES, N_, tr
 from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC_ENGINES, MAC_UI, apple_silicon,
                    install_launcher, notify)
+from .host_panel import HostPanel
 from .plugins_panel import PluginsPanel
 from .roto_models import RotoModelsPanel
-from .procs import Cmd, CommandRunner, LogView
+from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import AppSettings
 
 NEED_GB = {"mlx": 8, "mps": 10}  # the others: 12
 
-STATUS_STYLE = {
-    "unknown":  ("•  not checked", "#9a9a9a"),
-    "missing":  ("✗  needed", "#e0a040"),
-    "checking": ("…  checking", "#7fb0ff"),
-    "running":  ("⟳  running", "#7fb0ff"),
-    "done":     ("✓  done", "#6fcf6f"),
-    "failed":   ("✗  failed", "#ff6b6b"),
+STATUS_STYLE = {  # glyph, text, colour
+    "unknown":  ("•", N_("Not checked"), "#9a9a9a"),
+    "missing":  ("○", N_("Not done"), "#e0a040"),
+    "checking": ("…", N_("Checking"), "#7fb0ff"),
+    "running":  ("⟳", N_("Running"), "#7fb0ff"),
+    "done":     ("✓", N_("Done"), "#6fcf6f"),
+    "failed":   ("✗", N_("Failed"), "#ff6b6b"),
 }
 
 
@@ -129,9 +131,9 @@ class SetupTab(QWidget):
             lin["torch"],
             lin["reqs"],
             lin["weights"],
-            Step("verify", "Verify: key 8 frames of 1080p",
-                 "Checks the Apple GPU, loads the model, then keys a generated 1920×1080 "
-                 "test clip at full resolution.",
+            Step("verify", tr("Verify: key 8 frames of 1080p"),
+                 tr("Checks the Apple GPU, loads the model, then keys a generated 1920×1080 "
+                    "test clip at full resolution."),
                  verify_install, recheck=False),
         ]
 
@@ -143,16 +145,15 @@ class SetupTab(QWidget):
 
         def tools_install():
             if GPU.startswith("nvidia") and not shutil.which("nvidia-smi"):
-                self.log.line("[warn] nvidia-smi not found: the NVIDIA driver "
-                              "doesn't look installed.")
+                self.log.line("[warn] " + tr("nvidia-smi not found: the NVIDIA driver doesn't look installed."))
             return [Cmd(tools.self_cmd("fetch-tools"))]
 
         def clone():
             eng = self.engine
             is_git = (eng / ".git").exists()
             if eng.exists() and any(eng.iterdir()) and not is_git and not (eng / "infer.py").exists():
-                self.log.line(f"[error] {eng} exists and isn't a CorridorKey2.0 folder. "
-                              "Pick an empty or new folder.")
+                self.log.line("[error] " + tr("{folder} exists and isn't a CorridorKey2.0 folder. "
+                                              "Pick an empty or new folder.", folder=eng))
                 return []
             eng.parent.mkdir(parents=True, exist_ok=True)
             if is_git and shutil.which("git"):
@@ -206,38 +207,39 @@ class SetupTab(QWidget):
                         cwd=self.engine)]
 
         return [
-            Step("system", "Helper tools",
-                 "uv (Python installer) and ffmpeg, downloaded into the app's own folder. "
-                 "No admin rights or package manager needed.",
+            Step("system", tr("Helper tools"),
+                 tr("uv (Python installer) and ffmpeg, downloaded into the app's own folder. "
+                    "No admin rights or package manager needed."),
                  tools_install, check_fn=tools_ok),
-            Step("engine", "Get CorridorKey 2.0",
-                 "Downloads github.com/nikopueringer/CorridorKey2.0 into the engine folder.",
+            Step("engine", tr("Get CorridorKey 2.0"),
+                 tr("Downloads github.com/nikopueringer/CorridorKey2.0 into the engine folder."),
                  clone, check_fn=lambda: (self.engine / "infer.py").is_file()),
-            Step("venv", "Python 3.12 environment",
-                 "Creates engine/venv with uv (your system Python is too new for numpy<2).",
+            Step("venv", tr("Python 3.12 environment"),
+                 tr("Creates a private Python 3.12 for the engine. It does not change the Python on your "
+                    "computer."),
                  lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", tools.python_for_venv(),
                                "venv"], cwd=self.engine)],
                  check_cmd=venv_check),
-            Step("torch", f"PyTorch {gpu.GPUS[GPU][1]} – {gpu.GPUS[GPU][0]}",
-                 "The newest build for your graphics card. Up to 3 GB download.",
+            Step("torch", f"PyTorch {gpu.GPUS[GPU][1]} – {tr(gpu.GPUS[GPU][0])}",
+                 tr("The newest build for your GPU. Up to 3 GB download."),
                  lambda: [Cmd([tools.uv(), "pip", "install", "--python", str(self.py),
                                *gpu.torch_install(GPU)]),
                           Cmd(tools.self_cmd("install-compat", str(self.py)))],
                  check_cmd=torch_check),
-            Step("reqs", "Python requirements",
-                 "transformers, timm, opencv, utils3d … from requirements.txt.",
+            Step("reqs", tr("Python requirements"),
+                 tr("transformers, timm, opencv, utils3d … from requirements.txt."),
                  lambda: [Cmd(tools.self_cmd("fix-reqs", str(self.engine)), quiet=True),
                           Cmd([tools.uv(), "pip", "install", "--python", str(self.py), *tools.pip_from(GPU),
                                "-r", str((tools.offline_pack(GPU) or self.engine)
                                          / ("requirements.txt" if tools.offline_pack(GPU)
                                             else "requirements-ck2.txt"))], cwd=self.engine)],
                  check_cmd=reqs_check),
-            Step("weights", "Model weights (~5 GB)",
-                 "CorridorKey 2.0 + C-RADIO (NVIDIA), MoGe-2 (Microsoft), RVM (Google).",
+            Step("weights", tr("Model files (about 5 GB)"),
+                 tr("CorridorKey 2.0 + C-RADIO (NVIDIA), MoGe-2 (Microsoft), RVM (Google)."),
                  weights_install,
                  check_fn=lambda: not jobs.missing_weights(self.engine)),
-            Step("verify", "Verify GPU + model",
-                 "Runs a GPU test and loads the full model once.",
+            Step("verify", tr("Verify GPU + model"),
+                 tr("Runs a GPU test and loads the full model once."),
                  verify_install, recheck=False),
         ]
 
@@ -249,16 +251,16 @@ class SetupTab(QWidget):
 
         def tools_install():
             if not apple_silicon():
-                self.log.line("[error] This Mac has an Intel CPU. The MLX engine only runs "
-                              "on Apple Silicon (M1 or newer), so CorridorKey 2.0 can't run here.")
+                self.log.line("[error] " + tr("This Mac has an Intel CPU. The MLX engine only runs on Apple "
+                                              "Silicon (M1 or newer), so CorridorKey 2.0 can't run here."))
                 return []
             return [Cmd(tools.self_cmd("fetch-tools"))]
 
         def clone():
             eng = self.engine
             if eng.exists() and any(eng.iterdir()) and not (eng / "corridorkey_mlx").exists():
-                self.log.line(f"[error] {eng} exists and isn't a corridorkey-v2-mlx "
-                              "folder. Pick an empty or new folder.")
+                self.log.line("[error] " + tr("{folder} exists and isn't a corridorkey-v2-mlx folder. "
+                                              "Pick an empty or new folder.", folder=eng))
                 return []
             eng.parent.mkdir(parents=True, exist_ok=True)
             if (eng / ".git").exists() and shutil.which("git"):
@@ -311,30 +313,30 @@ class SetupTab(QWidget):
             ]
 
         return [
-            Step("system", "Helper tools",
-                 "Apple Silicon check, then uv and ffmpeg in the app's own folder.",
+            Step("system", tr("Helper tools"),
+                 tr("Apple Silicon check, then uv and ffmpeg in the app's own folder."),
                  tools_install, check_fn=tools_ok),
-            Step("engine", "Get the CorridorKey MLX engine",
-                 "Clones github.com/peterteravskis/corridorkey-v2-mlx (community "
-                 "Apple Silicon port of CorridorKey 2.0).",
+            Step("engine", tr("Get the CorridorKey MLX engine"),
+                 tr("Clones github.com/peterteravskis/corridorkey-v2-mlx (community "
+                    "Apple Silicon port of CorridorKey 2.0)."),
                  clone, check_fn=lambda: (self.engine / "corridorkey_mlx" / "cli.py").is_file()),
-            Step("venv", "Python 3.12 environment",
-                 "Creates engine/venv with uv (the engine requires exactly Python 3.12).",
+            Step("venv", tr("Python 3.12 environment"),
+                 tr("Creates engine/venv with uv (the engine requires exactly Python 3.12)."),
                  lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", tools.python_for_venv(),
                                "venv"], cwd=self.engine)],
                  check_cmd=venv_check),
-            Step("pkgs", "Python packages",
-                 "MLX, PyTorch (CPU side only), OpenCV, Hugging Face CLI.",
+            Step("pkgs", tr("Python packages"),
+                 tr("MLX, PyTorch (CPU side only), OpenCV, Hugging Face CLI."),
                  lambda: [Cmd([tools.uv(), "pip", "install", "--python", str(self.py),
                                "-e", ".[download]"], cwd=self.engine)],
                  check_cmd=pkgs_check),
-            Step("weights", "Model files (selected precision)",
-                 "Downloads the converted CorridorKey 2.0 model for the precision chosen "
-                 "above (several GB).",
+            Step("weights", tr("Model files (selected precision)"),
+                 tr("Downloads the converted CorridorKey 2.0 model for the precision chosen in Model "
+                    "precision (several GB)."),
                  models_install,
                  check_fn=lambda: not jobs.mlx_missing(self.engine, prec())),
-            Step("verify", "Verify: key a test frame",
-                 "Makes a 1280x720 green-screen test image and keys it with the real model.",
+            Step("verify", tr("Verify: key a test frame"),
+                 tr("Makes a 1280x720 green-screen test image and keys it with the real model."),
                  verify_install, recheck=False),
         ]
 
@@ -343,63 +345,82 @@ class SetupTab(QWidget):
     def _build_ui(self):
         root = QVBoxLayout(self)
 
-        paths = QGroupBox("Locations")
+        paths = QGroupBox(tr("Locations"))
         form = QFormLayout(paths)
         self.engine_edit = QLineEdit(str(self.engine))
         self.engine_edit.editingFinished.connect(self._engine_edited)
-        b = QPushButton("Browse…")
+        self.engine_edit.setAccessibleName(tr("Engine folder"))
+        b = QPushButton(tr("Browse…"))
+        b.setAccessibleName(tr("Choose engine folder"))
         b.clicked.connect(self._browse_engine)
         row = QHBoxLayout()
         row.addWidget(self.engine_edit)
         row.addWidget(b)
-        form.addRow("Engine folder:", row)
+        form.addRow(tr("Engine folder:"), row)
 
         self.temp_edit = QLineEdit(str(self.s.temp_dir))
         self.temp_edit.editingFinished.connect(
             lambda: setattr(self.s, "temp_dir", self.temp_edit.text().strip()))
-        b2 = QPushButton("Browse…")
+        self.temp_edit.setAccessibleName(tr("Temp cache"))
+        b2 = QPushButton(tr("Browse…"))
+        b2.setAccessibleName(tr("Choose temp cache folder"))
         b2.clicked.connect(self._browse_temp)
         row2 = QHBoxLayout()
         row2.addWidget(self.temp_edit)
         row2.addWidget(b2)
-        form.addRow("Temp cache:", row2)
+        form.addRow(tr("Temp cache:"), row2)
 
         if MAC_UI:
             self.engine_combo = QComboBox()
             for key, text in MAC_ENGINES.items():
-                self.engine_combo.addItem(text, key)
+                self.engine_combo.addItem(tr(text), key)
             self.engine_combo.setCurrentIndex(max(0, self.engine_combo.findData(BACKEND)))
             self.engine_combo.currentIndexChanged.connect(self._mac_engine_changed)
-            form.addRow("Mac engine:", self.engine_combo)
+            form.addRow(tr("Mac engine:"), self.engine_combo)
 
         if not IS_MAC:
             self.gpu_combo = QComboBox()
-            self.gpu_combo.addItem(f"Automatic ({gpu.GPUS[gpu.detect()][0]})", "auto")
+            self.gpu_combo.addItem(tr("Automatic ({gpu})", gpu=tr(gpu.GPUS[gpu.detect()][0])), "auto")
             for key in gpu.choices():
-                self.gpu_combo.addItem(gpu.GPUS[key][0], key)
+                self.gpu_combo.addItem(tr(gpu.GPUS[key][0]), key)
             self.gpu_combo.setCurrentIndex(max(0, self.gpu_combo.findData(self.s.get("gpu", "auto"))))
             self.gpu_combo.currentIndexChanged.connect(self._gpu_changed)
-            form.addRow("Graphics card:", self.gpu_combo)
+            form.addRow(tr("GPU:"), self.gpu_combo)
 
         if BACKEND == "mlx":
             self.prec_combo = QComboBox()
             for key, text in jobs.MLX_PRECISION_TEXT.items():
-                self.prec_combo.addItem(text, key)
+                self.prec_combo.addItem(tr(text), key)
             self.prec_combo.setCurrentIndex(self.prec_combo.findData(self.s.precision))
             self.prec_combo.currentIndexChanged.connect(self._precision_changed)
-            form.addRow("Model precision:", self.prec_combo)
+            form.addRow(tr("Model precision:"), self.prec_combo)
 
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token_edit.setPlaceholderText(
-            "Only for SAM 3, or if a model download says 401 / 403 (saved on this computer)")
         self.token_edit.setText(self.s.get("roto/hf_token", "") or "")
-        form.addRow("Hugging Face token:", self.token_edit)
+        self.token_edit.setAccessibleName(tr("Hugging Face token"))
+        form.addRow(tr("Hugging Face token (optional):"), self.token_edit)
+        note = QLabel(tr("Needed only for SAM 3, or if a model download is refused (error 401 or 403). "
+                         "Saved on this computer."))
+        note.setWordWrap(True)
+        note.setMinimumWidth(600)  # else the form reserves height for a very narrow wrap
+        note.setStyleSheet("color:#9a9a9a")
+        form.addRow("", note)
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem(tr("Automatic"), "auto")
+        for code, name in LANGUAGES.items():
+            self.lang_combo.addItem(name, code)
+        self.lang_combo.setCurrentIndex(max(0, self.lang_combo.findData(self.s.get("language", "auto"))))
+        self.lang_combo.currentIndexChanged.connect(self._language_changed)
+        form.addRow(tr("Language:"), self.lang_combo)
         self.space_label = QLabel()
+        self.space_label.setWordWrap(True)
+        self.space_label.setMinimumWidth(600)
         form.addRow("", self.space_label)
+        paths.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         root.addWidget(paths)
 
-        box = QGroupBox("Install steps")
+        box = QGroupBox(tr("Install steps"))
         grid = QGridLayout(box)
         grid.setColumnStretch(1, 1)
         box.setMaximumWidth(1100)  # the state stays near its step on wide screens
@@ -409,10 +430,12 @@ class SetupTab(QWidget):
             title = QLabel(f"<b>{i}. {html.escape(st.title)}</b><br>"
                            f"<span style='color:#9a9a9a'>{html.escape(st.desc)}</span>")
             title.setTextFormat(Qt.TextFormat.RichText)
+            title.setWordWrap(True)
             status = QLabel()
             status.setMinimumWidth(110)
-            btn = QPushButton("Run")
-            btn.setToolTip("Run this step now (even if it looks done)")
+            btn = QPushButton(tr("Run"))
+            btn.setAccessibleName(tr("Run step {i}: {title}", i=i, title=st.title))
+            btn.setToolTip(tr("Run this step now (even if it looks done)"))
             btn.clicked.connect(lambda _=False, s=st: self.start_steps([s], force=True))
             grid.addWidget(title, i, 0, 1, 2)
             grid.addWidget(status, i, 2)
@@ -421,13 +444,14 @@ class SetupTab(QWidget):
             self._set_status(st, "unknown")
 
         btns = QHBoxLayout()
-        self.run_all_btn = QPushButton("▶  Install / repair everything")
+        self.run_all_btn = QPushButton("▶  " + tr("Install / repair everything"))
+        self.run_all_btn.setAccessibleName(tr("Install / repair everything"))
         self.run_all_btn.setObjectName("primary")
         self.run_all_btn.clicked.connect(lambda: self.start_steps(self.steps))
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
-        self.check_btn = QPushButton("Re-check")
+        self.check_btn = QPushButton(tr("Check again"))
         self.check_btn.clicked.connect(self.check_all)
         btns.addWidget(self.run_all_btn)
         btns.addWidget(self.stop_btn)
@@ -435,19 +459,20 @@ class SetupTab(QWidget):
         btns.addStretch()
         grid.addLayout(btns, 0, 0, 1, 4)
 
-        tools = QHBoxLayout()
-        for text, fn in (("Update engine", self._update_engine),
-                         ("Add to Applications" if IS_MAC else "Add to Start menu" if IS_WIN
-                          else "Add to app menu",
-                          self._make_desktop_entry),
-                         ("Clear temp cache", self._clear_temp),
-                         ("Open engine folder", lambda: self._open(self.engine))):
+        tools = QGridLayout()  # two rows: translated labels are longer
+        for i, (text, fn) in enumerate((
+                (tr("Update engine"), self._update_engine),
+                (tr("Add to Applications") if IS_MAC else tr("Add to Start menu") if IS_WIN
+                 else tr("Add to app menu"), self._make_desktop_entry),
+                (tr("Clear temp cache"), self._clear_temp),
+                (tr("Open engine folder"), lambda: self._open(self.engine)))):
             b = QPushButton(text)
             b.clicked.connect(fn)
-            tools.addWidget(b)
-            if text.startswith("Update engine"):
+            b.setMinimumHeight(b.sizeHint().height())  # wrapped step texts must not squash these
+            tools.addWidget(b, i // 2, i % 2)
+            if fn == self._update_engine:
                 self.update_btn = b
-        tools.addStretch()
+        tools.setColumnStretch(2, 1)
         grid.addLayout(tools, len(self.steps) + 1, 0, 1, 4)
 
         self.log = LogView()
@@ -466,6 +491,7 @@ class SetupTab(QWidget):
         top_lay.setContentsMargins(0, 0, 0, 0)
         top_lay.addWidget(box)
         top_lay.addWidget(self.roto_models)
+        top_lay.addWidget(HostPanel(self.log))
         top_lay.addWidget(self.plugins)
         top_lay.addStretch()
         scroll = QScrollArea()
@@ -481,10 +507,10 @@ class SetupTab(QWidget):
         root.addWidget(split, 1)
 
     def _set_status(self, step: Step, state: str, tip: str = ""):
-        text, color = STATUS_STYLE[state]
+        glyph, label, color = STATUS_STYLE[state]
         self._state[step.key] = state
         lbl, _ = self.rows[step.key]
-        lbl.setText(text)
+        lbl.setText(f"{glyph}  {tr(label)}")
         lbl.setStyleSheet(f"color:{color}; font-weight:600")
         lbl.setToolTip(tip)
 
@@ -514,9 +540,10 @@ class SetupTab(QWidget):
             return
         warn = free < 15
         color = "#ff6b6b" if warn else "#9a9a9a"
-        self.space_label.setText(
-            f"<span style='color:{color}'>Free space there: {free:.0f} GB "
-            f"(full install needs about {NEED_GB.get(BACKEND, 12)} GB)</span>")
+        values = dict(free=f"{free:.0f}", need=NEED_GB.get(BACKEND, 12))
+        text = ("⚠ " + tr("Low disk space: {free} GB free. A full install needs about {need} GB.", **values)
+                if warn else tr("Free disk space: {free} GB. A full install needs about {need} GB.", **values))
+        self.space_label.setText(f"<span style='color:{color}'>{text}</span>")
 
     # ------------------------------------------------------------ actions
 
@@ -526,20 +553,24 @@ class SetupTab(QWidget):
             return
         self.s.set("mac_engine", new)
         self._offer_restart(
-            "Switch engine",
-            "The app needs to restart to switch engines. Each engine installs into its "
-            "own folder, so nothing already installed is removed.\n\nRestart now?")
+            tr("Switch engine"),
+            tr("The app needs to restart to switch engines. Each engine installs into its "
+               "own folder, so nothing already installed is removed."))
+
+    def _language_changed(self):
+        self.s.set("language", self.lang_combo.currentData())
+        self._offer_restart(tr("Change language"), tr("The app needs to restart to change the language."))
 
     def _offer_restart(self, title: str, text: str):
-        if QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes:
+        if ask(self, title, text, tr("Restart now"), tr("Later")):
             QProcess.startDetached(sys.executable, sys.argv)
             QApplication.quit()
 
     def _gpu_changed(self):
         self.s.set("gpu", self.gpu_combo.currentData())
-        self._offer_restart("Switch graphics card",
-                            "The app needs to restart to use the other graphics card. Then run the "
-                            "PyTorch step again: each card has its own build.\n\nRestart now?")
+        self._offer_restart(tr("Switch GPU"),
+                            tr("The app needs to restart to use the other GPU. Then run the "
+                               "PyTorch step again: each GPU has its own build."))
 
     def _precision_changed(self):
         self.s.precision = self.prec_combo.currentData()
@@ -554,13 +585,13 @@ class SetupTab(QWidget):
             self.engine_changed.emit()
 
     def _browse_engine(self):
-        d = QFileDialog.getExistingDirectory(self, "Engine folder", str(self.engine.parent))
+        d = QFileDialog.getExistingDirectory(self, tr("Engine folder"), str(self.engine.parent))
         if d:
             self.engine_edit.setText(d)
             self._engine_edited()
 
     def _browse_temp(self):
-        d = QFileDialog.getExistingDirectory(self, "Temp cache folder", str(self.s.temp_dir))
+        d = QFileDialog.getExistingDirectory(self, tr("Temp cache folder"), str(self.s.temp_dir))
         if d:
             self.temp_edit.setText(d)
             self.s.temp_dir = d
@@ -572,7 +603,7 @@ class SetupTab(QWidget):
     def _update_engine(self):
         eng = self.engine
         if not (eng / "infer.py").exists() and not (eng / ".git").exists():
-            QMessageBox.information(self, "Update", "The engine isn't installed yet.")
+            QMessageBox.information(self, tr("Update engine"), tr("The engine isn't installed yet."))
             return
         self._set_busy(True)
         self._extra_cb = lambda ok: (self._set_busy(False), self.refresh_fast())
@@ -585,16 +616,16 @@ class SetupTab(QWidget):
     def _clear_temp(self):
         t = self.s.temp_dir
         if not t.exists():
-            self.log.line(f"Temp cache {t} is already empty.")
+            self.log.line(tr("The temp cache {folder} is already empty.", folder=t))
             return
         size = sum(f.stat().st_size for f in t.rglob("*") if f.is_file()) / 2**30
-        if QMessageBox.question(self, "Clear temp cache",
-                                f"Delete everything in\n{t}\n({size:.2f} GB)?") \
-                != QMessageBox.StandardButton.Yes:
+        if not ask(self, tr("Clear the temp cache?"),
+                   tr("This deletes all files in {folder} ({size} GB).", folder=t, size=f"{size:.2f}"),
+                   tr("Clear cache"), tr("Cancel")):
             return
         shutil.rmtree(t, ignore_errors=True)
         t.mkdir(parents=True, exist_ok=True)
-        self.log.line(f"Cleared {t} ({size:.2f} GB).")
+        self.log.line(tr("Temp cache cleared: {folder} ({size} GB).", folder=t, size=f"{size:.2f}"))
 
     def _make_desktop_entry(self):
         try:
@@ -679,7 +710,7 @@ class SetupTab(QWidget):
     def _after_check(self, st: Step, ok: bool):
         if ok:
             self._set_status(st, "done")
-            self.log.line(f"✓ {st.title}: already done")
+            self.log.line("✓ " + tr("{step}: already done", step=st.title))
             self._next_step()
         else:
             self._install(st)
@@ -723,43 +754,45 @@ class SetupTab(QWidget):
             self._set_status(st, "done")
             self._next_step()
         else:
-            self._set_status(st, "failed", "Installed, but the check still fails")
-            self.log.line(f"[error] {st.title}: the install finished but the check "
-                          "still fails. See the log above.")
+            self._set_status(st, "failed", tr("Installed, but the check still fails"))
+            self.log.line("[error] " + tr("{step}: the install finished but the check still fails. See the "
+                                          "log above.", step=st.title))
             self._finish(False)
 
     def _hint_on_failure(self, st: Step):
         hints = {
-            "system": "Check your internet connection, then run again.",
-            "weights": "If the error mentions 401/403, open the model page named in the "
-                       "error (for example "
-                       "https://huggingface.co/nvidia/C-RADIOv4-SO400M), accept the "
-                       "license, paste a read token into 'Hugging Face token' and run "
-                       "this step again. Finished files are kept, so it resumes.",
-            "torch": "Check your internet connection and free disk space, then run again."
-                     + (" On Windows, if it mentions a path that is too long, use a shorter "
-                        "engine folder such as C:\\ck2\\CorridorKey2.0." if IS_WIN else ""),
-            "verify": ("If it says 'missing profile files', run the model step again. "
-                       "If it runs out of memory, pick FP16 or 8-bit above." if BACKEND == "mlx"
-                       else "Paste the [apple-gpu] lines and the last error into the chat. "
-                       "If an op is 'not implemented for MPS', PyTorch should fall back to the "
-                       "CPU automatically; a crash there is what we need to see." if BACKEND == "mps"
-                       else "Check that the graphics driver is up to date and that the right card is chosen "
-                       "above."),
-            "pkgs": "Check your internet connection and free disk space, then run again.",
+            "system": tr("Check your internet connection, then run again."),
+            "weights": tr("If the error mentions 401/403, open the model page named in the error (for "
+                          "example https://huggingface.co/nvidia/C-RADIOv4-SO400M), accept the licence, "
+                          "paste a read token into 'Hugging Face token' and run this step again. Finished "
+                          "files are kept, so it resumes."),
+            "torch": tr("Check your internet connection and free disk space, then run again."),
+            "pkgs": tr("Check your internet connection and free disk space, then run again."),
         }
+        if st.key == "torch" and IS_WIN:
+            hints["torch"] += " " + tr("On Windows, if it mentions a path that is too long, use a shorter "
+                                       "engine folder such as C:\\ck2\\CorridorKey2.0.")
+        if BACKEND == "mlx":
+            hints["verify"] = tr("If it says 'missing profile files', run the model step again. If it runs "
+                                 "out of memory, choose FP16 or 8-bit in Model precision.")
+        elif BACKEND == "mps":
+            hints["verify"] = tr("Press Report a bug (top right) and include the lines that start with "
+                                 "[apple-gpu] and the last error.")
+        else:
+            hints["verify"] = tr("Check that the graphics driver is up to date and that the right GPU is "
+                                 "selected in the GPU list.")
         if st.key in hints:
-            self.log.line("hint: " + hints[st.key])
+            self.log.line(tr("Tip: {tip}", tip=hints[st.key]))
 
     def _finish(self, ok: bool):
         self._pending = []
         self._cur = None
         self._set_busy(False)
         self._update_space()
-        msg = ("✓ All done. Switch to the Key tab." if ok
-               else "✗ Stopped. Fix the problem above and press the button again.")
+        msg = ("✓ " + tr("All done. Switch to the Key tab.") if ok else
+               "✗ " + tr("Stopped. Fix the problem shown above, then press Install / repair everything again."))
         self.log.line(msg)
-        notify("CorridorKey 2.0 Setup", msg)
+        notify(tr("CorridorKey 2.0 Setup"), msg)
         QApplication.alert(self.window())
         self.engine_changed.emit()
 

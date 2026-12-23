@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (QCheckBox, QGroupBox, QHBoxLayout, QLabel, QLineE
                                QPushButton, QVBoxLayout)
 
 from . import jobs, tools
+from .i18n import tr
 from .bugreport import plugin_conf
 from .plat import BACKEND
-from .procs import Cmd, CommandRunner, LogView
+from .procs import Cmd, CommandRunner, LogView, ask
 from .roto_tab import matanyone_installed, roto_env_python
 
 SCRIPT = tools.resource_root() / "ck2" / "setup_roto_env.py"  # a plain file in the packaged app too
@@ -26,15 +27,17 @@ TOKENS_URL = "https://huggingface.co/settings/tokens"
 MATANYONE_LICENSE_URL = "https://github.com/pq-yang/MatAnyone2/blob/main/LICENSE"
 DIM, OK, WARN = "#9a9a9a", "#6fcf6f", "#e0a040"
 
-LICENSE_TEXT = (
-    "<p><b>MatAnyone 2</b> is made by S-Lab, Nanyang Technological University, and is licensed "
-    "under the <b>NTU S-Lab License 1.0</b>.</p>"
-    "<p>It is free for <b>non-commercial use only</b> (personal projects, learning, research). "
-    "Commercial work, such as paid client jobs, ads or a film you sell, needs permission from "
-    "S-Lab.</p>"
-    "<p>ck2-gui doesn't include it: <b>Accept</b> downloads it from its authors "
-    "(github.com/pq-yang/MatAnyone2, about 150 MB).</p>"
-    f"<p><a href='{MATANYONE_LICENSE_URL}'>Read the full licence</a></p>")
+def license_text() -> str:
+    paragraphs = (
+        tr("<b>MatAnyone 2</b> is made by S-Lab, Nanyang Technological University. Its licence is the "
+           "<b>NTU S-Lab License 1.0</b>."),
+        tr("You can use it for free for <b>non-commercial work only</b> (personal projects, learning, "
+           "research). For commercial work, such as paid client jobs, ads or a film you sell, you need "
+           "permission from S-Lab."),
+        tr("This app does not include it: <b>Accept and install</b> downloads it from its authors "
+           "(github.com/pq-yang/MatAnyone2, about 150 MB)."),
+        f"<a href='{MATANYONE_LICENSE_URL}'>{tr('Read the full licence')}</a>")
+    return "".join(f"<p>{p}</p>" for p in paragraphs)
 
 
 def write_plugin_token(token: str) -> bool:
@@ -56,7 +59,7 @@ class RotoModelsPanel(QGroupBox):
     changed = Signal()
 
     def __init__(self, settings, log: LogView, parent=None):
-        super().__init__("Roto models – real roto with SAM 3 and MatAnyone 2 (optional)", parent)
+        super().__init__(tr("Roto models (optional): SAM 3 and MatAnyone 2"), parent)
         self.s = settings
         self.log = log
         self.runner = CommandRunner(self)
@@ -64,9 +67,9 @@ class RotoModelsPanel(QGroupBox):
         self.runner.finished.connect(self._done)
         lay = QVBoxLayout(self)
 
-        desc = QLabel("The <b>Roto</b> tab and the DaVinci Resolve <b>CorridorKey Roto</b> node run "
-                      "in their own environment next to the engine (<code>roto-env</code>, a few GB, "
-                      "made once). The Hint tab doesn't need it.")
+        desc = QLabel(tr("The <b>Roto</b> tab and the DaVinci Resolve <b>CorridorKey Roto</b> node run "
+                         "in their own environment next to the engine (<code>roto-env</code>, a few GB, "
+                         "made once). The Hint tab doesn't need it."))
         desc.setWordWrap(True)
         desc.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(desc)
@@ -75,24 +78,26 @@ class RotoModelsPanel(QGroupBox):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.status)
 
-        self.ma_cb = QCheckBox("MatAnyone 2: soft edges for hair and motion blur "
-                               "(non-commercial licence)")
+        self.ma_cb = QCheckBox(tr("MatAnyone 2: soft edges (non-commercial)"))
+        self.ma_cb.setToolTip(tr("Soft edges for hair and motion blur. Its licence allows non-commercial "
+                                 "use only."))
         self.ma_cb.setChecked(bool(self.s.get("roto/want_matanyone", True, typ=bool)))
         self.ma_cb.toggled.connect(lambda v: self.s.set("roto/want_matanyone", v))
         lay.addWidget(self.ma_cb)
 
-        b = QPushButton("Get access to SAM 3…")
-        b.setToolTip("SAM 3 is gated by Meta: request access with a free Hugging Face account, "
-                     "then create a 'Read' token and paste it into 'Hugging Face token' above.")
+        b = QPushButton(tr("Get access to SAM 3…"))
+        b.setToolTip(tr("SAM 3 is gated by Meta: request access with a free Hugging Face account, "
+                        "then create a 'Read' token and paste it into Hugging Face token under Locations."))
         b.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl(SAM3_URL)),
                                    QDesktopServices.openUrl(QUrl(TOKENS_URL))))
         btns = QHBoxLayout()
-        self.install_btn = QPushButton("Install / update")
+        self.install_btn = QPushButton(tr("Install"))
         self.install_btn.setObjectName("primary")
         self.install_btn.clicked.connect(self.install)
-        self.rm_ma_btn = QPushButton("Remove MatAnyone 2")
-        self.rm_ma_btn.clicked.connect(lambda: self._run(["--remove-matanyone"], "Removing MatAnyone 2"))
-        self.rm_btn = QPushButton("Remove all")
+        self.rm_ma_btn = QPushButton(tr("Remove MatAnyone 2"))
+        self.rm_ma_btn.clicked.connect(
+            lambda: self._run(["--remove-matanyone"], tr("Removing MatAnyone 2")))
+        self.rm_btn = QPushButton(tr("Remove all"))
         self.rm_btn.clicked.connect(self._remove_all)
         for w in (self.install_btn, self.rm_ma_btn, self.rm_btn, b):
             btns.addWidget(w)
@@ -104,9 +109,10 @@ class RotoModelsPanel(QGroupBox):
 
     def why_not(self) -> str | None:
         if BACKEND == "mlx":
-            return "Needs the official engine: Mac engine → 'Official engine on Apple GPU'."
+            return tr("This needs the official engine. In Setup, set Mac engine to 'Official engine on "
+                      "Apple GPU'.")
         if not jobs.venv_python(self.s.engine_dir).exists():
-            return "Install the engine first (steps above)."
+            return tr("Install the engine first: press Install / repair everything.")
         return None
 
     def refresh(self):
@@ -117,17 +123,17 @@ class RotoModelsPanel(QGroupBox):
         if why:
             txt = f"<span style='color:{WARN}'>{html.escape(why)}</span>"
         elif have:
-            txt = (f"<span style='color:{OK}'>✓ Installed</span>: SAM 2.1 and SAM 3"
-                   + (", MatAnyone 2 (non-commercial)" if ma else
-                      f" <span style='color:{DIM}'>· MatAnyone 2 not installed: edges from SAM</span>"))
+            what = (tr("Installed: SAM 2.1, SAM 3 and MatAnyone 2 (non-commercial).") if ma else
+                    tr("Installed: SAM 2.1 and SAM 3. MatAnyone 2 is not installed, so edges come from SAM."))
+            txt = f"<span style='color:{OK}'>✓ {what}</span>"
             if not self.s.get("roto/hf_token", ""):
-                txt += f"<br><span style='color:{DIM}'>SAM 3 also needs a Hugging Face token.</span>"
+                txt += f"<br><span style='color:{DIM}'>{tr('SAM 3 also needs a Hugging Face token.')}</span>"
         else:
-            txt = f"<span style='color:{DIM}'>Not installed.</span>"
+            txt = f"<span style='color:{DIM}'>{tr('Not installed.')}</span>"
         self.status.setText(txt)
         busy = self.runner.running
         self.install_btn.setEnabled(not why and not busy)
-        self.install_btn.setText("Update" if have else "Install")
+        self.install_btn.setText(tr("Update") if have else tr("Install"))
         self.rm_ma_btn.setEnabled(have and ma and not busy)
         self.rm_btn.setEnabled(have and not busy)
 
@@ -136,9 +142,9 @@ class RotoModelsPanel(QGroupBox):
             return
         self.s.set("roto/hf_token", tok)
         if write_plugin_token(tok):
-            self.log.line("Hugging Face token saved (also for the DaVinci Resolve plugin).")
+            self.log.line(tr("Hugging Face token saved (also for the DaVinci Resolve plugin)."))
         else:
-            self.log.line("Hugging Face token saved.")
+            self.log.line(tr("Hugging Face token saved."))
         self.refresh()
 
     # ------------------------------------------------------------------ actions
@@ -147,25 +153,28 @@ class RotoModelsPanel(QGroupBox):
         args = []
         if self.ma_cb.isChecked():
             if not matanyone_installed(self.s.engine_dir):
-                box = QMessageBox(QMessageBox.Icon.Information, "MatAnyone 2 licence", LICENSE_TEXT,
-                                  parent=self)
+                box = QMessageBox(QMessageBox.Icon.Information, tr("{name} licence", name="MatAnyone 2"),
+                                  license_text(), parent=self)
                 box.setTextFormat(Qt.TextFormat.RichText)
                 box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-                accept = box.addButton("Accept", QMessageBox.ButtonRole.AcceptRole)
-                box.addButton("Without MatAnyone 2", QMessageBox.ButtonRole.RejectRole)
+                accept = box.addButton(tr("Accept and install"), QMessageBox.ButtonRole.AcceptRole)
+                without = box.addButton(tr("Install without MatAnyone 2"), QMessageBox.ButtonRole.ActionRole)
+                box.setEscapeButton(box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole))
                 box.exec()
-                if box.clickedButton() is not accept:
+                if box.clickedButton() is without:
                     self.ma_cb.setChecked(False)
+                elif box.clickedButton() is not accept:
+                    return
             if self.ma_cb.isChecked():
                 args = ["--matanyone", "--accept-matanyone-license"]
-        self._run(args, "Installing the Roto models")
+        self._run(args, tr("Installing the Roto models"))
 
     def _remove_all(self):
-        if QMessageBox.question(self, "Remove", "Remove the Roto environment (roto-env) and its "
-                                "models? The Hint tab keeps working.") \
-                != QMessageBox.StandardButton.Yes:
+        if not ask(self, tr("Remove the Roto models?"),
+                   tr("This deletes the Roto models and their environment (a few GB). The Hint tab keeps "
+                      "working."), tr("Remove models"), tr("Cancel")):
             return
-        self._run(["--uninstall"], "Removing the Roto models")
+        self._run(["--uninstall"], tr("Removing the Roto models"))
 
     def _run(self, args: list[str], what: str):
         eng = self.s.engine_dir
@@ -179,6 +188,6 @@ class RotoModelsPanel(QGroupBox):
         self.refresh()
 
     def _done(self, ok: bool):
-        self.log.line("Roto models: done." if ok else "Roto models: failed (see the log above).")
+        self.log.line(tr("Roto models: done.") if ok else tr("Roto models: failed (see the log above)."))
         self.refresh()
         self.changed.emit()

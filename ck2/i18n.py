@@ -7,6 +7,7 @@ tests/test_i18n.py checks that every marked text exists in every language."""
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 LANGUAGES = {"en": "English", "pt_BR": "Português (Brasil)", "es": "Español", "fr": "Français",
@@ -37,3 +38,14 @@ def tr(text: str, **values) -> str:
 
 def N_(text: str) -> str:
     return text
+
+
+@contextmanager
+def english():
+    """For text that leaves the app (the GitHub issue)."""
+    saved = dict(_table)
+    _table.clear()
+    try:
+        yield
+    finally:
+        _table.update(saved)

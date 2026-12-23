@@ -5,13 +5,16 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QTimer
+from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, Qt, QTimer, QTranslator
 from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QLabel, QMainWindow, QMessageBox, QPushButton, QTabWidget,
+    QApplication, QLabel, QMainWindow, QPushButton, QTabWidget,
 )
 
+from . import i18n
+from .i18n import tr
 from .key_tab import KeyTab
+from .procs import ask
 from .remove_tab import RemoveTab
 from .roto_tab import RotoTab
 from .settings import AppSettings
@@ -36,7 +39,7 @@ def apply_dark_theme(app: QApplication):
         (QPalette.ColorRole.ToolTipText, text), (QPalette.ColorRole.Highlight, QColor(ACCENT)),
         (QPalette.ColorRole.HighlightedText, QColor("#101010")),
         (QPalette.ColorRole.Link, QColor("#7fd0a0")),
-        (QPalette.ColorRole.PlaceholderText, QColor("#808080")),
+        (QPalette.ColorRole.PlaceholderText, QColor("#9a9a9a")),
     ):
         p.setColor(role, col)
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
@@ -52,9 +55,24 @@ def apply_dark_theme(app: QApplication):
         QPushButton#primary {{ background:{ACCENT}; color:#0e0e0e; font-weight:700;
                                border-radius:4px; padding:6px 14px; }}
         QPushButton#primary:disabled {{ background:#3c4a40; color:#777; }}
+        QPushButton#primary:focus {{ border:2px solid #0e0e0e; padding:4px 12px; }}
         QProgressBar {{ border:1px solid #3a3a3a; border-radius:4px; text-align:center;
-                        height:20px; }}
-        QProgressBar::chunk {{ background:{ACCENT}; border-radius:3px; }}
+                        height:20px; background:#141414; color:#e6e6e6; }}
+        QProgressBar::chunk {{ background:#2b7245; border-radius:3px; }}
+        QListWidget:focus, QPlainTextEdit:focus, QGraphicsView:focus {{ border:1px solid {ACCENT}; }}
+        QCheckBox, QRadioButton {{ border:1px solid transparent; border-radius:3px; padding:1px; }}
+        QCheckBox:focus, QRadioButton:focus {{ border:1px solid {ACCENT}; }}
+        QCheckBox::indicator:unchecked, QRadioButton::indicator:unchecked {{
+            border:1px solid #8c8c8c; background:#1e1e1e; width:12px; height:12px; }}
+        QRadioButton::indicator:unchecked {{ border-radius:7px; }}
+        QToolButton:checked {{ background:{ACCENT}; color:#0e0e0e; border:1px solid {ACCENT};
+                               border-radius:3px; }}
+        QTabBar::tab {{ background:#333333; color:#bdbdbd; border:1px solid #1e1e1e; border-bottom:none;
+                        padding:5px 12px; margin-right:1px; border-top-left-radius:3px;
+                        border-top-right-radius:3px; }}
+        QTabBar::tab:selected {{ background:#2a2a2a; color:#ffffff; border-top:2px solid {ACCENT}; }}
+        QTabBar::tab:selected:focus {{ border:1px solid #e6e6e6; border-top:2px solid {ACCENT};
+                                       border-bottom:none; }}
         QListWidget {{ font-size:10.5pt; }}
         QListWidget::item {{ padding:4px 2px; }}
     """)
@@ -75,7 +93,7 @@ class GpuMonitor(QLabel):
             self._t.start()
             self._poll()
         else:
-            self.setText("nvidia-smi not found")
+            self.setText(tr("GPU readout: NVIDIA only"))
 
     def _poll(self):
         if self._p is not None or not self.window().isVisible():
@@ -91,12 +109,13 @@ class GpuMonitor(QLabel):
         self._p.deleteLater()
         self._p = None
         if code != 0 or not out:
-            self.setText("GPU: n/a")
+            self.setText(tr("GPU readout unavailable"))
             return
         name, used, total, util, temp = [x.strip() for x in out.splitlines()[0].split(",")]
         name = name.replace("NVIDIA GeForce ", "")
-        self.setText(f"{name}  ·  VRAM {int(used) / 1024:.1f}/{int(total) / 1024:.1f} GB  ·  "
-                     f"{util}%  ·  {temp}°C")
+        self.setText(tr("{name}  ·  GPU memory {used}/{total} GB  ·  {load}%  ·  {temp}°C", name=name,
+                        used=f"{int(used) / 1024:.1f}", total=f"{int(total) / 1024:.1f}", load=util,
+                        temp=temp))
 
 
 class MainWindow(QMainWindow):
@@ -117,12 +136,12 @@ class MainWindow(QMainWindow):
         self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
         self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
         self.train = TrainTab(self.s, self.key)            # TuNet: learns a look from example frames
-        self.tabs.addTab(self.key, "Key")
-        self.tabs.addTab(self.hint, "Hint")
-        self.tabs.addTab(self.roto, "Roto")
-        self.tabs.addTab(self.remove, "Remove")
-        self.tabs.addTab(self.train, "Train")
-        self.tabs.addTab(self.setup, "Setup")
+        self.tabs.addTab(self.key, tr("Key"))
+        self.tabs.addTab(self.hint, tr("Hint"))
+        self.tabs.addTab(self.roto, tr("Roto"))
+        self.tabs.addTab(self.remove, tr("Remove"))
+        self.tabs.addTab(self.train, tr("Train"))
+        self.tabs.addTab(self.setup, tr("Setup"))
         for t in (self.hint, self.roto, self.remove):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
@@ -133,8 +152,8 @@ class MainWindow(QMainWindow):
         self.hint.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.roto.refresh_clips)
         self.setCentralWidget(self.tabs)
-        bug = QPushButton("Report a bug")
-        bug.setToolTip("Collects your logs and opens a GitHub issue (you check it before sending)")
+        bug = QPushButton(tr("Report a bug"))
+        bug.setToolTip(tr("Collects your logs and opens a GitHub issue (you check it before sending)"))
         bug.clicked.connect(self.report_bug)
         self.tabs.setCornerWidget(bug, Qt.Corner.TopRightCorner)
 
@@ -166,10 +185,15 @@ class MainWindow(QMainWindow):
 
     def _update_engine_lbl(self):
         prob = self.s.problem()
-        kind = {"mlx": "MLX", "mps": "Apple GPU"}.get(BACKEND) or GPUS[GPU][0]
-        state = prob.lower() if prob else f"Setup: {self.setup.needed} needs a run" if self.setup.needed \
-            else "ready"
-        self.engine_lbl.setText(f"{kind} engine: {self.s.engine_dir}  ·  {state}")
+        kind = "MLX" if BACKEND == "mlx" else tr("Apple GPU") if BACKEND == "mps" else tr(GPUS[GPU][0])
+        if prob:
+            text = tr("Engine: not ready. {problem}", problem=prob)
+        elif self.setup.needed:
+            text = tr("Setup step to run: {step}  ·  {gpu}  ·  {folder}", step=self.setup.needed, gpu=kind,
+                      folder=self.s.engine_dir)
+        else:
+            text = tr("Engine: ready  ·  {gpu}  ·  {folder}", gpu=kind, folder=self.s.engine_dir)
+        self.engine_lbl.setText(text)
 
     def _busy_sam(self) -> str:
         return next((t.name for t in (self.hint, self.roto, self.remove) if t.worker.working()),
@@ -185,10 +209,13 @@ class MainWindow(QMainWindow):
             self.tabs.currentWidget().refresh_clips()
 
     def closeEvent(self, e):
-        if self.key.busy or self.setup.busy or self._busy_sam():
-            r = QMessageBox.question(self, "Still working",
-                                     "A job is still running. Stop it and quit?")
-            if r != QMessageBox.StandardButton.Yes:
+        other = self._busy_sam()
+        if self.key.busy or self.setup.busy or other:
+            if other == "Train" and not (self.key.busy or self.setup.busy):
+                text = tr("Training is still running. If you quit now, it saves a checkpoint and stops.")
+            else:
+                text = tr("A job is still running. If you quit now, it stops and its output stays incomplete.")
+            if not ask(self, tr("Stop the job and quit?"), text, tr("Stop and quit"), tr("Keep working")):
                 e.ignore()
                 return
             self.key.stop()
@@ -221,6 +248,15 @@ def _log_crashes():
     sys.excepthook = hook
 
 
+def load_language(app: QApplication, s: AppSettings):
+    """Before any window exists. Qt's own translator covers OK / Cancel and text-field menus."""
+    choice = s.get("language", "auto")
+    i18n.load(i18n.match(QLocale.system().name()) if choice == "auto" else choice)
+    qt = QTranslator(app)
+    if qt.load(f"qtbase_{i18n.current}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(qt)
+
+
 def main() -> int:
     fix_path()
     _log_crashes()
@@ -229,6 +265,7 @@ def main() -> int:
     QApplication.setDesktopFileName("ck2-gui")
     app = QApplication(sys.argv)
     apply_dark_theme(app)
+    load_language(app, AppSettings())
     paths = [Path(a) for a in sys.argv[1:] if Path(a).exists()]
     w = MainWindow(paths)
     w.show()

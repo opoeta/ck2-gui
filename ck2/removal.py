@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from . import tools
+from .i18n import N_
 
 SAMMIE_COMMIT = "307e6df1be14a09c734d41df85cde4ca5d703278"
 CODE_ZIP = f"https://github.com/Zarxrax/Sammie-Roto-2/archive/{SAMMIE_COMMIT}.zip"
@@ -20,8 +21,6 @@ PROPAINTER = "https://github.com/sczhou/ProPainter/releases/download/v0.1.0"
 HF = "https://huggingface.co"
 # Goes to its own folder (removal/libs): the engine's environment isn't changed.
 DIFFUSERS = ("diffusers==0.35.2", "accelerate==1.12.0", "psutil==7.1.3", "importlib_metadata==8.7.0", "zipp==3.23.0")
-CC_NC = ("the <b>CC BY-NC 4.0</b> licence: free for <b>non-commercial use only</b>. Commercial work, "
-         "such as paid client jobs, needs permission from its authors")
 
 # code: folder copied from Sammie-Roto 2; configs: its checkpoints/ files (from, to);
 # weights: file under removal/weights, URL, MD5 (the ones Sammie-Roto 2 checks)
@@ -29,10 +28,11 @@ KITS = {
     "propainter": {
         "name": "ProPainter", "size": "480 MB", "code": "propainterx", "libs": (),
         "marker": "installed.json",
-        "credit": "ProPainter, by S-Lab, NTU: free for non-commercial use only.",
-        "license": "is made by S-Lab, Nanyang Technological University, under the <b>S-Lab License "
-                   "1.0</b>: free for <b>non-commercial use only</b>. Commercial work, such as paid "
-                   "client jobs, needs permission from its authors",
+        "credit": N_("ProPainter, by S-Lab, NTU: free for non-commercial use only."),
+        "license": N_("<b>ProPainter</b> is made by S-Lab, Nanyang Technological University. Its licence is "
+                      "the <b>S-Lab License 1.0</b>. You can use it for free for <b>non-commercial work "
+                      "only</b>. For commercial work, such as paid client jobs, you need permission from "
+                      "its authors."),
         "url": "https://github.com/sczhou/ProPainter/blob/main/LICENSE",
         "configs": (("propainterx/memfof/config.json", "memfof/config.json"),),
         "weights": (
@@ -46,8 +46,10 @@ KITS = {
     "minimax": {
         "name": "MiniMax-Remover", "size": "3 GB", "code": "minimax_remover", "libs": DIFFUSERS,
         "marker": "minimax.json",
-        "credit": "MiniMax-Remover, by Bojia Zi and others: free for non-commercial use only.",
-        "license": f"is made by Bojia Zi and others, under {CC_NC}",
+        "credit": N_("MiniMax-Remover, by Bojia Zi and others: free for non-commercial use only."),
+        "license": N_("<b>MiniMax-Remover</b> is made by Bojia Zi and others. Its licence is <b>CC BY-NC 4.0</b>. "
+                      "You can use it for free for <b>non-commercial work only</b>. For commercial work, such "
+                      "as paid client jobs, you need permission from its authors."),
         "url": f"{HF}/zibojia/minimax-remover",
         "configs": tuple((f"minimax/{f}", f"minimax/{f}") for f in
                          ("scheduler/scheduler_config.json", "transformer/config.json", "vae/config.json")),
@@ -59,9 +61,11 @@ KITS = {
     "videomama": {
         "name": "VideoMaMa", "size": "3 GB", "code": "videomama", "libs": DIFFUSERS,
         "marker": "videomama.json",
-        "credit": "VideoMaMa, by Sangbeom Lim and others: free for non-commercial use only.",
-        "license": f"is made by Sangbeom Lim and others, under {CC_NC}. It includes part of Stable Video "
-                   "Diffusion, under the Stability AI Community License",
+        "credit": N_("VideoMaMa, by Sangbeom Lim and others: free for non-commercial use only."),
+        "license": N_("<b>VideoMaMa</b> is made by Sangbeom Lim and others. Its licence is <b>CC BY-NC 4.0</b>. "
+                      "You can use it for free for <b>non-commercial work only</b>. For commercial work, such "
+                      "as paid client jobs, you need permission from its authors. It includes part of Stable "
+                      "Video Diffusion, under the Stability AI Community License."),
         "url": f"{HF}/SammyLim/VideoMaMa",
         "configs": tuple((f"videomama/{f}", f"videomama/{f}") for f in
                          ("model_index.json", "scheduler/scheduler_config.json", "unet/config.json",

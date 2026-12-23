@@ -11,28 +11,33 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    from .i18n import N_
+except ImportError:  # `python ck2/gpu.py` runs the self-test below
+    from i18n import N_
+
 WHL = "https://download.pytorch.org/whl"
 AMD_WIN = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1"
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 
 # key -> (name shown in Setup, torch version, packages, index URL, how the engine runs)
-_AMD = (("AMD Radeon (ROCm)", "2.9.1",
+_AMD = ((N_("AMD Radeon (ROCm)"), "2.9.1",
          [f"{AMD_WIN}/{n}" for n in ("rocm_sdk_core-7.2.1-py3-none-win_amd64.whl",
                                      "rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl",
                                      "torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
                                      "torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl")],
          None, "cuda") if WIN else
-        ("AMD Radeon (ROCm)", "2.14.1", ["torch==2.14.1", "torchvision==0.29.1"], f"{WHL}/rocm7.14", "cuda"))
+        (N_("AMD Radeon (ROCm)"), "2.14.1", ["torch==2.14.1", "torchvision==0.29.1"], f"{WHL}/rocm7.14", "cuda"))
 _NEW = ["torch==2.16.0", "torchvision==0.29.2"]
 GPUS = {
-    "nvidia": ("NVIDIA RTX / GTX 16", "2.16.0", _NEW, f"{WHL}/cu132", "cuda"),
+    "nvidia": (N_("NVIDIA RTX and GTX 16 series"), "2.16.0", _NEW, f"{WHL}/cu132", "cuda"),
     # CUDA 13 dropped the GTX 900 / 1000 generations.
-    "nvidia-old": ("NVIDIA GTX 900 / 1000", "2.14.1", ["torch==2.14.1", "torchvision==0.29.1"],
+    "nvidia-old": (N_("NVIDIA GTX 900 and 10 series"), "2.14.1", ["torch==2.14.1", "torchvision==0.29.1"],
                    f"{WHL}/cu126", "cuda"),
     "amd": _AMD,
-    "intel": ("Intel Arc / Core Ultra", "2.16.0", _NEW, f"{WHL}/xpu", "xpu"),
-    "apple": ("Apple Silicon", "2.16.0", _NEW, None, "mps"),
-    "cpu": ("No GPU (processor only, very slow)", "2.16.0", _NEW, f"{WHL}/cpu", "cpu"),
+    "intel": (N_("Intel Arc / Core Ultra"), "2.16.0", _NEW, f"{WHL}/xpu", "xpu"),
+    "apple": (N_("Apple Silicon"), "2.16.0", _NEW, None, "mps"),
+    "cpu": (N_("No GPU (CPU only, very slow)"), "2.16.0", _NEW, f"{WHL}/cpu", "cpu"),
 }
 
 

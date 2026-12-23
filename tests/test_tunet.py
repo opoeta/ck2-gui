@@ -66,4 +66,14 @@ with tempfile.TemporaryDirectory() as td:
     t.mark_installed(td)
     assert t.installed(td)
 
+sys.path.insert(0, str(Path(t.__file__).parent / "tunet" / "utils"))
+import convert_nuke  # noqa: E402
+import torch  # noqa: E402
+from torch.jit._script import script  # noqa: E402
+
+x = torch.rand(1, 3, 5, 7)
+up = convert_nuke.Double()
+assert torch.equal(up(x), torch.nn.functional.interpolate(x, scale_factor=2, mode="bilinear", align_corners=True))
+assert "interpolate" not in script(convert_nuke.UNet(hidden_size=4)).up1.up.code, "Nuke 17 can't load F.interpolate"
+
 print("ok")

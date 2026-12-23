@@ -33,6 +33,15 @@ def free(device: str):
         getattr(torch, device).empty_cache()
 
 
+def stay_on_gpu(device: str):
+    """Running out of the card's memory is an error (fewer lines are tried) instead of a spill
+    into shared memory, which Windows allows and is many times slower. As jobs.VRAM_HOOK."""
+    if device == "cuda":
+        spare, total = torch.cuda.mem_get_info()
+        room = spare + torch.cuda.memory_reserved() - (256 << 20)
+        torch.cuda.set_per_process_memory_fraction(max(0.05, min(0.98, room / total)))
+
+
 def windows(n: int, size: int, overlap: int) -> list[tuple[int, int]]:
     """(start, end) of windows that cover n frames; neighbours share `overlap` frames."""
     out, a = [], 0
@@ -63,6 +72,7 @@ def minimax(clip, masks, code: Path, device: str, progress, steps=6, size=81, ov
     """clip: uint8 RGB frames, masks: uint8 0/255 (sides divisible by 16). Yields the painted
     frames in order. The model was trained on 81 frames, so longer clips go in windows."""
     _use(code)
+    stay_on_gpu(device)
     from diffusers.models import AutoencoderKLWan
     from diffusers.schedulers import UniPCMultistepScheduler
     from minimax_remover.pipeline_minimax_remover import Minimax_Remover_Pipeline
@@ -115,6 +125,7 @@ def videomama(frames: list, masks: list, code: Path, device: str, write, progres
     """frames: image paths, masks: 0-255 arrays at frame size. write(i, alpha 0..1) once per frame.
     Returns the number of lines it worked at."""
     _use(code)
+    stay_on_gpu(device)
     from videomama.pipeline_svd_mask_numpy import VideoInferencePipeline
     h, w = masks[0].shape
     box = mask_box(masks, w, h)

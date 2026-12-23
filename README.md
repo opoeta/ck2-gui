@@ -14,6 +14,19 @@ A PySide6 front-end and installer for CorridorKey 2.0. It has three engines:
 lacks fall back to the CPU. This needs macOS 14 or newer on Apple Silicon. You pick
 the Mac engine in Setup (the app restarts to switch). Intel Macs can't run either one.
 
+### Graphics cards
+
+Setup finds the card and installs PyTorch for it. Every card gets the newest PyTorch that its maker supports:
+
+| Card | PyTorch | Tested |
+|---|---|---|
+| NVIDIA RTX, GTX 16 | 2.16 (CUDA 13.2) | yes, on Windows and Linux (WSL) |
+| NVIDIA GTX 900 / 1000 | 2.14.1 (CUDA 12.6) | packages only |
+| AMD Radeon | 2.14.1 on Linux (ROCm 7.14), 2.9.1 on Windows (AMD's own build) | packages only |
+| Intel Arc / Core Ultra | 2.16 (XPU) | packages only. An older UHD 770 fails, and PyTorch doesn't support it |
+| Apple Silicon, macOS 14+ | 2.16 (MPS) | packages only |
+| none (processor) | 2.16 | very slow |
+
 ## Install
 
 Download the file for your system from the
@@ -21,16 +34,30 @@ Download the file for your system from the
 
 | System | File | How |
 |---|---|---|
-| Windows 10/11 + NVIDIA | `CK2-Setup-<version>.exe` | Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway** (the installer isn't code-signed). |
-| Linux (Ubuntu, Fedora, Arch, Gentoo, …) + NVIDIA | `CK2-<version>-x86_64.AppImage` | Make it executable (`chmod +x CK2-*.AppImage`, or Properties → Allow executing), then double-click. If it says FUSE is missing, run it with `--appimage-extract-and-run`. |
+| Windows 10/11 | `CK2-Setup-<version>.exe` | Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway** (the installer isn't code-signed). |
+| Linux (Ubuntu, Fedora, Arch, Gentoo, …) | `CK2-<version>-x86_64.AppImage` | Make it executable (`chmod +x CK2-*.AppImage`, or Properties → Allow executing), then double-click. If it says FUSE is missing, run it with `--appimage-extract-and-run`. |
 | macOS 14+ on Apple Silicon | `CK2-<version>-macOS-arm64.dmg` | Drag **CorridorKey 2.0** to Applications. The first time, macOS blocks it because it isn't notarized: open **System Settings → Privacy & Security** and click **Open Anyway**. |
 
-You need the NVIDIA driver (Windows/Linux). Nothing else: the app downloads its own
-helper tools (uv, ffmpeg) and doesn't need a package manager, Python or git.
+You need your card's driver (Windows/Linux). Nothing else: Python, uv and ffmpeg are inside
+the app. The Windows installer named `-full` (with its `.bin` files next to it) also carries
+PyTorch and the other Python packages. CorridorKey itself and its model files always come from
+their authors, because their licence doesn't let this app include them.
 
 In the app, go to **Setup** and press **Install / repair everything**. That downloads
 CorridorKey 2.0, PyTorch and the model weights (about 12 GB in total). Then use **Key**.
 On a Mac, check the **Mac engine** in Setup first.
+
+### Nuke, Flame, After Effects, Premiere and Resolve
+
+The `plugins/` folder holds one script or panel per program. Each sends the selected clip to
+this app and brings the result back. Install them from **Setup → Plugins**; see
+[plugins/README.md](plugins/README.md) for how to use each one. Only the Nuke one (17.1) was
+tested in the real program so far. A TuNet model exported for Nuke was also rendered there.
+
+### Other programs: the command line
+
+`--cli` keys a clip, removes an object, or trains and uses a TuNet model without the window,
+with one JSON message per line. See [docs/CLI.md](docs/CLI.md).
 
 ### DCC plugins
 
@@ -158,9 +185,20 @@ Dropping a folder of clips adds all of them.
    `<clip>_clean/` folder for a frame sequence, next to the clip and adds it to the Key queue.
    The original isn't changed. Only the erased area is repainted.
 
-It uses ProPainterX from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Roto-2), in the
-engine's own Python environment, so there is only one PyTorch version (2.9.1, the one the
-engine pins). The whole clip is held in RAM while it runs, so cut very long clips into shots.
+There are two methods from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Roto-2):
+**ProPainter** reuses the background of other frames, and **MiniMax-Remover** generates a new
+one. Both run in the engine's own Python environment, so there is only one PyTorch. The whole
+clip is held in RAM while it runs, so cut very long clips into shots.
+
+## Train tab: teach it a look (TuNet)
+
+[TuNet](https://github.com/tpc2233/tunet) learns the change between two versions of the same
+frames, for example beauty work or a cleaned face, and then does it on the rest of the shot. Choose the
+original and the finished frames (folders with matching names, or two videos), press **Train**
+and stop when the preview looks right. The model is saved when you stop, and training goes on
+from there next time. Then apply it to a clip, or export it for Nuke or Flame.
+
+Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copied.
 
 ## Files
 
@@ -180,6 +218,13 @@ engine pins). The whole clip is held in RAM while it runs, so cut very long clip
   identical): lasso and SAM helpers, MatAnyone 2, Fusion shapes; the Roto environment installer
 - `ck2/roto_models.py` – Setup → Roto models
 - `ck2/remove_tab.py`, `ck2/removal.py` – the Remove tab and its download; `tests/test_remove.py`
+- `ck2/train_tab.py`, `ck2/tunet_jobs.py`, `ck2/tunet/` – the Train tab; `tests/test_tunet.py`
+- `ck2/extra_models.py` – MiniMax-Remover, VideoMaMa, repeated drawings, anime model
+- `ck2/gpu.py`, `ck2/ck2_compat.py` – PyTorch for each card, and the fix the engine needs on 2.16
+- `ck2/cli.py`, `docs/CLI.md` – the command line; `ck2/host_plugins.py`, `plugins/` – the plugins
+- `ck2/i18n.py`, `ck2/lang/` – languages: English is the key; `tests/test_i18n.py` checks them
+- `packaging/vendor.py` – fetches what goes inside the app; `… vendor.py pack nvidia` adds the
+  Python packages for the full installer
 - `ck2/setup_tab.py`, `ck2/key_tab.py`, `ck2/preview.py`, `ck2/procs.py`, `ck2/app.py`
 
 `CK2_BACKEND=cuda|mps|mlx` forces a backend, which is useful for testing
@@ -191,7 +236,9 @@ SAM 2.1 (code and checkpoints) is Apache 2.0. SAM 3 is Meta's, under the SAM Lic
 on Hugging Face). MatAnyone 2 is S-Lab's (NTU S-Lab License 1.0, non-commercial use only).
 SAM 3 and MatAnyone 2 aren't included: they're downloaded when you install the Roto models,
 and MatAnyone 2 only after you accept its licence. ProPainter (the Remove tab) is S-Lab's too
-(S-Lab License 1.0, non-commercial use only) and is also downloaded only after you accept it.
+(S-Lab License 1.0, non-commercial use only) and is also downloaded only after you accept it,
+as are MiniMax-Remover and VideoMaMa (both CC BY-NC 4.0, non-commercial use only). TuNet is
+Apache 2.0 and included; `ck2/tunet/NOTICE` lists the changes.
 
 The GUI code is yours. CorridorKey 2.0 (the model, and the official engine) is under the
 Corridor Key Licence 2.0: it's free to use, including on commercial shots. Anything you

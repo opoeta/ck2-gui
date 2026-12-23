@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
                                QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from . import jobs, tunet_jobs
-from .procs import Cmd, CommandRunner, LogView
+from .i18n import tr
+from .procs import Cmd, CommandRunner, LogView, ask
 
-VIDEOS = "Videos (" + " ".join(f"*{e}" for e in sorted(jobs.VIDEO_EXT)) + ")"
+VIDEOS = " ".join(f"*{e}" for e in sorted(jobs.VIDEO_EXT))
 
 
 def _wrap_label(text: str = "", grey: bool = False) -> QLabel:
@@ -30,7 +31,8 @@ class Preview(QLabel):
     """train.py's preview picture, scaled to whatever room there is."""
 
     def __init__(self):
-        super().__init__("The preview appears here while training.")
+        super().__init__(tr("The preview appears here while training."))
+        self.setWordWrap(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setMinimumHeight(200)
@@ -43,7 +45,7 @@ class Preview(QLabel):
         except (OSError, AttributeError):
             if path is None or (self._seen and self._seen[0] != path):
                 self._full = self._seen = None
-                self.setText("The preview appears here while training.")
+                self.setText(tr("The preview appears here while training."))
             return
         if seen == self._seen:
             return
@@ -70,6 +72,7 @@ class TrainTab(QWidget):
         super().__init__(parent)
         self.s, self.key = settings, key_tab
         self.phase = ""  # install | prepare | train | apply | export
+        self._saving = False  # Stop pressed once: training is saving, the button now forces it
         self._then: Cmd | None = None  # training, after prepare
         self._line = self._error = ""
         self._out: Path | None = None
@@ -88,29 +91,29 @@ class TrainTab(QWidget):
         left = QWidget()
         pl = QVBoxLayout(left)
 
-        self.install_btn = QPushButton(f"Install TuNet packages ({tunet_jobs.SIZE})")
+        self.install_btn = QPushButton(tr("Install TuNet packages ({size})", size=tunet_jobs.SIZE))
         self.install_btn.clicked.connect(self.install)
         pl.addWidget(self.install_btn)
         self.install_status = _wrap_label()
         pl.addWidget(self.install_status)
 
-        g = QGroupBox("1 · Examples")
+        g = QGroupBox(tr("1 · Examples"))
         f = QFormLayout(g)
-        self.original = self._path_row(f, "Original:", "train/original", video=True)
-        self.finished_edit = self._path_row(f, "Finished:", "train/finished", video=True)
-        self.model = self._path_row(f, "Model folder:", "train/model")
-        f.addRow(_wrap_label("Frames pair up by file name. Two videos pair up frame by frame.", grey=True))
+        self.original = self._path_row(f, tr("Original:"), "train/original", video=True)
+        self.finished_edit = self._path_row(f, tr("Finished:"), "train/finished", video=True)
+        self.model = self._path_row(f, tr("Model folder:"), "train/model")
+        f.addRow(_wrap_label(tr("Frames pair up by file name. Two videos pair up frame by frame."), grey=True))
         pl.addWidget(g)
 
-        g = QGroupBox("2 · Train")
+        g = QGroupBox(tr("2 · Train"))
         f = QFormLayout(g)
-        self.resolution = self._combo(f, "Training size:", (512, 1024), "train/resolution", "{} px",
-                                      "Size of the tiles the model learns from. 1024 keeps more detail "
-                                      "and needs much more GPU memory.")
-        self.size = self._combo(f, "Model size:", (64, 128, 256, 512), "train/size", "{}",
-                                "A bigger model can learn more, trains slower and needs more GPU memory. "
-                                "Start with 64.")
-        self.advanced_btn = QPushButton("Advanced ▸")
+        self.resolution = self._combo(f, tr("Training size:"), (512, 1024), "train/resolution", "{} px",
+                                      tr("Size of the tiles the model learns from. 1024 keeps more detail "
+                                         "and needs much more GPU memory."))
+        self.size = self._combo(f, tr("Model size:"), (64, 128, 256, 512), "train/size", "{}",
+                                tr("A bigger model can learn more, trains slower and needs more GPU memory. "
+                                   "Start with 64."))
+        self.advanced_btn = QPushButton(tr("Advanced") + " ▸")
         self.advanced_btn.setCheckable(True)
         self.advanced_btn.setFlat(True)
         f.addRow(self.advanced_btn)
@@ -120,45 +123,46 @@ class TrainTab(QWidget):
         self.batch = QSpinBox()
         self.batch.setRange(1, 64)
         self.batch.setValue(self.s.get("train/batch", 2))
-        self.batch.setToolTip("Tiles per step. Lower it if the GPU runs out of memory.")
-        a.addRow("Batch size:", self.batch)
-        self.amp = self._check(a, "Mixed precision (less GPU memory)", "train/amp", True)
-        self.flip = self._check(a, "Augment: mirror", "train/flip")
-        self.affine = self._check(a, "Augment: move, scale and rotate", "train/affine")
-        self.gamma = self._check(a, "Augment: vary the original's gamma", "train/gamma")
+        self.batch.setToolTip(tr("Tiles per step. Lower it if the GPU runs out of memory."))
+        a.addRow(tr("Batch size:"), self.batch)
+        self.amp = self._check(a, tr("Mixed precision (less GPU memory)"), "train/amp", True)
+        self.flip = self._check(a, tr("Augment: mirror"), "train/flip")
+        self.affine = self._check(a, tr("Augment: move, scale and rotate"), "train/affine")
+        self.gamma = self._check(a, tr("Augment: vary the original's gamma"), "train/gamma")
         self.advanced.setVisible(False)
         self.advanced_btn.toggled.connect(lambda on: (
-            self.advanced.setVisible(on), self.advanced_btn.setText("Advanced ▾" if on else "Advanced ▸")))
+            self.advanced.setVisible(on),
+            self.advanced_btn.setText(tr("Advanced") + (" ▾" if on else " ▸"))))
         f.addRow(self.advanced)
-        self.start_btn = QPushButton("Start training")
+        self.start_btn = QPushButton(tr("Start training"))
         self.start_btn.setObjectName("primary")
         self.start_btn.clicked.connect(self.start)
         f.addRow(self.start_btn)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.clicked.connect(self.stop)
         f.addRow(self.stop_btn)
         self.train_status = _wrap_label()
         f.addRow(self.train_status)
         pl.addWidget(g)
 
-        g = QGroupBox("3 · Use it")
+        g = QGroupBox(tr("3 · Use it"))
         f = QFormLayout(g)
-        self.source = self._path_row(f, "Clip:", "train/source", video=True)
-        self.apply_btn = QPushButton("Apply to clip")
+        self.source = self._path_row(f, tr("Clip:"), "train/source", video=True)
+        self.apply_btn = QPushButton(tr("Apply to clip"))
         self.apply_btn.setObjectName("primary")
         self.apply_btn.clicked.connect(self.apply)
         f.addRow(self.apply_btn)
         row = QHBoxLayout()
-        self.nuke_btn = QPushButton("Export for Nuke")
+        self.nuke_btn = QPushButton(tr("Export for {app}", app="Nuke"))
         self.nuke_btn.clicked.connect(lambda: self.export("nuke"))
-        self.flame_btn = QPushButton("Export for Flame")
+        self.flame_btn = QPushButton(tr("Export for {app}", app="Flame"))
         self.flame_btn.clicked.connect(lambda: self.export("flame"))
         row.addWidget(self.nuke_btn)
         row.addWidget(self.flame_btn)
         f.addRow(row)
         self.use_status = _wrap_label()
         f.addRow(self.use_status)
-        f.addRow(_wrap_label("TuNet by Thiago Porto, Apache-2.0.", grey=True))
+        f.addRow(_wrap_label(tr("TuNet by Thiago Porto, Apache-2.0."), grey=True))
         pl.addWidget(g)
         pl.addStretch()
 
@@ -173,7 +177,7 @@ class TrainTab(QWidget):
         tl.setContentsMargins(0, 0, 0, 0)
         self.preview = Preview()
         tl.addWidget(self.preview, 1)
-        caption = _wrap_label("Left: original · middle: finished · right: the model's attempt", grey=True)
+        caption = _wrap_label(tr("Left: original · middle: finished · right: the model's attempt"), grey=True)
         caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         tl.addWidget(caption)
         right.addWidget(top)
@@ -196,14 +200,16 @@ class TrainTab(QWidget):
 
         def pick(file: bool):
             start = edit.text() or self.model.text()
-            path = (QFileDialog.getOpenFileName(self, label.rstrip(":"), start, VIDEOS)[0] if file
-                    else QFileDialog.getExistingDirectory(self, label.rstrip(":"), start))
+            title = label.rstrip(":：")
+            path = (QFileDialog.getOpenFileName(self, title, start, tr("Videos") + f" ({VIDEOS})")[0] if file
+                    else QFileDialog.getExistingDirectory(self, title, start))
             if path:
                 edit.setText(str(Path(path)))
                 self.s.set(key, edit.text())
-        for text, file in (("Folder…", False), ("Video…", True))[:2 if video else 1]:
+        edit.setAccessibleName(label.rstrip(":："))
+        for text, file in ((tr("Folder…"), False), (tr("Video…"), True))[:2 if video else 1]:
             b = QPushButton(text)
-            b.setAccessibleName(f"{label} {text}")
+            b.setAccessibleName(tr("{field} {button}", field=label, button=text))
             b.clicked.connect(lambda _=False, file=file: pick(file))
             row.addWidget(b)
         form.addRow(label, row)
@@ -257,11 +263,12 @@ class TrainTab(QWidget):
         installed = tunet_jobs.installed(self.s.engine_dir)
         self.install_btn.setVisible(not installed)
         self.install_btn.setEnabled(not busy)
-        self.start_btn.setText("Resume training" if trained else "Start training")
+        self.start_btn.setText(tr("Resume training") if trained else tr("Start training"))
         self.start_btn.setEnabled(installed and not busy)
         self.stop_btn.setEnabled(busy)
         if not busy:
-            self.stop_btn.setText("Stop")
+            self._saving = False
+            self.stop_btn.setText(tr("Stop"))
         for b in (self.apply_btn, self.nuke_btn, self.flame_btn):
             b.setEnabled(installed and trained and not busy)
         # the model's own size can't change once it has weights
@@ -280,12 +287,14 @@ class TrainTab(QWidget):
     def _engine_ready(self) -> bool:
         if jobs.venv_python(self.s.engine_dir).exists():
             return True
-        QMessageBox.information(self, "Train", "The engine's Python isn't set up yet. Open the Setup tab first.")
+        QMessageBox.information(self, tr("Train"),
+                                tr("The engine's Python isn't set up yet. Open the Setup tab first."))
         return False
 
     def _gpu_free(self) -> bool:
         if self.key.busy:
-            QMessageBox.information(self, "Train", "The Key tab is using the GPU. Wait for it or stop it first.")
+            QMessageBox.information(self, tr("Train"),
+                                    tr("The Key tab is using the GPU. Wait for it or stop it first."))
             return False
         self.run_started.emit()
         return True
@@ -303,7 +312,7 @@ class TrainTab(QWidget):
     def install(self):
         if self.busy or not self._engine_ready():
             return
-        self.install_status.setText("Installing…")
+        self.install_status.setText(tr("Installing…"))
         self._run("install", Cmd(tunet_jobs.install_cmd(self.s.engine_dir)))
 
     def start(self):
@@ -311,15 +320,15 @@ class TrainTab(QWidget):
             return
         paths = [e.text().strip() for e in (self.original, self.finished_edit, self.model)]
         if not all(paths):
-            self.train_status.setText("Choose the original frames, the finished frames and a model folder.")
+            self.train_status.setText(tr("Choose the original frames, the finished frames and a model folder."))
             return
         original, finished, model = map(Path, paths)
         missing = [p for p in (original, finished) if not p.exists()]
         if missing:
-            self.train_status.setText(f"{missing[0]} doesn't exist.")
+            self.train_status.setText(tr("{path} doesn't exist.", path=missing[0]))
             return
         if model.resolve() in (original.resolve(), finished.resolve()) or model.is_file():
-            self.train_status.setText("The model folder must be a folder of its own, not one of the examples.")
+            self.train_status.setText(tr("The model folder must be a folder of its own, not one of the examples."))
             return
         if not self._gpu_free():
             return
@@ -335,10 +344,10 @@ class TrainTab(QWidget):
                                     batch_size=batch, amp=self.amp.isChecked(), flip=self.flip.isChecked(),
                                     affine=self.affine.isChecked(), gamma=self.gamma.isChecked())
         except OSError as e:
-            self.train_status.setText(f"Can't write to the model folder: {e}")
+            self.train_status.setText(tr("The model folder could not be written: {error}", error=e))
             return
         self._then = self._cmd(tunet_jobs.train_cmd(engine, model))
-        self.train_status.setText("Checking the frames…")
+        self.train_status.setText(tr("Checking the frames…"))
         self._run("prepare", self._cmd(tunet_jobs.prepare_cmd(engine, original, finished, model, res, batch)))
 
     def apply(self):
@@ -346,33 +355,35 @@ class TrainTab(QWidget):
             return
         source = Path(self.source.text().strip())
         if not self.source.text().strip() or not source.exists():
-            self.use_status.setText("Choose a clip or a folder of frames first.")
+            self.use_status.setText(tr("Choose a clip or an image sequence folder first."))
             return
         out = tunet_jobs.default_output(source.resolve())
-        if out.exists() and QMessageBox.question(
-                self, "Apply", f"{out} already exists. Replace it?") != QMessageBox.StandardButton.Yes:
+        if out.exists() and not ask(
+                self, tr("Replace the existing result?"),
+                tr("{out} already exists. The new result will replace it.", out=out), tr("Replace"), tr("Cancel")):
             return
         if not self._gpu_free():
             return
         self.s.set("train/source", str(source))
         self._out = out
-        self.use_status.setText("Applying…")
+        self.use_status.setText(tr("Applying…"))
         self._run("apply", self._cmd(tunet_jobs.apply_cmd(self.s.engine_dir, self._model_dir(), source, out)))
 
     def export(self, target: str):
         if self.busy or not self._engine_ready():
             return
         self._out = self._model_dir().resolve() / target
-        self.use_status.setText(f"Exporting for {target.title()}…")
+        self.use_status.setText(tr("Exporting for {app}…", app=target.title()))
         self._run("export", self._cmd(tunet_jobs.export_cmd(self.s.engine_dir, self._model_dir(), target)))
 
     def stop(self):
         if not self.busy:
             return
-        if self.phase == "train" and self.stop_btn.text() == "Stop":
+        if self.phase == "train" and not self._saving:
             tunet_jobs.stop_training(self._model_dir())  # it saves first, then ends
-            self.stop_btn.setText("Force stop")
-            self.train_status.setText("Saving a last checkpoint…")
+            self._saving = True
+            self.stop_btn.setText(tr("Force stop"))
+            self.train_status.setText(tr("Saving a last checkpoint…"))
         else:
             self.runner.stop()
 
@@ -396,41 +407,44 @@ class TrainTab(QWidget):
             if not m:
                 continue
             if self.phase == "train":
-                if self.stop_btn.text() == "Stop":
-                    self.train_status.setText(f"Step {m['step']} · loss {m['loss']:.4f} "
-                                              f"(average {m['average']:.4f}). Stop whenever it looks right.")
+                if not self._saving:
+                    self.train_status.setText(tr("Step {step} · loss {loss} (average {average}). Stop whenever "
+                                                 "it looks right.", step=m["step"], loss=f"{m['loss']:.4f}",
+                                                 average=f"{m['average']:.4f}"))
             else:
-                self.use_status.setText(f"Applying: frame {m['done']} of {m['total']}")
+                self.use_status.setText(tr("Applying: frame {i} of {n}", i=m["done"], n=m["total"]))
 
     def _on_finished(self, ok: bool):
         phase, stopped = self.phase, self.runner._stopping
-        why = "Stopped." if stopped else f"Failed: {self._error or 'see the log.'}"
+        why = (tr("Stopped.") if stopped else tr("Failed: {error}", error=self._error) if self._error
+               else tr("Failed. Details are in the log."))
         self.phase = ""
         if phase == "prepare" and ok:
-            self.train_status.setText("Starting the training…")
+            self.train_status.setText(tr("Starting the training…"))
             self.tick.start()
             self._run("train", self._then)
             return
         if phase == "install":
             if ok:
                 tunet_jobs.mark_installed(self.s.engine_dir)
-            self.install_status.setText("Installed." if ok else "The download failed (see the log). Try again.")
+            self.install_status.setText(tr("Installed.") if ok
+                                        else tr("The download failed (see the log). Try again."))
         elif phase in ("prepare", "train"):
             self.tick.stop()
             self._show_preview()
             if not ok:
                 self.train_status.setText(why)
             elif self._trained():
-                self.train_status.setText("Stopped. The model is saved: resume any time, or use it below.")
+                self.train_status.setText(tr("Stopped. The model is saved: resume any time, or use it below."))
             else:
-                self.train_status.setText("Stopped before the first step: nothing was saved.")
+                self.train_status.setText(tr("Stopped before the first step: nothing was saved."))
         elif phase == "apply":
             if ok:
-                self.use_status.setText(f"✓ Saved {self._out}")
+                self.use_status.setText("✓ " + tr("Saved {path}", path=self._out))
             else:
                 self.use_status.setText(why)
                 part = self._out.with_name(self._out.name + ".part")
                 QTimer.singleShot(2000, lambda: shutil.rmtree(part, ignore_errors=True))
         elif phase == "export":
-            self.use_status.setText(f"✓ Exported to {self._out}" if ok else why)
+            self.use_status.setText("✓ " + tr("Exported to {path}", path=self._out) if ok else why)
         self._update_enabled()

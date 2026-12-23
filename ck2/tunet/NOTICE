@@ -12,5 +12,7 @@ Changes made by ck2-gui:
 - inference.py: that device choice; weights_only=True; image borders are no longer black; folder
   names with [ ] work.
 - utils/convert_nuke.py: weights_only=True; no 3 second pause; TorchScript's functions imported
-  from their modules (torch 2.16 no longer has torch.jit.script).
+  from their modules (torch 2.16 no longer has torch.jit.script); upsampling as one operation, so
+  that Nuke's PyTorch can load the file; in the .nk, no comments inside
+  nodes, valid node names, and Colorspace nodes that work without an ACES OCIO config.
 - utils/convert_flame.py: weights_only=True; the TorchScript ONNX exporter (dynamo=False).

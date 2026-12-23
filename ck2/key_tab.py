@@ -1,34 +1,40 @@
 """Key tab: clip queue, CorridorKey settings, run/progress, preview."""
 from __future__ import annotations
 
+import html
 import json
 import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QLocale, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,
-    QFileDialog, QFormLayout, QFrame, QGroupBox, QHBoxLayout, QLabel,
+    QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
     QPushButton, QRadioButton, QScrollArea, QSlider, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
 
 from . import jobs
+from .i18n import N_, tr
 from .jobs import Job, RunSettings
 from .preview import PreviewPane
 from .plat import BACKEND, WRAPPED, notify
-from .procs import Cmd, CommandRunner, LogView
+from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import AppSettings
 
 STATUS_ICON = {"queued": "○", "running": "◉", "done": "✓", "failed": "✗", "cancelled": "■"}
 STATUS_COLOR = {"queued": "#d0d0d0", "running": "#7fb0ff", "done": "#6fcf6f",
                 "failed": "#ff6b6b", "cancelled": "#e0a040"}
-HINT_TEXT = {"none": "no hint", "first": "first-frame hint", "video": "hint video"}
+HINT_TEXT = {"none": N_("No hint"), "first": N_("First-frame hint"), "video": N_("Hint video")}
+KIND_TEXT = {"frames": N_("image sequence"), "video": N_("video")}
+# Keys of the preview's "Show:" list (N_ texts).
+OUTPUT_VIEW = {"alpha": N_("Output: Alpha"), "fg": N_("Output: Foreground"),
+               "checker": N_("Output: Checkerboard"), "cutout": N_("Output: Cutout")}
 WINDOW_PRESETS = [(80, 40), (48, 24), (24, 12), (8, 4), (1, 1)]
 
 WINDOW_RE = jobs.WINDOW_RE
@@ -38,12 +44,12 @@ FFMPEG_RE = re.compile(r"frame=\s*(\d+)")
 MLX = BACKEND == "mlx"   # MLX port UI (fixed sizes, no EXR)
 MPS = BACKEND == "mps"   # official engine on the Apple GPU
 PHASES = [
-    ("Loading CorridorKey v2", "Loading model…"),
+    ("Loading CorridorKey v2", N_("Loading model…")),
     ("Auto VRAM:", None),  # shown verbatim
-    ("RVM continuous prepass", "Prepass: RVM features…"),
-    ("frozen VFM prepass", "Prepass: C-RADIO / MoGe features…"),
-    ("Hann stage1", "Keying…"),
-    ("wrote ", "Finished"),
+    ("RVM continuous prepass", N_("Analysing the clip…")),
+    ("frozen VFM prepass", N_("Analysing the clip…")),
+    ("Hann stage1", N_("Keying…")),
+    ("wrote ", N_("Finished")),
 ]
 
 
@@ -134,6 +140,8 @@ class KeyTab(QWidget):
         self.banner.setStyleSheet(
             "background:#4a3a14; color:#ffd27f; padding:8px; border-radius:4px")
         self.banner.setTextFormat(Qt.TextFormat.RichText)
+        self.banner.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse
+                                            | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
         self.banner.linkActivated.connect(lambda _: self.request_setup.emit())
         root.addWidget(self.banner)
 
@@ -143,58 +151,73 @@ class KeyTab(QWidget):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(QLabel("<b>Clips</b>  <span style='color:#9a9a9a'>"
-                            "drop videos, frame folders or a batch folder</span>"))
+        head = QLabel(f"<b>{tr('Clips')}</b>  <span style='color:#9a9a9a'>"
+                      f"{tr('drop videos, image sequences or a batch folder')}</span>")
+        head.setWordWrap(True)
+        ll.addWidget(head)
         self.list = DropList()
+        self.list.setAccessibleName(tr("Clip queue"))
         self.list.paths_dropped.connect(self.add_paths)
         self.list.currentRowChanged.connect(self._select_job)
         ll.addWidget(self.list, 1)
-        row = QHBoxLayout()
+        row = QGridLayout()  # two rows: four translated labels don't fit side by side
         self._idle_btns = []  # not during a run
-        for text, fn, always in (("Add files…", self._add_files, True), ("Add folder…", self._add_folder, True),
-                                 ("Remove", self._remove_selected, False), ("Clear", self._clear, False)):
+        for i, (text, fn, always) in enumerate((
+                (tr("Add files…"), self._add_files, True), (tr("Add folder…"), self._add_folder, True),
+                (tr("Remove clip"), self._remove_selected, False), (tr("Clear"), self._clear, False))):
             b = QPushButton(text)
             b.clicked.connect(fn)
-            row.addWidget(b)
+            row.addWidget(b, i // 2, i % 2)
             if not always:
                 self._idle_btns.append(b)
         ll.addLayout(row)
         self._del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.list)
+        self._del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         self._del_shortcut.activated.connect(self._remove_selected)
 
-        self.clip_box = QGroupBox("Selected clip")
+        self.clip_box = QGroupBox(tr("Selected clip"))
         cf = QFormLayout(self.clip_box)
-        self.clip_info = QLabel("—")
+        self.clip_info = QLabel(tr("No clip selected"))
         self.clip_info.setWordWrap(True)
         self.clip_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         cf.addRow(self.clip_info)
         self.hint_mode = QComboBox()
-        self.hint_mode.addItem("No hint – model picks the subject", "none")
-        self.hint_mode.addItem("First-frame matte", "first")
-        self.hint_mode.addItem("Hint video / matte sequence", "video")
+        self.hint_mode.addItem(tr("No hint – model picks the subject"), "none")
+        self.hint_mode.addItem(tr("First-frame matte"), "first")
+        self.hint_mode.addItem(tr("Hint video / matte sequence"), "video")
+        self.hint_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.hint_mode.currentIndexChanged.connect(self._job_edited)
-        cf.addRow("Hint:", self.hint_mode)
+        cf.addRow(QLabel(tr("Hint:")))
+        cf.addRow(self.hint_mode)  # own row: the longest item needs the whole width
         self.hint_path = QLineEdit()
-        self.hint_path.setPlaceholderText("white = subject, black = background")
+        tip = tr("A hint is a black-and-white matte. White = subject, black = background.")
+        self.hint_mode.setToolTip(tip)
+        self.hint_path.setToolTip(tip)
+        self.hint_path.setAccessibleName(tr("Hint file"))
         self.hint_path.editingFinished.connect(self._job_edited)
         hb = QHBoxLayout()
         hb.addWidget(self.hint_path, 1)
-        b = QPushButton("File…")
+        b = QPushButton(tr("File…"))
+        b.setAccessibleName(tr("Choose hint file"))
         b.clicked.connect(self._browse_hint_file)
         hb.addWidget(b)
-        b = QPushButton("Folder…")
+        b = QPushButton(tr("Folder…"))
+        b.setAccessibleName(tr("Choose hint folder"))
         b.clicked.connect(self._browse_hint_dir)
         hb.addWidget(b)
-        cf.addRow("Hint file:", hb)
+        cf.addRow(tr("Hint file:"), hb)
         self.job_out = QLineEdit()
+        self.job_out.setAccessibleName(tr("Output folder for this clip"))
         self.job_out.editingFinished.connect(self._job_edited)
         ob = QHBoxLayout()
         ob.addWidget(self.job_out, 1)
         b = QPushButton("…")
+        b.setAccessibleName(tr("Choose output folder"))
         b.clicked.connect(self._browse_job_out)
         ob.addWidget(b)
-        cf.addRow("Output:", ob)
+        cf.addRow(tr("Output:"), ob)
         ll.addWidget(self.clip_box)
+        left.setMinimumWidth(340)
         main.addWidget(left)
 
         # ---------------- middle: settings
@@ -205,63 +228,68 @@ class KeyTab(QWidget):
         sl = QVBoxLayout(sw)
         sl.setContentsMargins(4, 0, 4, 0)
 
-        g = QGroupBox("Hints")
+        g = QGroupBox(tr("Hints"))
         f = QFormLayout(g)
         self.hint_q, _, w = _slider(val=95)
-        self.hint_q.setToolTip("How much to trust the hint.\n0.95 = clean matte / roto\n"
-                               "0.75 = rough automated hint\n0.50 or less = loose scribble")
-        f.addRow("Hint trust:", w)
-        self.carry = QCheckBox("Carry the model's own matte between windows")
-        self.carry.setToolTip("On by default. Turn off if your hint video is authoritative "
-                              "and should be used literally on every frame.")
+        self.hint_q.setToolTip(tr("How much to trust the hint.\n0.95 = clean matte / roto\n"
+                                  "0.75 = rough automated hint\n0.50 or less = loose scribble"))
+        self.hint_q.setAccessibleName(tr("Hint trust"))
+        f.addRow(tr("Hint trust:"), w)
+        self.carry = QCheckBox(tr("Reuse the last matte as the next hint"))
+        self.carry.setToolTip(tr("On by default. Turn off if your hint video is authoritative "
+                                 "and should be used literally on every frame."))
         f.addRow(self.carry)
         self.carry_q, _, w = _slider(val=95)
-        f.addRow("Carry trust:", w)
+        self.carry_q.setAccessibleName(tr("Carry trust"))
+        f.addRow(tr("Carry trust:"), w)
         self.carry.toggled.connect(self.carry_q.setEnabled)
         if MLX:
             for wdg in (self.hint_q.parentWidget(), self.carry, self.carry_q.parentWidget()):
                 f.setRowVisible(wdg, False)
-            note = QLabel("The Mac engine always trusts hints at 0.95 and carries its own "
-                          "matte between windows. Set the hint per clip on the left.")
+            note = QLabel(tr("The Mac engine always trusts hints at 0.95 and reuses its own "
+                             "matte as the next hint. Set the hint per clip on the left."))
             note.setWordWrap(True)
             note.setStyleSheet("color:#9a9a9a")
             f.addRow(note)
         sl.addWidget(g)
 
-        g = QGroupBox("Outputs")
+        g = QGroupBox(tr("Outputs"))
         f = QFormLayout(g)
         self.out_checks: dict[str, QCheckBox] = {}
-        labels = {"alpha": "Alpha (matte)",
-                  "fg": "FG (despilled foreground)" if MLX else "FG (raw foreground colour)",
-                  "checker": "Checker (review comp)", "cutout": "Cutout (FG × alpha, RGBA)"}
+        labels = {"alpha": tr("Alpha (matte)"),
+                  "fg": tr("Foreground (FG), despilled") if MLX else tr("Foreground (FG), no despill"),
+                  "checker": tr("Checkerboard preview"), "cutout": tr("Cutout (premultiplied RGBA)")}
         for key in jobs.ALL_OUTPUTS:
             cb = QCheckBox(labels[key])
             self.out_checks[key] = cb
             f.addRow(cb)
         self.fmt = QComboBox()
         if MLX:
-            self.fmt.addItem("Video (H.264, cutout as ProRes 4444)", "video")
-            self.fmt.addItem("16-bit PNG sequences", "png")
+            self.fmt.addItem(tr("Video (H.264, cutout as ProRes 4444)"), "video")
+            self.fmt.addItem(tr("16-bit PNG sequences"), "png")
         else:
-            self.fmt.addItem("Video previews (clipped 0–1)", "video")
-            self.fmt.addItem("EXR sequences (scene-linear, HDR)", "exr")
-        f.addRow("Format:", self.fmt)
+            self.fmt.addItem(tr("Video (preview quality, no HDR)"), "video")
+            self.fmt.addItem(tr("EXR sequences (scene-linear, HDR)"), "exr")
+        self.fmt.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        f.addRow(QLabel(tr("Format:")))
+        f.addRow(self.fmt)
         self.screen = QComboBox()
-        self.screen.addItem("Green screen", "green")
-        self.screen.addItem("Blue screen", "blue")
-        self.screen.setToolTip("Which colour the despill removes")
-        f.addRow("Screen:", self.screen)
+        self.screen.addItem(tr("Green screen"), "green")
+        self.screen.addItem(tr("Blue screen"), "blue")
+        self.screen.setToolTip(tr("Which colour the despill removes"))
+        f.addRow(tr("Screen:"), self.screen)
         if not MLX:
             f.setRowVisible(self.screen, False)
         self.exr_dtype = QComboBox()
-        self.exr_dtype.addItem("half (16-bit float)", "half")
-        self.exr_dtype.addItem("float (32-bit)", "float")
-        f.addRow("EXR type:", self.exr_dtype)
+        self.exr_dtype.addItem(tr("16-bit half float"), "half")
+        self.exr_dtype.addItem(tr("32-bit float"), "float")
+        f.addRow(tr("EXR bit depth:"), self.exr_dtype)
         self.despill, _, w = _slider(val=50)
-        self.despill.setToolTip("Applied to fg, checker and cutout; the matte is unchanged"
-                                if MLX else "Applied to checker and cutout only")
-        f.addRow("Despill:", w)
-        self.cutout_linear = QCheckBox("Cutout video in linear (instead of sRGB)")
+        self.despill.setToolTip(tr("Applied to foreground, checkerboard and cutout; the matte is unchanged")
+                                if MLX else tr("Applied to checkerboard and cutout only"))
+        self.despill.setAccessibleName(tr("Despill"))
+        f.addRow(tr("Despill:"), w)
+        self.cutout_linear = QCheckBox(tr("Cutout video in linear (not sRGB)"))
         f.addRow(self.cutout_linear)
         if MLX:
             f.setRowVisible(self.exr_dtype, False)
@@ -269,19 +297,21 @@ class KeyTab(QWidget):
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
         sl.addWidget(g)
 
-        g = QGroupBox("Output location")
+        g = QGroupBox(tr("Output location"))
         f = QFormLayout(g)
-        self.out_next = QRadioButton("Next to each clip (out_<name>/)")
-        self.out_custom = QRadioButton("Inside this folder:")
+        self.out_next = QRadioButton(tr("Next to each clip (out_<name>/)"))
+        self.out_custom = QRadioButton(tr("Inside this folder:"))
         grp2 = QButtonGroup(self)
         grp2.addButton(self.out_next)
         grp2.addButton(self.out_custom)
         f.addRow(self.out_next)
         f.addRow(self.out_custom)
         self.out_parent = QLineEdit()
+        self.out_parent.setAccessibleName(tr("Folder for all outputs"))
         ob = QHBoxLayout()
         ob.addWidget(self.out_parent, 1)
         b = QPushButton("…")
+        b.setAccessibleName(tr("Choose folder for all outputs"))
         b.clicked.connect(self._browse_out_parent)
         ob.addWidget(b)
         f.addRow(ob)
@@ -289,26 +319,28 @@ class KeyTab(QWidget):
         self.out_next.toggled.connect(lambda _: self._refresh_job_out())
         self.out_parent.editingFinished.connect(self._refresh_job_out)
         sl.addWidget(g)
-        g = QGroupBox("Image sequences")
+        g = QGroupBox(tr("Image sequences"))
         f = QFormLayout(g)
         self.fps = QDoubleSpinBox()
         self.fps.setRange(1, 240)
         self.fps.setDecimals(3)
-        f.addRow("Frame rate:", self.fps)
-        self.frame_linear = QCheckBox("Frames are scene-linear (linear EXR plates)")
-        self.frame_linear.setToolTip("Without this, EXR frames are treated as display-coded "
-                                     "and clipped to 0–1 before keying.")
+        self.fps.setLocale(QLocale.c())  # a point, like every other number here
+        f.addRow(tr("Frame rate:"), self.fps)
+        self.frame_linear = QCheckBox(tr("Frames are scene-linear (EXR)"))
+        self.frame_linear.setToolTip(tr("Without this, EXR frames are treated as display-coded "
+                                        "and clipped to 0–1 before keying."))
         if MLX:
-            self.frame_linear.setText("EXR frames are scene-linear (convert with sRGB curve)")
-            self.frame_linear.setToolTip("The Mac engine reads PNG/JPEG only, so EXR frames "
-                                         "are converted to 16-bit PNG first.")
+            self.frame_linear.setText(tr("EXR frames are scene-linear"))
+            self.frame_linear.setToolTip(tr("The Mac engine reads PNG/JPEG only, so EXR frames "
+                                            "are converted to 16-bit PNG with the sRGB curve first."))
         f.addRow(self.frame_linear)
         sl.addWidget(g)
 
-        g = QGroupBox("GPU memory")
+        g = QGroupBox(tr("GPU memory"))
         f = QFormLayout(g)
-        self.mem_auto = QRadioButton("Auto – pick from free VRAM (recommended)")
-        self.mem_manual = QRadioButton("Manual")
+        self.mem_auto = QRadioButton(tr("Automatic (recommended)"))
+        self.mem_auto.setToolTip(tr("Picks the settings from the free GPU memory."))
+        self.mem_manual = QRadioButton(tr("Manual"))
         grp = QButtonGroup(self)
         grp.addButton(self.mem_auto)
         grp.addButton(self.mem_manual)
@@ -316,38 +348,41 @@ class KeyTab(QWidget):
         f.addRow(self.mem_manual)
         self.window = QComboBox()
         for c, st in WINDOW_PRESETS:
-            self.window.addItem(f"{c}/{st} frames" + ("  (single frame)" if c == 1 else ""),
+            self.window.addItem(tr("Single frame") if c == 1 else tr("{c} frames, step {st}", c=c, st=st),
                                 (c, st))
-        self.window.setToolTip("Temporal window. Bigger = steadier mattes but more VRAM.")
-        f.addRow("Window:", self.window)
-        self.low_vram = QCheckBox("Low-VRAM mode (spills features to the temp cache)")
+        tip = tr("How many frames the model looks at together, and how far it moves each step. "
+                 "Larger = steadier matte, more GPU memory.")
+        self.window.setToolTip(tip)
+        f.addRow(tr("Temporal window:"), self.window)
+        self.low_vram = QCheckBox(tr("Low-memory mode (slower)"))
+        self.low_vram.setToolTip(tr("Uses the temp cache instead of GPU memory."))
         f.addRow(self.low_vram)
-        self.shared_vram = QCheckBox("Use shared GPU memory")
-        self.shared_vram.setToolTip(
+        self.shared_vram = QCheckBox(tr("Use shared GPU memory"))
+        self.shared_vram.setToolTip(tr(
             "When the GPU's own memory is full, keep going in shared GPU memory (system RAM). "
             "Slower, but it doesn't stop.\nOff: running out of GPU memory retries once with "
-            "Low-VRAM mode and a smaller window.")
+            "Low-memory mode and a smaller temporal window."))
         f.addRow(self.shared_vram)
         self.mem_manual.toggled.connect(self.window.setEnabled)
         self.mem_manual.toggled.connect(self.low_vram.setEnabled)
         self.model_lbl = QLabel()
         self.model_lbl.setWordWrap(True)
-        f.addRow("Model:", self.model_lbl)
+        f.addRow(tr("Model:"), self.model_lbl)
         self.mlx_window = QComboBox()
-        self.mlx_window.addItem("4-frame window (steadier)", 4)
-        self.mlx_window.addItem("Single frame (no temporal window)", 1)
-        f.addRow("Window:", self.mlx_window)
-        self.mlx_fit = QCheckBox("Scale clips to fit the model")
-        self.mlx_fit.setToolTip(
+        self.mlx_window.addItem(tr("4-frame window (steadier)"), 4)
+        self.mlx_window.addItem(tr("Single frame (no temporal window)"), 1)
+        self.mlx_window.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        f.addRow(tr("Temporal window:"), self.mlx_window)
+        self.mlx_fit = QCheckBox(tr("Scale clips to fit the model"))
+        self.mlx_fit.setToolTip(tr(
             "The Mac models exist for ≈1280×720 and ≈1536×1024. 1080p/4K (and other "
-            "≈1.5:1–2:1 sizes) get scaled down with ffmpeg first; outputs are that size.")
+            "≈1.5:1–2:1 sizes) get scaled down with ffmpeg first; outputs are that size."))
         f.addRow(self.mlx_fit)
         if MPS:
-            g.setTitle("Memory (Apple GPU, unified)")
-            self.mem_auto.setText("Auto – plan from available unified memory (recommended)")
-            self.low_vram.setText("Low-memory mode (spills features to the temp cache)")
+            g.setTitle(tr("Memory (Apple GPU, unified)"))
+            self.mem_auto.setToolTip(tr("Picks the settings from the available unified memory."))
         if MLX:
-            g.setTitle("Engine (Apple Silicon)")
+            g.setTitle(tr("Engine (Apple Silicon)"))
             for wdg in (self.mem_auto, self.mem_manual, self.window, self.low_vram):
                 f.setRowVisible(wdg, False)
         if MLX or WRAPPED:  # one memory pool on a Mac; Intel has no such switch
@@ -357,18 +392,18 @@ class KeyTab(QWidget):
                 f.setRowVisible(wdg, False)
         sl.addWidget(g)
 
-        g = QGroupBox("Range")
+        g = QGroupBox(tr("Range"))
         f = QFormLayout(g)
-        self.whole = QCheckBox("Whole clip")
+        self.whole = QCheckBox(tr("Whole clip"))
         f.addRow(self.whole)
         self.nframes = QSpinBox()
         self.nframes.setRange(1, 1_000_000)
-        f.addRow("Frames:", self.nframes)
+        f.addRow(tr("Frame count:"), self.nframes)
         self.start_mode = QComboBox()
-        self.start_mode.addItem("From the start", "begin")
-        self.start_mode.addItem("Centered segment", "middle")
-        self.start_mode.addItem("Random segment", "random_middle")
-        f.addRow("Take:", self.start_mode)
+        self.start_mode.addItem(tr("From the start"), "begin")
+        self.start_mode.addItem(tr("Middle of the clip"), "middle")
+        self.start_mode.addItem(tr("Random segment"), "random_middle")
+        f.addRow(tr("Segment:"), self.start_mode)
         if MLX:
             f.setRowVisible(self.start_mode, False)  # Mac: always from the start
         self.whole.toggled.connect(lambda on: (self.nframes.setEnabled(not on),
@@ -379,10 +414,10 @@ class KeyTab(QWidget):
 
         scroll.setWidget(sw)
         self.settings_panel = QWidget()
-        self.settings_panel.setMinimumWidth(360)
+        self.settings_panel.setMinimumWidth(384)
         pl = QVBoxLayout(self.settings_panel)
         pl.setContentsMargins(0, 0, 0, 0)
-        pl.addWidget(QLabel("<b>Settings</b>  <span style='color:#9a9a9a'>for all clips</span>"))
+        pl.addWidget(QLabel(f"<b>{tr('Settings')}</b>  <span style='color:#9a9a9a'>{tr('for all clips')}</span>"))
         pl.addWidget(scroll, 1)
         main.addWidget(self.settings_panel)
 
@@ -399,16 +434,19 @@ class KeyTab(QWidget):
         bl = QVBoxLayout(bottom)
         bl.setContentsMargins(0, 0, 0, 0)
         run = QHBoxLayout()
-        self.start_btn = QPushButton("▶  Key all clips")
+        self.start_btn = QPushButton("▶  " + tr("Key all clips"))
+        self.start_btn.setAccessibleName(tr("Key all clips"))
         self.start_btn.setObjectName("primary")
         self.start_btn.clicked.connect(self.start)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
         self.progress = QProgressBar()
+        self.progress.setAccessibleName(tr("Progress"))
         self.progress.setTextVisible(True)
         self.progress.setFormat("%p%")
-        self.status = QLabel("Ready")
+        self.status = QLabel(tr("Ready"))
+        self.status.setWordWrap(True)
         self.status.setMinimumWidth(320)
         run.addWidget(self.start_btn)
         run.addWidget(self.stop_btn)
@@ -511,7 +549,8 @@ class KeyTab(QWidget):
         for d in saved:
             j = Job(**{k: Path(v) if k in self._QUEUE else v for k, v in d.items()})
             if not j.source.exists() or not j.input.exists():
-                self.log.line(f"{j.name} was on the list but isn't there any more: {j.input}")
+                self.log.line(tr("{name} was in the queue but the file is gone: {path}", name=j.name,
+                                 path=j.input))
                 continue
             j.status = "queued" if j.status == "running" else j.status
             self.jobs.append(j)
@@ -567,17 +606,17 @@ class KeyTab(QWidget):
     def refresh_engine(self):
         problem = self.s.problem()
         if problem:
-            self.banner.setText(f"⚠  {problem}. "
-                                "<a href='#' style='color:#ffe2a8'>Open the Setup tab</a> "
-                                "and press <b>Install / repair everything</b>.")
+            text = tr("{problem} <a href='#'>Open the Setup tab</a> and press "
+                      "<b>Install / repair everything</b>.", problem=html.escape(problem))
+            self.banner.setText("⚠  " + text.replace("<a href='#'>", "<a href='#' style='color:#ffe2a8'>"))
             self.banner.show()
         else:
             self.banner.hide()
         if not self.runner.running:
             self.start_btn.setEnabled(problem is None)
         if MLX:
-            self.model_lbl.setText(jobs.MLX_PRECISION_TEXT[self.s.precision]
-                                   + "  <span style='color:#9a9a9a'>(change in Setup)</span>")
+            self.model_lbl.setText(tr(jobs.MLX_PRECISION_TEXT[self.s.precision])
+                                   + f"  <span style='color:#9a9a9a'>{tr('(change in Setup)')}</span>")
 
     # ================================================================ queue
 
@@ -585,19 +624,18 @@ class KeyTab(QWidget):
         known = {j.input for j in self.jobs} | {j.source for j in self.jobs}
         new = [j for j in jobs.jobs_from_paths(paths) if j.input not in known]
         if not new:
-            self.log.line("Nothing usable found in what was added "
-                          "(videos: mp4/mov/mkv/avi/webm; frames: exr/png/jpg).")
+            self.log.line(tr("Nothing usable found in what was added "
+                             "(videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg)."))
             return
         self.jobs.extend(new)
         for j in new:
             item = QListWidgetItem()
             self.list.addItem(item)
             self._paint_item(self.list.count() - 1)
-            self.log.line(f"+ {j.name} ({'frame sequence' if j.kind == 'frames' else 'video'}, "
-                          f"{HINT_TEXT[j.hint_mode]}"
+            self.log.line(f"+ {j.name} ({tr(KIND_TEXT[j.kind])}, {tr(HINT_TEXT[j.hint_mode])}"
                           f"{': ' + j.hint_path.name if j.hint_path else ''})")
         if self.runner.running:
-            self.log.line("Added to the list. Press Key again when this run ends.")
+            self.log.line(tr("Added to the queue. Press Key all clips again when this run ends."))
         else:
             self.list.setCurrentRow(self.list.count() - len(new))
         self.jobs_changed.emit()
@@ -605,10 +643,9 @@ class KeyTab(QWidget):
     def _paint_item(self, row: int):
         j = self.jobs[row]
         item = self.list.item(row)
-        extra = f" — {j.note}" if j.note else ""
+        extra = f" — {tr(j.note)}" if j.note else ""  # notes are stored as N_ keys
         item.setText(f"{STATUS_ICON[j.status]}  {j.name}    "
-                     f"[{'frames' if j.kind == 'frames' else 'video'} · "
-                     f"{HINT_TEXT[j.hint_mode]}]{extra}")
+                     f"[{tr(KIND_TEXT[j.kind])} · {tr(HINT_TEXT[j.hint_mode])}]{extra}")
         item.setForeground(QBrush(QColor(STATUS_COLOR[j.status])))
         item.setToolTip(str(j.input))
 
@@ -623,15 +660,15 @@ class KeyTab(QWidget):
 
     def _add_files(self):
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Add clips", self.s.get("key/last_dir", str(Path.home())),
-            "Video (*.mp4 *.mov *.mkv *.avi *.webm);;All files (*)")
+            self, tr("Add clips"), self.s.get("key/last_dir", str(Path.home())),
+            tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.webm);;" + tr("All files") + " (*)")
         if files:
             self.s.set("key/last_dir", str(Path(files[0]).parent))
             self.add_paths([Path(f) for f in files])
 
     def _add_folder(self):
         d = QFileDialog.getExistingDirectory(
-            self, "Add a frame folder, shot folder or batch folder",
+            self, tr("Add an image sequence, shot folder or batch folder"),
             self.s.get("key/last_dir", str(Path.home())))
         if d:
             self.s.set("key/last_dir", str(Path(d).parent))
@@ -650,9 +687,10 @@ class KeyTab(QWidget):
     def _clear(self):
         if self.runner.running:
             return
-        if len(self.jobs) > 1 and QMessageBox.question(
-                self, "Clear the list", f"Take all {len(self.jobs)} clips off the list? Files on disk "
-                "aren't deleted.") != QMessageBox.StandardButton.Yes:
+        if len(self.jobs) > 1 and not ask(
+                self, tr("Clear the queue?"),
+                tr("This takes all clips off the queue ({n}). Files on disk are not deleted.", n=len(self.jobs)),
+                tr("Clear queue"), tr("Cancel")):
             return
         self.list.clear()
         self.jobs.clear()
@@ -670,14 +708,14 @@ class KeyTab(QWidget):
         self.clip_box.setEnabled(j is not None and not self.runner.running)
         self._loading_job = True
         if j is None:
-            self.clip_info.setText("—")
+            self.clip_info.setText(tr("No clip selected"))
             self.hint_mode.setCurrentIndex(0)
             self.hint_path.clear()
             self.job_out.clear()
             self.preview.set_sources([])
         else:
-            self.clip_info.setText(f"<b>{j.name}</b><br><span style='color:#9a9a9a'>"
-                                   f"{j.input}</span>")
+            self.clip_info.setText(f"<b>{html.escape(j.name)}</b><br><span style='color:#9a9a9a'>"
+                                   f"{html.escape(str(j.input))}</span>")
             self.hint_mode.setCurrentIndex(self.hint_mode.findData(j.hint_mode))
             self.hint_path.setText(str(j.hint_path) if j.hint_path else "")
             self.hint_path.setEnabled(j.hint_mode != "none")
@@ -707,7 +745,7 @@ class KeyTab(QWidget):
         out = self.job_out.text().strip()
         j.out_dir = Path(out).expanduser() if out else None
         if j.hint_mode != "none" and j.hint_path and not j.hint_path.exists():
-            self.log.line(f"[warn] hint not found: {j.hint_path}")
+            self.log.line("[warn] " + tr("Hint file not found: {path}", path=j.hint_path))
         if j.status == "done" and before != (j.hint_mode, j.hint_path, j.out_dir):
             j.status = "queued"  # so the next run does it again
         self._save_queue()
@@ -719,10 +757,10 @@ class KeyTab(QWidget):
         if not j:
             return
         mode = self.hint_mode.currentData()
-        filt = ("Matte image (*.png *.jpg *.jpeg *.exr)" if mode != "video"
-                else "Hint video (*.mp4 *.mov *.mkv *.avi *.webm)")
-        f, _ = QFileDialog.getOpenFileName(self, "Hint", str(j.source.parent),
-                                           f"{filt};;All files (*)")
+        filt = (tr("Matte image") + " (*.png *.jpg *.jpeg *.exr)" if mode != "video"
+                else tr("Hint video") + " (*.mp4 *.mov *.mkv *.avi *.webm)")
+        f, _ = QFileDialog.getOpenFileName(self, tr("Hint"), str(j.source.parent),
+                                           filt + ";;" + tr("All files") + " (*)")
         if f:
             if mode == "none":
                 is_vid = Path(f).suffix.lower() in jobs.VIDEO_EXT
@@ -735,7 +773,7 @@ class KeyTab(QWidget):
         j = self._sel()
         if not j:
             return
-        d = QFileDialog.getExistingDirectory(self, "Matte sequence folder", str(j.source.parent))
+        d = QFileDialog.getExistingDirectory(self, tr("Matte image sequence folder"), str(j.source.parent))
         if d:
             self.hint_mode.setCurrentIndex(self.hint_mode.findData("video"))
             self.hint_path.setText(d)
@@ -745,14 +783,14 @@ class KeyTab(QWidget):
         j = self._sel()
         if not j:
             return
-        d = QFileDialog.getExistingDirectory(self, "Output folder for this clip",
+        d = QFileDialog.getExistingDirectory(self, tr("Output folder for this clip"),
                                              str(j.source.parent))
         if d:
             self.job_out.setText(d)
             self._job_edited()
 
     def _browse_out_parent(self):
-        d = QFileDialog.getExistingDirectory(self, "Put all outputs inside",
+        d = QFileDialog.getExistingDirectory(self, tr("Put all outputs inside"),
                                              self.out_parent.text() or str(Path.home()))
         if d:
             self.out_parent.setText(d)
@@ -762,15 +800,15 @@ class KeyTab(QWidget):
     def _update_preview(self, j: Job, prefer: str | None = None):
         s = self.run_settings()
         src: list[tuple[str, Path, bool]] = [
-            ("Input", j.input, j.kind == "frames" and s.frame_linear)]
+            (N_("Input"), j.input, j.kind == "frames" and s.frame_linear)]
         if j.hint_mode != "none" and j.hint_path:
-            src.append(("Hint", j.hint_path, False))
+            src.append((N_("Hint"), j.hint_path, False))
         found = jobs.find_existing_outputs(jobs.job_out_dir(j, s))
         for key in jobs.ALL_OUTPUTS:
             if key in found:
                 p = found[key]
                 linear = p.is_dir() and key != "alpha"  # EXR outputs are scene-linear
-                src.append((f"Output: {key}", p, linear))
+                src.append((OUTPUT_VIEW[key], p, linear))
         self.preview.set_sources(src, prefer)
 
     # ================================================================ running
@@ -786,37 +824,40 @@ class KeyTab(QWidget):
     def start(self):
         problem = self.s.problem()
         if problem:
-            QMessageBox.warning(self, "Engine not ready", problem + ".\nUse the Setup tab first.")
+            QMessageBox.warning(self, tr("Engine not ready"),
+                                tr("{problem}\nOpen the Setup tab first.", problem=problem))
             return
         if not shutil.which("ffmpeg") or (MLX and not shutil.which("ffprobe")):
-            QMessageBox.warning(self, "ffmpeg missing", "ffmpeg isn't installed (Setup tab, step 1).")
+            QMessageBox.warning(self, tr("ffmpeg is missing"),
+                                tr("ffmpeg is missing. Open the Setup tab and run step 1, Helper tools."))
             return
         s = self.run_settings()
         if not s.outputs:
-            QMessageBox.warning(self, "No outputs", "Tick at least one output.")
+            QMessageBox.warning(self, tr("No outputs"), tr("Select at least one output."))
             return
         bad = [j.name for j in self.jobs
                if j.hint_mode != "none" and (not j.hint_path or not j.hint_path.exists())]
         if bad:
-            QMessageBox.warning(self, "Missing hint",
-                                "These clips have a hint mode set but no valid hint file:\n"
-                                + "\n".join(bad))
+            QMessageBox.warning(self, tr("Missing hint"),
+                                tr("These clips are set to use a hint, but the hint file is missing. "
+                                   "Choose a hint file for each, or set Hint to 'No hint':")
+                                + "\n" + "\n".join(bad))
             return
         todo = [j for j in self.jobs if j.status != "done"]
         if not todo:
             if not self.jobs:
-                QMessageBox.information(self, "Nothing to do",
-                                        "Add clips first (drag them into the list).")
+                QMessageBox.information(self, tr("Nothing to do"),
+                                        tr("Add clips first. Drag them into the queue or press Add files."))
                 return
-            if QMessageBox.question(self, "Run again?",
-                                    "Every clip is already done. Key them all again?") \
-                    != QMessageBox.StandardButton.Yes:
+            if not ask(self, tr("Key all clips again?"), tr("Every clip in the queue is already keyed."),
+                       tr("Key again"), tr("Cancel")):
                 return
             todo = list(self.jobs)
         other = self.others_working()
-        if other and QMessageBox.question(
-                self, "Still working", f"{other} is still working and needs the graphics card. Stop it "
-                "and start keying?") != QMessageBox.StandardButton.Yes:
+        if other and not ask(
+                self, tr("Stop the other job?"),
+                tr("{name} is still working and needs the GPU. Stop it and start keying?", name=tr(other)),
+                tr("Stop and key"), tr("Cancel")):
             return
         self.save_settings()
         s.temp_dir.mkdir(parents=True, exist_ok=True)
@@ -851,8 +892,8 @@ class KeyTab(QWidget):
         py = str(jobs.venv_python(eng))
         self.progress.setRange(0, 0)
         self.progress.setFormat("%p%")
-        self._phase = f"Clip {self._done_count + 1}/{self._total}: {j.name}"
-        self.status.setText(self._phase + " · starting…")
+        self._phase = tr("Clip {i}/{n}: {name}", i=self._done_count + 1, n=self._total, name=j.name)
+        self.status.setText(self._phase + " · " + tr("starting…"))
         self.log.line("═" * 70)
         self.log.line(f"Keying {j.name}  →  {out}")
         self._linebuf = ""
@@ -861,7 +902,7 @@ class KeyTab(QWidget):
             argv, env = jobs.key_cmd(j, s, eng)
             self.runner.run([Cmd(argv, cwd=eng, env=env)])
             return
-        self.status.setText(self._phase + " · checking clip…")
+        self.status.setText(self._phase + " · " + tr("checking clip…"))
         plan = jobs.mlx_plan(j, s, s.temp_dir)
         if not plan.ok:
             self.log.line(f"[error] {plan.message}")
@@ -869,13 +910,13 @@ class KeyTab(QWidget):
             self._on_job_finished(False)
             return
         for n in plan.notes:
-            self.log.line("note: " + n)
+            self.log.line(tr("Note: {note}", note=n))
         self._prep_dir = plan.prep_dir
         self._prep_total = plan.frames
         cmds = [Cmd(a) for a in plan.prep]
         cmds.append(Cmd([py, *jobs.build_args_mlx(plan, j, s, eng)], cwd=eng, env=env))
         if plan.prep:
-            self.status.setText(self._phase + " · preparing frames (ffmpeg)…")
+            self.status.setText(self._phase + " · " + tr("preparing frames (ffmpeg)…"))
         self.runner.run(cmds)
 
     def _on_output(self, text: str):
@@ -893,15 +934,17 @@ class KeyTab(QWidget):
             stage, i, n = m.group(1), int(m.group(2)), int(m.group(3))
             self.progress.setRange(0, 2 * n)
             self.progress.setValue(i if stage == "Features" else n + i)
-            self.progress.setFormat(f"{stage.lower()} {i}/{n}  (%p%)")
-            self.status.setText(f"{self._phase} · "
-                                + ("analysing frames" if stage == "Features" else "keying + writing"))
+            self.progress.setFormat(tr("Analysing frames {i}/{n} (%p%)", i=i, n=n) if stage == "Features"
+                                    else tr("Keying {i}/{n} (%p%)", i=i, n=n))
+            self.status.setText(f"{self._phase} · " + (tr("analysing frames") if stage == "Features"
+                                                       else tr("keying + writing")))
             return
         m = FFMPEG_RE.search(line)
         if m and MLX:
             total = getattr(self, "_prep_total", 0)
-            self.status.setText(f"{self._phase} · preparing frame {m.group(1)}"
-                                + (f"/{total}" if total else ""))
+            self.status.setText(f"{self._phase} · "
+                                + (tr("preparing frame {i}/{n}", i=m.group(1), n=total) if total
+                                   else tr("preparing frame {i}", i=m.group(1))))
             return
         m = CHUNK_RE.search(line)
         if m:
@@ -913,27 +956,28 @@ class KeyTab(QWidget):
             i, n = int(m.group(1)), int(m.group(2))
             self.progress.setRange(0, n)
             self.progress.setValue(i)
-            self.progress.setFormat(f"window {i}/{n}  (%p%)")
+            self.progress.setFormat(tr("Temporal window {i}/{n} (%p%)", i=i, n=n))
             if i == n and self._cur_settings and self._cur_settings.low_vram:
                 self.progress.setRange(0, 0)
-                self.status.setText(self._phase + " · stage 2: rendering frames…")
+                self.status.setText(self._phase + " · " + tr("stage 2: rendering frames…"))
             else:
-                self.status.setText(self._phase + " · keying")
+                self.status.setText(self._phase + " · " + tr("keying"))
             return
         for needle, label in PHASES:
             if needle in line:
-                self.status.setText(f"{self._phase} · {label or line}")
+                self.status.setText(f"{self._phase} · {tr(label) if label else line}")
                 if needle == "wrote ":
                     self.progress.setRange(0, 1)
                     self.progress.setValue(1)
                 return
         if "out of memory" in line.lower() or "insufficient memory" in line.lower():
-            self.log.line("hint: ran out of memory. Pick FP16 or 8-bit in Setup and/or a "
-                          "single-frame window." if MLX else
-                          "hint: ran out of memory. Set Memory to Manual with a smaller window "
-                          "(e.g. 8/4) and Low-memory mode, and close other heavy apps." if WRAPPED else
-                          "hint: the GPU ran out of memory. Close other GPU apps, or set "
-                          "GPU memory to Manual with a smaller window + Low-VRAM mode.")
+            self.log.line(
+                tr("Tip: out of memory. Choose FP16 or 8-bit in Model precision, or a single-frame "
+                   "temporal window.") if MLX else
+                tr("Tip: out of memory. Set GPU memory to Manual with a smaller temporal window and "
+                   "Low-memory mode, and close other heavy apps.") if WRAPPED else
+                tr("Tip: the GPU ran out of memory. Close other GPU apps, or set GPU memory to Manual "
+                   "with a smaller temporal window and Low-memory mode."))
 
     def _on_job_finished(self, ok: bool):
         j = self._cur
@@ -951,11 +995,11 @@ class KeyTab(QWidget):
         elif self._stop_all:
             j.status = "cancelled"
         else:
-            j.status, j.note = "failed", (j.note or "see log")
+            j.status, j.note = "failed", (j.note or N_("see log"))
         self._done_count += 1
         self._paint_item(self.jobs.index(j))
         if self._sel() is j:
-            self._update_preview(j, prefer="Output: alpha")
+            self._update_preview(j, prefer=OUTPUT_VIEW["alpha"])
         self._run_next()
 
     def _retry_out_of_memory(self, ok: bool, j: Job | None) -> bool:
@@ -972,8 +1016,8 @@ class KeyTab(QWidget):
         self._retried.add(id(j))
         self._retry = replace(s, auto_memory=False, hann_chunk=chunk,
                               hann_stride=max(1, chunk // 2), low_vram=True)
-        self.log.line(f"Out of GPU memory: trying {j.name} again with Low-VRAM mode and a "
-                      f"{chunk}-frame window.")
+        self.log.line(tr("Out of GPU memory: trying {name} again with Low-memory mode and a temporal "
+                         "window of {n} frames.", name=j.name, n=chunk))
         self._cur = None
         self._run_list.insert(0, j)
         self._run_next()
@@ -986,9 +1030,12 @@ class KeyTab(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setValue(1 if not failed and not self._stop_all else 0)
         self.progress.setFormat("%p%")
-        msg = ("Stopped" if self._stop_all else "Finished") + f": {done} done"
-        if failed:
-            msg += f", {failed} failed"
+        if self._stop_all:
+            msg = (tr("Stopped. Done: {done}. Failed: {failed}.", done=done, failed=failed) if failed
+                   else tr("Stopped. Done: {done}.", done=done))
+        else:
+            msg = (tr("Finished. Done: {done}. Failed: {failed}.", done=done, failed=failed) if failed
+                   else tr("Finished. Done: {done}.", done=done))
         self.status.setText(msg)
         self.log.line(msg)
         self._save_queue()
@@ -996,12 +1043,12 @@ class KeyTab(QWidget):
         QApplication.alert(self.window())  # taskbar flash / dock bounce if the window is in the back
         j = self._sel()
         if j:
-            self._update_preview(j, prefer="Output: alpha")
+            self._update_preview(j, prefer=OUTPUT_VIEW["alpha"])
 
     def stop(self):
         self._stop_all = True
         self._run_list = []
-        self.status.setText("Stopping… (cleaning up temp files)")
+        self.status.setText(tr("Stopping… (cleaning up temp files)"))
         self.runner.stop()
 
     @property

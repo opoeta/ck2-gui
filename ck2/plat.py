@@ -13,6 +13,7 @@ import sys
 from PySide6.QtCore import QProcess
 
 from . import gpu, tools
+from .i18n import N_, tr
 from .tools import FROZEN, IS_LINUX, IS_MAC, IS_WIN
 
 APP_ROOT = tools.resource_root()
@@ -23,8 +24,8 @@ APP_ROOT = tools.resource_root()
 #          (any resolution; the default on Macs)
 # "mlx"  = community MLX port (Apple Silicon; faster, ≈1280×720 / 1536×1024 only)
 # CK2_BACKEND=cuda|xpu|cpu|mps|mlx overrides (used for testing other UIs on any OS).
-MAC_ENGINES = {"mps": "Official engine on Apple GPU – any resolution (recommended)",
-               "mlx": "MLX port – faster, but max ≈1536×1024 (1080p+ is scaled down)"}
+MAC_ENGINES = {"mps": N_("Official engine on Apple GPU – any resolution (recommended)"),
+               "mlx": N_("MLX port – faster, but max ≈1536×1024 (1080p+ is scaled down)")}
 
 
 def _mac_engine() -> str:
@@ -67,7 +68,7 @@ def mac_hardware() -> str:
                               capture_output=True, text=True, timeout=5).stdout.strip()
         mem = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True,
                                  text=True, timeout=5).stdout.strip())
-        return f"{chip}  ·  {mem / 2**30:.0f} GB unified memory"
+        return tr("{chip}  ·  {size} GB unified memory", chip=chip, size=f"{mem / 2**30:.0f}")
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return platform.machine()
 
@@ -106,10 +107,10 @@ def install_launcher() -> str:
               f"$s.TargetPath='{launcher}';$s.WorkingDirectory='{Path(launcher).parent}';$s.Save()")
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True)
         if r.returncode != 0:
-            return f"[error] couldn't create the shortcut: {r.stderr.strip()}"
-        return f"Created {lnk}. It shows up in the Start menu as \"CorridorKey 2.0\"."
+            return "[error] " + tr("The shortcut could not be created: {error}", error=r.stderr.strip())
+        return tr("Created {path}. It shows up in the Start menu as \"CorridorKey 2.0\".", path=lnk)
     if IS_MAC and FROZEN:
-        return "The app is already an application: drag it to Applications if it isn't there."
+        return tr("The app is already an application: drag it to Applications if it isn't there.")
     if IS_MAC:
         app = Path.home() / "Applications" / "CorridorKey 2.0.app"
         macos = app / "Contents" / "MacOS"
@@ -132,7 +133,7 @@ def install_launcher() -> str:
             'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"\n'
             f'exec "{launcher}" "$@"\n')
         exe.chmod(0o755)
-        return f"Created {app}. Open it from Launchpad/Spotlight as \"CorridorKey 2.0\"."
+        return tr("Created {path}. Open it from Launchpad/Spotlight as \"CorridorKey 2.0\".", path=app)
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     apps = data / "applications"
     apps.mkdir(parents=True, exist_ok=True)
@@ -145,12 +146,12 @@ def install_launcher() -> str:
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=CorridorKey 2.0\n"
-        "GenericName=AI Green Screen Keyer\n"
-        "Comment=Key green/blue screen footage with CorridorKey 2.0\n"
+        f"GenericName={tr('AI Green Screen Keyer')}\n"
+        f"Comment={tr('Key green/blue screen footage with CorridorKey 2.0')}\n"
         f"Exec=\"{launcher}\" %F\n"
         f"Icon={icon}\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Video;Graphics;\n"
         "MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;inode/directory;\n"
         "StartupWMClass=ck2-gui\n")
-    return f"Created {f}. It shows up in your app menu as \"CorridorKey 2.0\"."
+    return tr("Created {path}. It shows up in your app menu as \"CorridorKey 2.0\".", path=f)

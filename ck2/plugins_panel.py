@@ -13,8 +13,9 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLab
 
 from . import dcc_plugins as dp
 from . import jobs, tools
+from .i18n import tr
 from .plat import BACKEND
-from .procs import Cmd, CommandRunner, LogView
+from .procs import Cmd, CommandRunner, LogView, ask
 
 DIM, OK, WARN = "#9a9a9a", "#6fcf6f", "#e0a040"
 
@@ -33,7 +34,7 @@ class _Fetcher(QObject):
 
 class PluginsPanel(QGroupBox):
     def __init__(self, settings, log: LogView, parent=None):
-        super().__init__("DCC plugins – use CorridorKey inside other apps", parent)
+        super().__init__(tr("DCC plugins: use CorridorKey inside other apps"), parent)
         self.s = settings
         self.log = log
         self.plugins: list[dict] = []
@@ -50,7 +51,7 @@ class PluginsPanel(QGroupBox):
         self.info.setTextFormat(Qt.TextFormat.RichText)
         self.info.setWordWrap(True)
         top.addWidget(self.info, 1)
-        self.refresh_btn = QPushButton("Check for plugins")
+        self.refresh_btn = QPushButton(tr("Check for plugins"))
         self.refresh_btn.clicked.connect(lambda: self.refresh(force=True))
         top.addWidget(self.refresh_btn)
         lay.addLayout(top)
@@ -70,15 +71,15 @@ class PluginsPanel(QGroupBox):
 
     def refresh(self, force=False):
         self.refresh_btn.setEnabled(False)
-        self.info.setText(f"<span style='color:{DIM}'>Looking for plugins on "
-                          f"github.com/{tools.GITHUB_OWNER}…</span>")
+        looking = tr("Looking for plugins on {source}…", source=f"github.com/{tools.GITHUB_OWNER}")
+        self.info.setText(f"<span style='color:{DIM}'>{html.escape(looking)}</span>")
         self.fetcher.start()
 
     def _fetched(self, plugins, err):
         self.refresh_btn.setEnabled(not self.busy)
         if plugins is None:
-            self.log.line(f"[warn] Couldn't reach GitHub for the plugin list: {err}")
-            self._render(error="Couldn't reach GitHub (offline?). Showing the last list.")
+            self.log.line("[warn] " + tr("GitHub could not be reached for the plugin list: {error}", error=err))
+            self._render(error=tr("GitHub could not be reached (offline?). Showing the last list."))
             return
         self.plugins = plugins
         self._render()
@@ -95,10 +96,12 @@ class PluginsPanel(QGroupBox):
         if error:
             self.info.setText(f"<span style='color:{WARN}'>{html.escape(error)}</span>")
         elif not shown:
-            self.info.setText(f"<span style='color:{DIM}'>No plugins for this system on {src} yet.</span>")
+            none = tr("No plugins for this system on {source} yet.", source=src)
+            self.info.setText(f"<span style='color:{DIM}'>{html.escape(none)}</span>")
         else:
-            self.info.setText(f"<span style='color:{DIM}'>From {src}. Install puts the plugin into "
-                              "the app and connects it to the engine above.</span>")
+            about = tr("From {source}. Install puts the plugin into the app and connects it to your engine.",
+                       source=src)
+            self.info.setText(f"<span style='color:{DIM}'>{html.escape(about)}</span>")
         values, why = self.engine_values()
         for i, p in enumerate(shown):
             m = p["manifest"]
@@ -106,13 +109,18 @@ class PluginsPanel(QGroupBox):
             have = dp.installed_version(p["repo"])
             latest = p.get("version")
             if inst and have and latest and have != latest:
-                state, col = f"✓ installed {have}  ·  update {latest} available", WARN
+                state = "✓ " + tr("Installed: {have}. Update available: {latest}.", have=have, latest=latest)
+                col = WARN
             elif inst:
-                state, col = f"✓ installed {have or ''}", OK
+                state = "✓ " + (tr("Installed: {have}.", have=have) if have else tr("Installed."))
+                col = OK
             else:
-                state, col = ("latest " + latest) if latest else "no release yet (installs from source)", DIM
+                state = (tr("Latest version: {latest}", latest=latest) if latest
+                         else tr("No release yet. Install builds it from source."))
+                col = DIM
+            host = tr("for {app}", app=m.get("app", ""))
             text = QLabel(f"<b>{html.escape(m.get('name', p['repo']))}</b>"
-                          f"  <span style='color:{DIM}'>for {html.escape(m.get('app', ''))}</span><br>"
+                          f"  <span style='color:{DIM}'>{html.escape(host)}</span><br>"
                           f"<span style='color:{DIM}'>{html.escape(m.get('description', ''))}</span><br>"
                           f"<span style='color:{col}'>{html.escape(state)}</span>")
             text.setTextFormat(Qt.TextFormat.RichText)
@@ -122,18 +130,20 @@ class PluginsPanel(QGroupBox):
             box = QWidget()
             box.setLayout(btns)
             btns.setContentsMargins(0, 0, 0, 0)
-            label = ("Update" if inst and have != latest and latest else "Reinstall") if inst else "Install"
+            label = ((tr("Update") if inst and have != latest and latest else tr("Reinstall")) if inst
+                     else tr("Install"))
             b = QPushButton(label)
-            b.setToolTip(why or f"Download {p['repo']} and install it for {m.get('app', '')}")
+            b.setToolTip(why or tr("Download {repo} and install it for {app}", repo=p["repo"],
+                                   app=m.get("app", "")))
             b.setEnabled(values is not None and not self.busy)
             b.clicked.connect(lambda _=False, p=p: self.install(p))
             btns.addWidget(b)
             if inst:
-                u = QPushButton("Uninstall")
+                u = QPushButton(tr("Uninstall"))
                 u.setEnabled(not self.busy)
                 u.clicked.connect(lambda _=False, p=p: self.uninstall(p))
                 btns.addWidget(u)
-            pg = QPushButton("Page")
+            pg = QPushButton(tr("Web page"))
             pg.setToolTip(p["url"])
             pg.clicked.connect(lambda _=False, u=p["url"]: QDesktopServices.openUrl(QUrl(u)))
             btns.addWidget(pg)
@@ -155,8 +165,8 @@ class PluginsPanel(QGroupBox):
         if BACKEND == "mlx":
             eng = self.s.get("engine_dir_mps", "")
             if not eng:
-                return None, ("Plugins need the official engine. Switch 'Mac engine' to 'Official engine "
-                              "on Apple GPU', install it above, then come back.")
+                return None, tr("Plugins need the official engine. Set Mac engine to 'Official engine on "
+                                "Apple GPU', install it, then come back.")
             from pathlib import Path
             eng = Path(eng).expanduser()
             backend = "mps"
@@ -164,7 +174,7 @@ class PluginsPanel(QGroupBox):
             eng, backend = self.s.engine_dir, BACKEND
         py = jobs.venv_python(eng)
         if not (eng / "infer.py").is_file() or not py.exists():
-            return None, "Install the engine first (the steps above), then install plugins."
+            return None, tr("Install the engine first: press Install / repair everything.")
         ff = shutil.which(tools.ffmpeg()) or tools.ffmpeg()
         return {"engine": str(eng), "python": str(py), "backend": backend,
                 "ffmpeg": ff, "temp": str(self.s.temp_dir)}, ""
@@ -178,13 +188,13 @@ class PluginsPanel(QGroupBox):
     def install(self, p: dict):
         values, why = self.engine_values()
         if values is None:
-            QMessageBox.information(self, "Install plugin", why)
+            QMessageBox.information(self, tr("Install plugin"), why)
             return
         dest = dp.local_dir(p["repo"])
         name = p["manifest"].get("name", p["repo"])
         self.log.line("─" * 60)
-        self.log.line(f"▶ {name}: downloading and installing (you'll be asked for your password "
-                      "or to allow changes, because the plugin goes into a system folder)")
+        self.log.line("▶ " + tr("{name}: downloading and installing. You will be asked for your password or "
+                               "to allow changes, because the plugin goes into a system folder.", name=name))
         self._then = lambda ok: self._after_install(p, ok)
         # The install command is read from the downloaded copy (it may be newer than the list).
         self.runner.run([Cmd(tools.self_cmd("plugin", "fetch", p["repo"]))])
@@ -193,31 +203,35 @@ class PluginsPanel(QGroupBox):
 
     def _after_install(self, p, ok):
         if not ok:
-            self.log.line("[error] Download failed. See above.")
+            self.log.line("[error] " + tr("The download failed. See the lines above."))
             return self._done()
         p2, values, dest = self._pending
         man = _read_manifest(dest) or p["manifest"]
         argv = dp.install_argv({"manifest": man}, values)
         if not argv:
-            self.log.line(f"[error] {p['repo']} has no installer for this system.")
+            self.log.line("[error] " + tr("{name} has no installer for this system.", name=p["repo"]))
             return self._done()
         self._then = lambda ok: self._after_installer(p, ok)
         self.runner.run([Cmd(argv, cwd=dest)])
 
     def _after_installer(self, p, ok):
         if not ok:
-            self.log.line("[error] The plugin installer stopped with an error (see above). "
-                          "Use 'Report a bug' to send it to me.")
+            self.log.line("[error] " + tr("The plugin was not installed. See the lines above, then press Report "
+                                          "a bug to send them."))
             return self._done()
-        app = p["manifest"].get("app", "the app").split(" (")[0]
-        self._then = lambda ok: (self.log.line(f"✓ Done. Restart {app} to load the plugin."), self._done())
+        app = p["manifest"].get("app", "").split(" (")[0]
+        done = tr("Done. Restart {app} to load the plugin.", app=app) if app else \
+            tr("Done. Restart the host app to load the plugin.")
+        self._then = lambda ok: (self.log.line("✓ " + done), self._done())
         self.runner.run([Cmd(tools.self_cmd("plugin", "mark", p["repo"]), quiet=True)])
 
     def uninstall(self, p: dict):
         values, _ = self.engine_values()
         values = values or {"engine": "", "python": "", "backend": BACKEND, "ffmpeg": "", "temp": ""}
-        if QMessageBox.question(self, "Uninstall",
-                                f"Remove {p['manifest'].get('name', p['repo'])}?") != QMessageBox.StandardButton.Yes:
+        name = p["manifest"].get("name", p["repo"])
+        if not ask(self, tr("Uninstall {name}?", name=name),
+                   tr("This removes the plugin from the host app. The engine stays installed."),
+                   tr("Uninstall"), tr("Cancel")):
             return
         dest = dp.local_dir(p["repo"])
         cmds = [] if dest.is_dir() else [Cmd(tools.self_cmd("plugin", "fetch", p["repo"]))]
@@ -229,7 +243,7 @@ class PluginsPanel(QGroupBox):
             man = _read_manifest(dest) or p["manifest"]
             argv = dp.uninstall_argv({"manifest": man}, values)
             if not argv:
-                self.log.line("[error] No uninstaller for this system.")
+                self.log.line("[error] " + tr("There is no uninstaller for this system."))
                 return self._done()
             self._then = lambda ok: self._after_uninstall(p, ok)
             self.runner.run([Cmd(argv, cwd=dest)])
@@ -242,7 +256,7 @@ class PluginsPanel(QGroupBox):
 
     def _after_uninstall(self, p, ok):
         if not ok:
-            self.log.line("[error] Uninstall failed (see above).")
+            self.log.line("[error] " + tr("The uninstall failed. See the lines above."))
             return self._done()
         self._then = lambda ok: self._done()
         self.runner.run([Cmd(tools.self_cmd("plugin", "unmark", p["repo"]), quiet=True)])

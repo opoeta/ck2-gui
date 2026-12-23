@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .i18n import N_, tr
 from .jobs import FRAME_EXT
 
 
@@ -47,7 +48,7 @@ def _duration(video: Path) -> float:
 
 class PreviewPane(QWidget):
     """Sources are (label, path, linear) — linear=True means scene-linear EXR
-    that needs an sRGB transfer applied for display."""
+    that needs an sRGB transfer applied for display. The label is an N_ text."""
 
     status = Signal(str)
 
@@ -62,27 +63,30 @@ class PreviewPane(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Show:"))
+        top.addWidget(QLabel(tr("Show:")))
         self.combo = QComboBox()
+        self.combo.setAccessibleName(tr("Show"))
         self.combo.currentIndexChanged.connect(lambda _: self.request())
         top.addWidget(self.combo, 1)
-        self.open_btn = QPushButton("Open folder")
+        self.open_btn = QPushButton(tr("Open folder"))
         self.open_btn.clicked.connect(self._open_folder)
         top.addWidget(self.open_btn)
         lay.addLayout(top)
 
-        self.view = QLabel("Drop a clip here")
+        self.view = QLabel(tr("Drop a clip here"))
+        self.view.setWordWrap(True)
         self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.view.setMinimumSize(320, 180)
         self.view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.view.setStyleSheet("background:#1b1b1b; color:#777; border-radius:4px")
+        self.view.setStyleSheet("background:#1b1b1b; color:#9a9a9a; border-radius:4px")
         lay.addWidget(self.view, 1)
 
         bottom = QHBoxLayout()
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 1000)
         self.slider.setValue(500)
-        self.slider.setToolTip("Position in the clip")
+        self.slider.setToolTip(tr("Position in the clip"))
+        self.slider.setAccessibleName(tr("Position in the clip"))
         self._debounce = QTimer(self, singleShot=True, interval=200)
         self._debounce.timeout.connect(self.request)
         self.slider.valueChanged.connect(lambda _: self._debounce.start())
@@ -95,19 +99,20 @@ class PreviewPane(QWidget):
     # ------------------------------------------------------------ sources
 
     def set_sources(self, sources: list[tuple[str, Path, bool]], prefer: str | None = None):
-        cur = prefer or self.combo.currentText()
+        cur = prefer or self.combo.currentData()
         self._sources = [s for s in sources if s[1].exists()]
         self.combo.blockSignals(True)
         self.combo.clear()
         for label, _, _ in self._sources:
-            self.combo.addItem(label)
-        idx = self.combo.findText(cur)
+            self.combo.addItem(tr(label), label)
+        idx = self.combo.findData(cur)
         self.combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.combo.blockSignals(False)
         if not self._sources:
             self._img = None
             self.view.setPixmap(QPixmap())
-            self.view.setText("Drop a clip here" if not sources else "Nothing to preview yet")
+            self.view.setText(tr("Drop a clip here") if not sources else tr("Select a clip to preview it."))
+            self.view.setToolTip("")
             self.info.setText("")
         else:
             self.request()
@@ -143,7 +148,7 @@ class PreviewPane(QWidget):
             if linear and src.suffix.lower() == ".exr":
                 pre = ["-apply_trc", "iec61966_2_1"]
             seek: list[str] = []
-            self.info.setText(f"frame {idx + 1}/{len(frames)}")
+            self.info.setText(tr("Frame {i} of {n}", i=idx + 1, n=len(frames)))
         else:
             src = path
             dur = _duration(path)
@@ -154,7 +159,7 @@ class PreviewPane(QWidget):
                 "-frames:v", "1", str(self._png)]
         p = QProcess(self)
         p.finished.connect(self._done)
-        p.errorOccurred.connect(lambda e: self._fail("ffmpeg not found")
+        p.errorOccurred.connect(lambda e: self._fail(tr("ffmpeg is missing. Open the Setup tab and run step 1, Helper tools."))
                                 if e == QProcess.ProcessError.FailedToStart else None)
         self._proc = p
         p.start("ffmpeg", args)
@@ -171,12 +176,14 @@ class PreviewPane(QWidget):
             img = QImage(str(self._png))
             if not img.isNull():
                 self._img = img
+                self.view.setToolTip("")
                 cur = self._current()
                 if cur:
                     self.info.setText(f"{self.info.text()}   {img.width()}×{img.height()}")
                 self._render()
         else:
-            self.view.setText(f"Couldn't read this frame\n{err[-300:]}")
+            self.view.setText(tr("This frame could not be read."))
+            self.view.setToolTip(err[-300:])
         if self._again:
             self._again = False
             self.request()

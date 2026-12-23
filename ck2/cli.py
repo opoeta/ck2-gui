@@ -77,12 +77,15 @@ class Runner:
             p.stdin.close()
         except OSError:
             pass  # it already ended; the exit code says why
+        why = ""
         for line in p.stdout:  # "\r" progress bars arrive as lines too
             line = line.rstrip()
+            if "[error]" in line.lower():
+                why = line[line.lower().index("[error]") + 7:].strip()
             if line and on_line(line) is None:
                 say("log", text=line)
         if p.wait() and not self.cancelled:
-            raise Failed(f"{Path(argv[0]).name} ended with code {p.returncode}, see the log lines")
+            raise Failed(why or f"{Path(argv[0]).name} ended with code {p.returncode}, see the log lines")
 
 
 def _engine():
@@ -93,7 +96,7 @@ def _engine():
     if BACKEND == "mlx":
         why = "the command line needs the official engine: Setup → Mac engine"
     if why:
-        raise Failed(f"CorridorKey isn't ready: {why}. Open the app's Setup tab.")
+        raise Failed(f"CorridorKey isn't ready: {why.rstrip('.')}. Open the app's Setup tab.")
     return s
 
 

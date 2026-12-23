@@ -22,6 +22,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .i18n import N_, tr
+
 REPO_URL = "https://github.com/nikopueringer/CorridorKey2.0"
 PYTHON_VERSION = "3.12"
 
@@ -30,9 +32,9 @@ MLX_HF_REPO = {"fp32": "cdelta/CorridorKey-v2-MLX-fp32",
                "fp16": "cdelta/CorridorKey-v2-MLX-fp16",
                "q8": "cdelta/CorridorKey-v2-MLX-8bit"}
 MLX_PRECISION_TEXT = {
-    "fp32": "FP32 – reference quality (~7 GB RAM at 720p)",
-    "fp16": "FP16 – near-identical, less memory (~4 GB at 720p)",
-    "q8": "8-bit – lowest memory (~3.3 GB at 720p), small matte changes",
+    "fp32": N_("FP32 – reference quality (~7 GB RAM at 720p)"),
+    "fp16": N_("FP16 – near-identical, less memory (~4 GB at 720p)"),
+    "q8": N_("8-bit – lowest memory (~3.3 GB at 720p), small matte changes"),
 }
 # Padded (height, width) shapes the published MLX profiles exist for.
 MLX_PROFILES = [(768, 1280), (1024, 1536)]
@@ -93,18 +95,18 @@ def engine_problem(engine: Path, backend: str = "cuda",
     """Return a human-readable reason the engine can't run yet, or None."""
     if backend == "mlx":
         if not (engine / "corridorkey_mlx" / "cli.py").is_file():
-            return f"The CorridorKey MLX engine is not installed in {engine}"
+            return tr("The CorridorKey MLX engine is not installed in {folder}.", folder=engine)
         if not venv_python(engine).exists():
-            return "The Python environment hasn't been created yet"
+            return tr("The engine is not fully installed yet.")
         if mlx_missing(engine, precision):
-            return f"The {precision.upper()} model files are missing"
+            return tr("The {precision} model files are missing.", precision=precision.upper())
         return None
     if not (engine / "infer.py").is_file():
-        return f"CorridorKey 2.0 is not installed in {engine}"
+        return tr("CorridorKey 2.0 is not installed in {folder}.", folder=engine)
     if not venv_python(engine).exists():
-        return "The Python environment hasn't been created yet"
+        return tr("The engine is not fully installed yet.")
     if missing_weights(engine):
-        return "Model weights are missing"
+        return tr("The model files are missing.")
     return None
 
 
@@ -551,16 +553,16 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
     engine can read them, and build the ffmpeg commands that do it."""
     info = probe(job.input)
     if info is None:
-        return MlxPlan(False, f"Can't read {job.input} with ffprobe")
+        return MlxPlan(False, tr("This file could not be read: {path}. Check that it still exists.", path=job.input))
     target = mlx_target(info.width, info.height)
     native = (pad128(info.height), pad128(info.width)) in MLX_PROFILES
     if not native and not s.mlx_fit:
-        return MlxPlan(False, f"{info.width}×{info.height} doesn't match a Mac model size "
-                              "(≈1280×720 or ≈1536×1024). Turn on 'Scale clips to fit'.")
+        return MlxPlan(False, tr("{w}×{h} doesn't match a Mac model size (≈1280×720 or ≈1536×1024). "
+                                 "Turn on 'Scale clips to fit the model'.", w=info.width, h=info.height))
     if target is None:
-        return MlxPlan(False, f"{info.width}×{info.height}: aspect ratio "
-                              f"{info.width / info.height:.2f}:1 can't fit the Mac models "
-                              "(they cover roughly 1.5:1 to 2:1).")
+        return MlxPlan(False, tr("{w}×{h}: aspect ratio {ratio}:1 can't fit the Mac models (they cover "
+                                 "roughly 1.5:1 to 2:1).", w=info.width, h=info.height,
+                                 ratio=f"{info.width / info.height:.2f}"))
     tw, th = target
     scale = (tw, th) != (info.width, info.height)
     frames = min(info.frames, s.num_frames) if s.num_frames > 0 else info.frames
@@ -572,8 +574,8 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
     fps = info.fps or s.frame_fps
     to_video = s.output_format != "png"  # MLX writes 24 fps for frame folders
     if scale:
-        plan.notes.append(f"Scaling {info.width}×{info.height} → {tw}×{th} for the Mac model; "
-                          "outputs will be this size.")
+        plan.notes.append(tr("Scaling {w}×{h} → {tw}×{th} for the Mac model; outputs will be this size.",
+                             w=info.width, h=info.height, tw=tw, th=th))
 
     def convert(src: Path, si: MediaInfo, name: str, is_hint: bool) -> Path | None:
         """Return the path to feed the engine (converted if needed)."""
@@ -602,8 +604,8 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
 
     plan.input = convert(job.input, info, "input", False)
     if info.is_dir and to_video and info.fps is None and s.frame_fps != 24:
-        plan.notes.append(f"Frame folder converted to a {s.frame_fps:g} fps clip so the "
-                          "output videos keep that frame rate.")
+        plan.notes.append(tr("Image sequence converted to a {fps} fps clip so the output videos keep "
+                             "that frame rate.", fps=f"{s.frame_fps:g}"))
 
     if job.hint_mode == "first" and job.hint_path:
         hp = job.hint_path
@@ -619,12 +621,15 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
     elif job.hint_mode == "video" and job.hint_path:
         hi = probe(job.hint_path)
         if hi is None:
-            return MlxPlan(False, f"Can't read hint {job.hint_path}")
+            return MlxPlan(False, tr("This file could not be read: {path}. Check that it still exists.",
+                                     path=job.hint_path))
         if (hi.width, hi.height) != (info.width, info.height):
-            return MlxPlan(False, f"Hint is {hi.width}×{hi.height} but the clip is "
-                                  f"{info.width}×{info.height}; they must match.")
+            return MlxPlan(False, tr("The hint and the clip must have the same size. Hint: {hw}×{hh}. "
+                                     "Clip: {w}×{h}.", hw=hi.width, hh=hi.height, w=info.width,
+                                     h=info.height))
         if hi.frames < frames:
-            return MlxPlan(False, f"Hint has {hi.frames} frames but the clip has {frames}.")
+            return MlxPlan(False, tr("The hint and the clip must have the same number of frames. "
+                                     "Hint: {hint}. Clip: {clip}.", hint=hi.frames, clip=frames))
         if hi.frames > frames and not trim:
             limit = ["-frames:v", str(frames)]
             trim = True
@@ -632,8 +637,8 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
 
     w = s.mlx_window
     if w == 4 and frames in (2, 3):
-        plan.notes.append(f"Only {frames} frames: using single-frame mode "
-                          "(the Mac models have 1- and 4-frame windows).")
+        plan.notes.append(tr("Short clip (frames: {n}): using single-frame mode. The Mac models use "
+                             "1-frame or 4-frame windows.", n=frames))
         w = 1
     plan.window = (4, 2) if w == 4 else (1, 1)
     if plan.prep:

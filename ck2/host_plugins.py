@@ -12,22 +12,24 @@ import zipfile
 from pathlib import Path
 
 from . import tools
+from .i18n import N_, tr
 from .tools import IS_LINUX, IS_MAC, IS_WIN
 
 PREMIERE_ID = "io.github.roosaramendis.ck2.premiere"  # same as in plugins/premiere/manifest.json
 
 HOSTS = {
     "nuke": {"name": "Nuke", "os": ("windows", "macos", "linux"),
-             "use": "Restart Nuke, select a Read, then CorridorKey > Key selected Read…"},
+             "use": N_("Restart Nuke, select a Read, then CorridorKey > Key selected Read…")},
     "flame": {"name": "Autodesk Flame", "os": ("macos", "linux"),
-              "use": "Restart Flame, right-click a clip in the Media Panel > CorridorKey > Key"},
+              "use": N_("Restart Flame, right-click a clip in the Media Panel > CorridorKey > Key")},
     "aftereffects": {"name": "Adobe After Effects", "os": ("windows", "macos"),
-                     "use": "Restart After Effects, then Window > CorridorKey.jsx"},
+                     "use": N_("Restart After Effects, then Window > CorridorKey.jsx")},
     "premiere": {"name": "Adobe Premiere Pro", "os": ("windows", "macos"),
-                 "use": "Window > UXP Plugins > CorridorKey"},
+                 "use": N_("Window > UXP Plugins > CorridorKey")},
     "resolve": {"name": "DaVinci Resolve", "os": ("windows", "macos", "linux"),
-                "use": "On the Edit page: Workspace > Scripts > CorridorKey"},
+                "use": N_("On the Edit page: Workspace > Scripts > CorridorKey")},
 }
+TESTED = {"nuke"}  # opened in the real program; the others only ran against stand-ins
 
 
 class HostError(Exception):
@@ -87,7 +89,7 @@ def _appdata() -> Path:
 def where(host: str) -> list[Path]:
     """What the program loads: one file or folder, or one per version (After Effects)."""
     if _os() not in HOSTS[host]["os"]:
-        raise HostError(f"{HOSTS[host]['name']} doesn't exist for this system")
+        raise HostError(tr("{program} doesn't exist for this system.", program=HOSTS[host]["name"]))
     if host == "nuke":
         return [_nuke_dir() / "CorridorKey"]
     if host == "flame":
@@ -101,7 +103,7 @@ def where(host: str) -> list[Path]:
             Path.home() / "Library/Preferences/Adobe/After Effects"
         versions = sorted(d for d in base.glob("*") if re.fullmatch(r"\d+\.\d+", d.name))
         if not versions:
-            raise HostError("Open After Effects once, so that its settings folder exists, then install again.")
+            raise HostError(tr("Open After Effects once, so that its settings folder exists, then install again."))
         return [d / "Scripts" / "ScriptUI Panels" / "CorridorKey.jsx" for d in versions]
     if host == "premiere":
         return [_app_dir(host) / "CorridorKey.ccx"]
@@ -215,9 +217,10 @@ def _remove(f: Path, entry: dict):
 
 def _needs_admin(e: PermissionError, host: str, command: str) -> HostError:
     if IS_LINUX or IS_MAC:
-        return HostError(f"{e.filename} belongs to the administrator. Run this in a terminal:\n{command}")
-    return HostError(f"Windows doesn't allow writing {e.filename}. "
-                     f"Close {HOSTS[host]['name']} and check the folder's permissions.")
+        return HostError(tr("{file} belongs to the administrator. Run this in a terminal:", file=e.filename)
+                         + "\n" + command)
+    return HostError(tr("Windows doesn't allow writing {file}. Close {program} and check the folder's permissions.",
+                        file=e.filename, program=HOSTS[host]["name"]))
 
 
 def install(host: str) -> list[str]:
@@ -249,14 +252,14 @@ def install(host: str) -> list[str]:
         (app / "installed.json").write_text(json.dumps({**old, **new}, indent=1), encoding="utf-8")
     todo = []
     if host == "aftereffects":
-        todo = ["In After Effects turn on Preferences > Scripting & Expressions > "
-                "Allow Scripts to Write Files and Access Network"]
+        todo = [tr("In After Effects turn on Preferences > Scripting & Expressions > "
+                   "Allow Scripts to Write Files and Access Network.")]
     if host == "premiere":
-        todo = ["In Premiere turn on Settings > Plugins > Enable developer mode (Adobe asks for it for every plugin "
-                "from outside its Marketplace) and close Premiere",
-                f"Double-click {where(host)[0]} and choose Install in the Creative Cloud window",
-                "The first time, allow CorridorKey to open its script"]
-    return todo + [HOSTS[host]["use"]]
+        todo = [tr("In Premiere turn on Settings > Plugins > Enable developer mode (Adobe asks for it for every plugin "
+                   "from outside its Marketplace) and close Premiere."),
+                tr("Double-click {file} and choose Install in the Creative Cloud window.", file=where(host)[0]),
+                tr("The first time, allow CorridorKey to open its script.")]
+    return todo + [tr(HOSTS[host]["use"])]
 
 
 def uninstall(host: str) -> list[str]:
@@ -292,7 +295,7 @@ def uninstall(host: str) -> list[str]:
             except OSError:
                 pass  # not there, or the user keeps something in it
     if host == "premiere" and _in_creative_cloud():
-        return ["Creative Cloud app > Stock & Marketplace > Plugins > Manage plugins: uninstall CorridorKey"]
+        return [tr("Creative Cloud app > Stock & Marketplace > Plugins > Manage plugins: uninstall CorridorKey.")]
     return []
 
 

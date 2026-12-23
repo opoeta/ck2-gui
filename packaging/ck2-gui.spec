@@ -20,11 +20,12 @@ datas = [
     (str(ROOT / "ck2" / "lang"), "ck2/lang"),
     (str(ROOT / "ck2" / "ck2_masks.py"), "ck2"),         # imported by roto_worker.py (engine / roto-env Python)
     (str(ROOT / "ck2" / "setup_roto_env.py"), "ck2"),    # Setup -> Roto models
+    (str(ROOT / "plugins"), "plugins"),                  # Nuke, Flame, Adobe, Resolve: ck2/host_plugins.py
     (str(ROOT / "ck2-gui.svg"), "."),
 ]
 if (ROOT / "packaging" / "vendor").is_dir():         # uv, ffmpeg, Python 3.12: packaging/vendor.py
     datas.append((str(ROOT / "packaging" / "vendor"), "vendor"))
-hidden = ["ck2.dcc_plugins", "ck2.bugreport", "ck2.plugins_panel", "certifi"]
+hidden = ["ck2.dcc_plugins", "ck2.bugreport", "ck2.plugins_panel", "ck2.host_plugins", "certifi"]
 excludes = ["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
             "PySide6.QtQuick3D", "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtMultimedia",
             "PySide6.QtPdf", "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtSensors"]

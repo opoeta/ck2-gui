@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from . import removal, tools
+from .i18n import tr
 from .procs import Cmd, CommandRunner
 
 
@@ -29,7 +30,7 @@ class KitInstaller(QWidget):
 
     def set_kit(self, kit: str):
         self.kit = kit
-        self.btn.setText(f"Install {removal.KITS[kit]['name']}…")
+        self.btn.setText(tr("Install {name}…", name=removal.KITS[kit]["name"]))
 
     def installed(self) -> bool:
         return removal.installed(self.tab.s.engine_dir, self.kit)
@@ -44,22 +45,22 @@ class KitInstaller(QWidget):
 
     def _install(self):
         k = removal.KITS[self.kit]
-        box = QMessageBox(QMessageBox.Icon.Information, f"{k['name']} licence",
-                          f"<p><b>{k['name']}</b> {k['license']}.</p>"
-                          f"<p>ck2-gui doesn't include it: <b>Accept</b> downloads it from its authors "
-                          f"and from Sammie-Roto 2 (about {k['size']}).</p>"
-                          f"<p><a href='{k['url']}'>Read the full licence</a></p>", parent=self)
+        download = tr("This app does not include {name}. <b>Accept</b> downloads it from its authors and "
+                      "from Sammie-Roto 2 (about {size}).", name=k["name"], size=k["size"])
+        box = QMessageBox(QMessageBox.Icon.Information, tr("{name} licence", name=k["name"]),
+                          f"<p>{tr(k['license'])}</p><p>{download}</p>"
+                          f"<p><a href='{k['url']}'>{tr('Read the full licence')}</a></p>", parent=self)
         box.setTextFormat(Qt.TextFormat.RichText)
         box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        accept = box.addButton("Accept", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
+        accept = box.addButton(tr("Accept"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is not accept:
             return
-        self._say(f"Downloading {k['name']}…")
+        self._say(tr("Downloading {name}…", name=k["name"]))
         self.runner.run([Cmd(tools.self_cmd("fetch-extra", self.kit, str(self.tab.s.engine_dir)))])
         self.changed()
 
     def _done(self, ok: bool):
-        self._say("Installed." if ok else "The download failed (see the log). Try again.")
+        self._say(tr("Installed.") if ok else tr("The download failed (see the log). Try again."))
         self.changed()
