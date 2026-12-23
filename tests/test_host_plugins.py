@@ -150,6 +150,111 @@ def test_install(td):
         assert hp.installed(host) == "" and tree(home) == before, host
 
 
+def test_resolve_raw(td):
+    """A RAW clip is rendered by a stand-in for Resolve, keyed and placed; the project is left as it was."""
+    import types
+    clips = td / "card"
+    clips.mkdir()
+    (clips / "A001.R3D").write_bytes(b"raw")
+
+    class Item:
+        def __init__(self, start, end, media=None):
+            self.s, self.e, self.media, self.enabled = start, end, media, True
+        GetStart, GetEnd = (lambda self: self.s), (lambda self: self.e)
+        GetMediaPoolItem, GetUniqueId = (lambda self: self.media), (lambda self: id(self))
+        GetSourceStartFrame, GetSourceEndFrame = (lambda self: 10), (lambda self: 10 + self.e - self.s)
+        GetName = lambda self: "A001"
+
+        def SetClipEnabled(self, on):
+            self.enabled = on
+
+    class Media:
+        def __init__(self, path):
+            self.props = {"File Path": str(path), "Resolution": "7680x4320"}
+        GetClipProperty = lambda self, k: self.props[k]
+        SetClipProperty = lambda self, k, v: self.props.update({k: v})
+
+    class Timeline:
+        def __init__(self):
+            self.tracks, self.settings = [[]], {"timelineFrameRate": "23.976"}
+        GetTrackCount = lambda self, kind: len(self.tracks)
+        GetItemListInTrack = lambda self, kind, t: self.tracks[t - 1]
+        AddTrack = lambda self, kind: self.tracks.append([]) or True
+        GetSetting = lambda self, k: self.settings[k]
+        SetSetting = lambda self, k, v: self.settings.update({k: v}) or True
+        GetCurrentVideoItem = lambda self: self.tracks[0][0]
+        DeleteClips = lambda self, items: [t.remove(i) for t in self.tracks for i in items if i in t]
+
+    class Project:
+        """inclusive: whether endFrame counts, which the documentation doesn't say."""
+        def __init__(self, inclusive):
+            self.current, self.inclusive, self.temps, self.presets, self.jobs = Timeline(), inclusive, [], [], []
+        GetCurrentTimeline = lambda self: self.current
+        SetCurrentTimeline = lambda self, t: setattr(self, "current", t) or True
+        GetMediaPool = lambda self: self
+        ImportMedia = lambda self, paths: [Media(p) for p in paths]
+        GetRenderCodecs = lambda self, f: {"Avid": "DNxHR444_12"}
+        SaveAsNewRenderPreset = lambda self, n: self.presets.append(n) or True
+        LoadRenderPreset = lambda self, n: n in self.presets
+        DeleteRenderPreset = lambda self, n: self.presets.remove(n)
+        DeleteTimelines = lambda self, ts: [self.temps.remove(t) for t in ts]
+        SetCurrentRenderMode = lambda self, m: True
+        SetCurrentRenderFormatAndCodec = lambda self, f, c: True
+        SetRenderSettings = lambda self, s: setattr(self, "render", s) or True
+        AddRenderJob = lambda self: self.jobs.append("j") or "j"
+        DeleteRenderJob = lambda self, j: self.jobs.remove(j)
+        GetRenderJobStatus = lambda self, j: {"CompletionPercentage": 100}
+
+        def CreateEmptyTimeline(self, name):
+            self.temps.append(Timeline())
+            return self.temps[-1]
+
+        def AppendToTimeline(self, clips):
+            c = clips[0]
+            start = c.get("recordFrame", 0)
+            item = Item(start, start + c["endFrame"] - c["startFrame"] + self.inclusive, c["mediaPoolItem"])
+            self.current.tracks[c.get("trackIndex", 1) - 1].append(item)
+            return [item]
+
+        def StartRendering(self, jobs):
+            self.length = self.current.tracks[0][0].e
+            self.size = [self.current.settings["timelineResolution" + k] for k in ("Width", "Height")]
+            Path(self.render["TargetDir"], self.render["CustomName"] + ".mov").write_bytes(b"movie")
+            return True
+
+        IsRenderingInProgress = lambda self: False
+        StopRendering = lambda self: None
+
+    plugin = types.ModuleType("ck2_resolve_test")
+    sys.path.insert(0, str(ROOT / "plugins/shared"))
+    exec((ROOT / "plugins/resolve/CorridorKey.py").read_text(encoding="utf-8"), plugin.__dict__)
+
+    def app(args, tick):
+        source, out = Path(args[args.index("--input") + 1]), Path(args[args.index("--output_dir") + 1])
+        assert source.read_bytes() == b"movie" and source.parent == out
+        (out / "cutout.mov").write_bytes(b"keyed")
+        return {"cutout": str(out / "cutout.mov")}
+    plugin.ck2.run = app
+    for inclusive in (0, 1):
+        p = Project(inclusive)
+        timeline, item = p.current, Item(100, 155, Media(clips / "A001.R3D"))
+        timeline.tracks[0].append(item)
+        plugin.key(p, types.SimpleNamespace(tick=lambda *a: False))
+        new, = timeline.tracks[1]
+        assert (new.s, new.e, p.length, p.size) == (100, 155, 55, ["4096", "2304"]), (new.s, new.e, p.length, p.size)
+        assert p.current is timeline and not (p.temps or p.presets or p.jobs or item.enabled)
+        out = Path(new.media.props["File Path"]).parent
+        assert [f.name for f in out.iterdir()] == ["cutout.mov"] and new.media.props["Alpha mode"] == "Straight"
+    p = Project(0)
+    p.current.tracks[0].append(Item(0, 9, Media(clips / "A001.R3D")))
+    before = tree(clips)
+    try:
+        plugin.key(p, types.SimpleNamespace(tick=lambda *a: True))
+        raise AssertionError("not cancelled")
+    except plugin.ck2.Cancelled:
+        assert tree(clips) == before and not (p.temps or p.presets or p.jobs)
+
+
 for f in (ROOT / "plugins").rglob("*.py"):
     ast.parse(f.read_text(encoding="utf-8"), str(f), feature_version=(3, 7))  # Nuke 13, Flame 2022
 with tempfile.TemporaryDirectory() as td:
@@ -159,4 +264,5 @@ with tempfile.TemporaryDirectory() as td:
     test_client(fake)
     test_job_script(td, fake)
     test_install(td)
+    test_resolve_raw(td)
 print("ok")

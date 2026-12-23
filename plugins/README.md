@@ -12,7 +12,7 @@ It makes a backup (`*.ck2-backup`) of any file of yours that it has to change or
 | Nuke 13+ | Yes, on Nuke 17.1v2 for Windows in terminal mode: real key and removal of 8 frames, cancel, result nodes, mask and anamorphic formats. **Not tested:** the menu, the panel and the progress window (they need the Nuke window), other versions, macOS, Linux |
 | After Effects | **Not in After Effects.** The panel ran against a stand-in, and its background script made a real cutout with the app on Windows |
 | Premiere Pro 25.6+ | Adobe's installer accepted it for Premiere 26.5 on Windows. **Not used in Premiere yet.** Ran against a stand-in written from Adobe's documentation |
-| DaVinci Resolve | **Not in Resolve.** Ran against a stand-in |
+| DaVinci Resolve | On Resolve Studio 21.2 for Windows it opens from the menu and finds the clip. A whole key **not yet confirmed**; ran against a stand-in |
 | Flame 2022+ | **Not in Flame.** Ran against a stand-in |
 
 Without the window: `ck2-task --cli plugins` installs the plugins of every program found, and
@@ -56,7 +56,10 @@ the first free track above, and the original clip is disabled. Video files at no
 
 - Needs Python 3 on the computer. On the Edit page: *Workspace > Scripts > CorridorKey*.
 - Keys the selected clip (older versions: the one under the playhead), puts the cutout on the first free track
-  above and disables the original. Video files at normal speed and at the timeline's frame rate only.
+  above and disables the original. Normal speed and the timeline's frame rate only.
+- Camera RAW (R3D, BRAW, ARRIRAW, DNG) and frame sequences: Resolve first renders the used part in a temporary
+  timeline, without grade or sizing, at most 4096 wide. The timeline and that movie are deleted afterwards.
+  Your Deliver settings are saved before and put back.
 - This is separate from the OpenFX plugin in the app's plugin list.
 
 ## Flame
