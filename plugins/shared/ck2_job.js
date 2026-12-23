@@ -8,9 +8,17 @@ function ck2Quote(windows, s) {
     return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
+// The text in the app's language. texts: the content of ck2_texts.json; lang: "language" of ~/.ck2-gui/cli.json.
+// English when there is no translation. values fill the {names}.
+function ck2T(texts, lang, text, values) {
+    var t = (texts && texts[lang] && texts[lang][text]) || text, k;
+    for (k in values || {}) if (values.hasOwnProperty(k)) t = t.split("{" + k + "}").join(String(values[k]));
+    return t;
+}
+
 // The text of job.cmd / job.sh. cli: the list from ~/.ck2-gui/cli.json. Everything happens in the script's own folder.
-// The Windows one must be saved as job.cmd.
-function ck2Script(windows, cli, args) {
+// The Windows one must be saved as job.cmd. title: what its window says (Premiere shows it).
+function ck2Script(windows, cli, args, title) {
     var all = cli.concat(args), words = [], i;
     for (i = 0; i < all.length; i++) words.push(ck2Quote(windows, all[i]));
     if (!windows) return [
@@ -26,7 +34,7 @@ function ck2Script(windows, cli, args) {
         'cd /d "%~dp0"',
         'if "%1"=="wait" goto wait',
         'if "%1"=="run" goto run',
-        "title CorridorKey is working, this window closes by itself",
+        "title " + (title || "CorridorKey is working, this window closes by itself").replace(/[&|<>^%"]/g, " "),
         "del exit.txt cancel.txt events.jsonl 2>nul",
         "cmd /c .\\job.cmd wait | cmd /c .\\job.cmd run",
         "exit",
@@ -67,4 +75,4 @@ function ck2State(events, exit) {
     return s;
 }
 
-if (typeof module !== "undefined") module.exports = { script: ck2Script, state: ck2State, parse: ck2Parse };
+if (typeof module !== "undefined") module.exports = { script: ck2Script, state: ck2State, parse: ck2Parse, t: ck2T };

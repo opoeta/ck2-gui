@@ -435,7 +435,7 @@ class Roto:
         """MatAnyone 2 from the tracked mask on `anchor`: soft alpha (hair, motion blur)."""
         env = Path(sys.prefix)
         if not M.matanyone_ready(env):
-            raise ValueError("MatAnyone 2 isn't installed: Setup → Roto models")
+            raise ValueError("MatAnyone 2 isn't installed: Settings → Roto models")
         frames = sorted(Path(frames_dir).glob("*.jpg"))
         anchor = int(anchor)
         mask = cv2.imread(str(Path(masks_dir) / f"{anchor:06d}.png"), cv2.IMREAD_GRAYSCALE)

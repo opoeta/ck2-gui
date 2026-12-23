@@ -20,12 +20,18 @@ Without the window: `ck2-task --cli plugins` installs the plugins of every progr
 
 `python tests/test_host_plugins.py` checks installing, removing and the communication with the app.
 
+The plugins speak the app's language (Settings → Language): their texts are in `shared/ck2_texts.json`, and a
+text without a translation stays in English. The names below are the English ones. In the app's window,
+**Key and send** keys the clip and sends the result back by itself when the run ends well, never after an
+error or a stop; **Send the finished result** sends a result that is already there.
+
 ## Nuke
 
 - **Key selected Read…** (menu CorridorKey): select one Read, or any node after it. It opens in the CorridorKey
-  app; key it there and press **Send to Nuke**. You get two Reads
+  app; press **Key and send** there (the result comes back by itself when the key ends well). You get two Reads
   (foreground, matte) joined with Copy and Premult.
 - **Remove with a mask…**: select the plate and the mask (a Read and a Roto, for example). White = erase.
+- Both ask for the **Frames** as first-last (1001-1240) and the **Output folder**.
 - The frames are first exported with Nuke's own progress bar (Nuke waits for that part), then the app works in
   the background and you can go on. EXR, in the script's working space, so colours match the plate.
 - Installing adds one marked block to `~/.nuke/init.py`; removing takes exactly that block out.
@@ -34,7 +40,7 @@ Without the window: `ck2-task --cli plugins` installs the plugins of every progr
 
 - Turn on *Preferences > Scripting & Expressions > Allow Scripts to Write Files and Access Network*.
 - *Window > CorridorKey.jsx*, select a footage layer, **Key selected layer**. It opens in the
-  CorridorKey app; key it there and press **Send to After Effects**. The cutout (ProRes 4444 with alpha) appears above it with the same trim, transform and effects; the original layer is hidden.
+  CorridorKey app; press **Key and send** there (the result comes back by itself when the key ends well). The cutout (ProRes 4444 with alpha) appears above it with the same trim, transform and effects; the original layer is hidden.
 - Video files and EXR / PNG / JPG sequences (alone in their folder). Only the footage itself is keyed, not
   the effects on the layer.
 - After an update of After Effects with a new settings folder (25.4 -> 25.5) install the plugin again.
@@ -51,14 +57,14 @@ A UXP panel, because Adobe is retiring CEP and an unsigned CEP panel needs a reg
    Premiere asks for your permission the first time. A command window (Terminal on macOS) stays open during the key.
 
 *Window > UXP Plugins > CorridorKey*, select one clip in the timeline, **Key selected clip**. It opens in the
-CorridorKey app; key it there and press **Send to Premiere**. The cutout goes on
+CorridorKey app; press **Key and send** there (the result comes back by itself when the key ends well). The cutout goes on
 the first free track above, and the original clip is disabled. Video files at normal speed only.
 
 ## DaVinci Resolve
 
 - Needs Python 3 on the computer. On the Edit page: *Workspace > Scripts > CorridorKey*.
-- Opens the selected clip (older versions: the one under the playhead) in the CorridorKey app. Key it there and press
-  **Send to DaVinci Resolve**; closing the window cancels. The plugin puts the cutout on the first free track
+- Opens the selected clip (older versions: the one under the playhead) in the CorridorKey app; press
+  **Key and send** there. Closing the window cancels. The plugin puts the cutout on the first free track
   above and disables the original. Normal speed and the timeline's frame rate only.
 - Camera RAW (R3D, BRAW, ARRIRAW, DNG) and frame sequences: Resolve first renders the used part in a temporary
   timeline, without grade or sizing, at most 4096 wide. The timeline and that movie are deleted afterwards.
@@ -68,7 +74,7 @@ the first free track above, and the original clip is disabled. Video files at no
 ## Flame
 
 - Media Panel, right-click a clip, *CorridorKey > Key*. The clip is exported as EXR with Flame's own preset
-  (Flame waits for that part) and opens in the CorridorKey app. Key it there and press **Send to Flame**: foreground
+  (Flame waits for that part) and opens in the CorridorKey app. Press **Key and send** there: foreground
   and matte are imported next to the clip.
 - The results are scene-linear EXR. If the clip was video (Rec.709), check the colour space of the imported clips.
 - Before Flame 2026 the plugin goes into `/opt/Autodesk/shared/python`. If that folder is protected, the

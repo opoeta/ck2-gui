@@ -1,4 +1,4 @@
-"""Setup tab: "DCC plugins" – install CorridorKey plugins for other apps
+"""Settings: "Built-in plugin (effect)" – install CorridorKey plugins that work inside other programs
 (DaVinci Resolve today) straight from github.com/<owner>/ck2-* repos."""
 from __future__ import annotations
 
@@ -8,16 +8,22 @@ import threading
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
 from . import dcc_plugins as dp
 from . import jobs, tools
-from .i18n import tr
+from .i18n import N_, tr
 from .plat import BACKEND
 from .procs import Cmd, CommandRunner, LogView, ask
+from .ui import C, IconButton, line as _line
 
-DIM, OK, WARN = "#9a9a9a", "#6fcf6f", "#e0a040"
+DIM, OK, WARN = C["t2"], C["ok"], C["warn"]
+# Texts of the known ck2-plugin.json, which arrives in English: shown with tr(); any other text stays as it came.
+N_("CorridorKey for DaVinci Resolve")
+N_("DaVinci Resolve 21+ (Free and Studio)")
+N_("Key, Hint (SAM click-to-track helper matte), Roto (SAM 2/3 + MatAnyone 2 soft edges, Fusion shapes) and "
+   "Pass nodes, plus a multi-output Fusion macro.")
 
 
 class _Fetcher(QObject):
@@ -34,7 +40,7 @@ class _Fetcher(QObject):
 
 class PluginsPanel(QGroupBox):
     def __init__(self, settings, log: LogView, parent=None):
-        super().__init__(tr("DCC plugins: use CorridorKey inside other apps"), parent)
+        super().__init__(parent)
         self.s = settings
         self.log = log
         self.plugins: list[dict] = []
@@ -46,15 +52,14 @@ class PluginsPanel(QGroupBox):
         self.fetcher.done.connect(self._fetched)
 
         lay = QVBoxLayout(self)
-        top = QHBoxLayout()
+        lay.setContentsMargins(0, 4, 0, 0)
         self.info = QLabel()
         self.info.setTextFormat(Qt.TextFormat.RichText)
         self.info.setWordWrap(True)
-        top.addWidget(self.info, 1)
+        lay.addWidget(self.info)
         self.refresh_btn = QPushButton(tr("Check for plugins"))
         self.refresh_btn.clicked.connect(lambda: self.refresh(force=True))
-        top.addWidget(self.refresh_btn)
-        lay.addLayout(top)
+        lay.addWidget(self.refresh_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.rows = QWidget()
         self.grid = QGridLayout(self.rows)
         self.grid.setContentsMargins(0, 4, 0, 0)
@@ -99,7 +104,7 @@ class PluginsPanel(QGroupBox):
             none = tr("No plugins for this system on {source} yet.", source=src)
             self.info.setText(f"<span style='color:{DIM}'>{html.escape(none)}</span>")
         else:
-            about = tr("From {source}. Install puts the plugin into the app and connects it to your engine.",
+            about = tr("From {source}. Install puts the plugin into the program and connects it to your engine.",
                        source=src)
             self.info.setText(f"<span style='color:{DIM}'>{html.escape(about)}</span>")
         values, why = self.engine_values()
@@ -118,14 +123,15 @@ class PluginsPanel(QGroupBox):
                 state = (tr("Latest version: {latest}", latest=latest) if latest
                          else tr("No release yet. Install builds it from source."))
                 col = DIM
-            host = tr("for {app}", app=m.get("app", ""))
-            text = QLabel(f"<b>{html.escape(m.get('name', p['repo']))}</b>"
+            name, app, about = m.get("name", p["repo"]), m.get("app", ""), m.get("description", "")
+            host = tr("for {app}", app=tr(app))
+            text = QLabel(f"<b>{html.escape(tr(name))}</b>"
                           f"  <span style='color:{DIM}'>{html.escape(host)}</span><br>"
-                          f"<span style='color:{DIM}'>{html.escape(m.get('description', ''))}</span><br>"
+                          f"<span style='color:{DIM}'>{html.escape(tr(about))}</span><br>"
                           f"<span style='color:{col}'>{html.escape(state)}</span>")
             text.setTextFormat(Qt.TextFormat.RichText)
             text.setWordWrap(True)
-            self.grid.addWidget(text, i * 2, 0)
+            self.grid.addWidget(text, i * 3, 0)
             btns = QHBoxLayout()
             box = QWidget()
             box.setLayout(btns)
@@ -133,8 +139,7 @@ class PluginsPanel(QGroupBox):
             label = ((tr("Update") if inst and have != latest and latest else tr("Reinstall")) if inst
                      else tr("Install"))
             b = QPushButton(label)
-            b.setToolTip(why or tr("Download {repo} and install it for {app}", repo=p["repo"],
-                                   app=m.get("app", "")))
+            b.setToolTip(why or tr("Download {repo} and install it for {app}", repo=p["repo"], app=tr(app)))
             b.setEnabled(values is not None and not self.busy)
             b.clicked.connect(lambda _=False, p=p: self.install(p))
             btns.addWidget(b)
@@ -143,20 +148,17 @@ class PluginsPanel(QGroupBox):
                 u.setEnabled(not self.busy)
                 u.clicked.connect(lambda _=False, p=p: self.uninstall(p))
                 btns.addWidget(u)
-            pg = QPushButton(tr("Web page"))
-            pg.setToolTip(p["url"])
+            pg = IconButton("send", tr("Web page") + "\n" + p["url"])  # an icon: three texts don't fit the column
             pg.clicked.connect(lambda _=False, u=p["url"]: QDesktopServices.openUrl(QUrl(u)))
             btns.addWidget(pg)
-            self.grid.addWidget(box, i * 2, 1, Qt.AlignmentFlag.AlignTop)
-            line = QFrame()
-            line.setFrameShape(QFrame.Shape.HLine)
-            line.setStyleSheet("color:#3a3a3a")
-            self.grid.addWidget(line, i * 2 + 1, 0, 1, 2)
+            btns.addStretch()  # under the text: the column is narrow
+            self.grid.addWidget(box, i * 3 + 1, 0)
+            self.grid.addWidget(_line(), i * 3 + 2, 0)
         if values is None and shown:
             note = QLabel(f"<span style='color:{WARN}'>{html.escape(why)}</span>")
             note.setTextFormat(Qt.TextFormat.RichText)
             note.setWordWrap(True)
-            self.grid.addWidget(note, len(shown) * 2, 0, 1, 2)
+            self.grid.addWidget(note, len(shown) * 3, 0)
 
     # ---------------------------------------------------------------- engine values
 
@@ -192,6 +194,7 @@ class PluginsPanel(QGroupBox):
             return
         dest = dp.local_dir(p["repo"])
         name = p["manifest"].get("name", p["repo"])
+        name = tr(name)
         self.log.line("─" * 60)
         self.log.line("▶ " + tr("{name}: downloading and installing. You will be asked for your password or "
                                "to allow changes, because the plugin goes into a system folder.", name=name))
@@ -221,7 +224,7 @@ class PluginsPanel(QGroupBox):
             return self._done()
         app = p["manifest"].get("app", "").split(" (")[0]
         done = tr("Done. Restart {app} to load the plugin.", app=app) if app else \
-            tr("Done. Restart the host app to load the plugin.")
+            tr("Done. Restart the other program to load the plugin.")
         self._then = lambda ok: (self.log.line("✓ " + done), self._done())
         self.runner.run([Cmd(tools.self_cmd("plugin", "mark", p["repo"]), quiet=True)])
 
@@ -229,8 +232,8 @@ class PluginsPanel(QGroupBox):
         values, _ = self.engine_values()
         values = values or {"engine": "", "python": "", "backend": BACKEND, "ffmpeg": "", "temp": ""}
         name = p["manifest"].get("name", p["repo"])
-        if not ask(self, tr("Uninstall {name}?", name=name),
-                   tr("This removes the plugin from the host app. The engine stays installed."),
+        if not ask(self, tr("Uninstall {name}?", name=tr(name)),
+                   tr("This removes the plugin from the other program. The engine stays installed."),
                    tr("Uninstall"), tr("Cancel")):
             return
         dest = dp.local_dir(p["repo"])

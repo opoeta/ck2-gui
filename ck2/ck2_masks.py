@@ -101,7 +101,7 @@ def load_sam(name: str, device: str, dtype, local_first: bool = True):
     if is_sam3(name):
         if not hasattr(T, "Sam3TrackerVideoModel"):
             raise RuntimeError("SAM 3 needs the Roto models (transformers 5); install them in "
-                               "ck2-gui: Setup -> Roto models, or pick a SAM 2.1 model")
+                               "ck2-gui: Settings -> Roto models, or pick a SAM 2.1 model")
         M, P = T.Sam3TrackerVideoModel, T.Sam3TrackerVideoProcessor
     else:
         M, P = T.Sam2VideoModel, T.Sam2VideoProcessor
@@ -120,7 +120,7 @@ def load_sam(name: str, device: str, dtype, local_first: bool = True):
             if is_sam3(name) and ("gated" in str(e).lower() or "403" in str(e) or "401" in str(e)):
                 raise RuntimeError(
                     "SAM 3 is gated by Meta: request access on huggingface.co/facebook/sam3 with a "
-                    "free Hugging Face account, then add your access token (ck2-gui: Setup -> Roto "
+                    "free Hugging Face account, then add your access token (ck2-gui: Settings -> Roto "
                     "models; plugin: hf_token=... in ofx.conf). Or pick a SAM 2.1 model.") from e
             raise
     return model.to(device, dtype=dtype).eval(), proc

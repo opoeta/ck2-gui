@@ -7,23 +7,39 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtGui import QFont, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-                               QSpinBox, QSplitter, QVBoxLayout, QWidget)
+                               QSpinBox, QVBoxLayout, QWidget)
 
-from . import jobs, tunet_jobs
+from . import jobs, tunet_jobs, ui
 from .i18n import tr
 from .procs import Cmd, CommandRunner, LogView, ask
 
 VIDEOS = " ".join(f"*{e}" for e in sorted(jobs.VIDEO_EXT))
 
 
+class _Status(QLabel):
+    """A line of state in a form, which takes no room while it is empty."""
+
+    def __init__(self, form: QFormLayout):
+        super().__init__()
+        self.setWordWrap(True)
+        self.setObjectName("note")
+        self._form = form
+        form.addRow(self)
+        form.setRowVisible(self, False)
+
+    def setText(self, text: str):
+        super().setText(text)
+        self._form.setRowVisible(self, bool(text))
+
+
 def _wrap_label(text: str = "", grey: bool = False) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
     if grey:
-        label.setStyleSheet("color:#9a9a9a")
+        label.setObjectName("note")
     return label
 
 
@@ -88,114 +104,147 @@ class TrainTab(QWidget):
     # ------------------------------------------------------------ UI
 
     def _build_ui(self):
-        left = QWidget()
-        pl = QVBoxLayout(left)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
+        # ---------------- left: the picture train.py writes, and the log
+        left = QVBoxLayout()
+        left.setSpacing(0)
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(36)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(10, 0, 10, 0)
+        title = QLabel(tr("Training preview"))
+        font = title.font()
+        font.setWeight(QFont.Weight.DemiBold)
+        title.setFont(font)
+        bl.addWidget(title)
+        left.addWidget(bar)
+        left.addWidget(ui.line())
+        self.preview = Preview()
+        self.preview.setObjectName("viewer")
+        left.addWidget(self.preview, 1)
+        left.addWidget(ui.line())
+        caption = ui.muted(tr("Left: original · middle: finished · right: the model's attempt"), note=True)
+        caption.setContentsMargins(10, 0, 10, 0)
+        caption.setFixedHeight(26)
+        left.addWidget(caption)
+        self.log = LogView()
+        self.log.persist("train")
+        self.log_panel = ui.LogPanel(self.log)
+        left.addWidget(self.log_panel)
+        root.addLayout(left, 1)
+        root.addWidget(ui.line(vertical=True))
+
+        # ---------------- right: the steps
+        right = QWidget()
+        right.setFixedWidth(320)
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        rl.addWidget(ui.PaneHeader(tr("Train")))
+        panel = QWidget()
+        panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+
+        self.install_box = QWidget()
+        ol = QVBoxLayout(self.install_box)
+        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setSpacing(0)
+        il = QVBoxLayout()
+        il.setContentsMargins(12, 10, 12, 10)
+        il.setSpacing(6)
+        ol.addLayout(il)
+        ol.addWidget(ui.line())
         self.install_btn = QPushButton(tr("Install TuNet packages ({size})", size=tunet_jobs.SIZE))
         self.install_btn.clicked.connect(self.install)
-        pl.addWidget(self.install_btn)
-        self.install_status = _wrap_label()
-        pl.addWidget(self.install_status)
+        il.addWidget(self.install_btn)
+        self.install_status = _wrap_label(grey=True)
+        il.addWidget(self.install_status)
+        pl.addWidget(self.install_box)
 
-        g = QGroupBox(tr("1 · Examples"))
-        f = QFormLayout(g)
+        f = ui.step(pl, tr("1 · Examples"))
         self.original = self._path_row(f, tr("Original:"), "train/original", video=True)
         self.finished_edit = self._path_row(f, tr("Finished:"), "train/finished", video=True)
         self.model = self._path_row(f, tr("Model folder:"), "train/model")
         f.addRow(_wrap_label(tr("Frames pair up by file name. Two videos pair up frame by frame."), grey=True))
-        pl.addWidget(g)
 
-        g = QGroupBox(tr("2 · Train"))
-        f = QFormLayout(g)
+        f = ui.step(pl, tr("2 · Train"))
         self.resolution = self._combo(f, tr("Training size:"), (512, 1024), "train/resolution", "{} px",
                                       tr("Size of the tiles the model learns from. 1024 keeps more detail "
                                          "and needs much more GPU memory."))
         self.size = self._combo(f, tr("Model size:"), (64, 128, 256, 512), "train/size", "{}",
-                                tr("A bigger model can learn more, trains slower and needs more GPU memory. "
-                                   "Start with 64."))
-        self.advanced_btn = QPushButton(tr("Advanced") + " ▸")
+                                tr("A bigger model can learn more detail, but trains slower and needs more GPU "
+                                   "memory. Start with 64."))
+        self.advanced_btn = QPushButton(tr("Advanced"))
+        self.advanced_btn.setObjectName("quiet")
         self.advanced_btn.setCheckable(True)
-        self.advanced_btn.setFlat(True)
+        self.advanced_btn.setIcon(ui.icon("chev", ui.C["acc"], on=ui.C["acc"]))
         f.addRow(self.advanced_btn)
         self.advanced = QWidget()
         a = QFormLayout(self.advanced)
         a.setContentsMargins(0, 0, 0, 0)
+        a.setVerticalSpacing(6)
         self.batch = QSpinBox()
         self.batch.setRange(1, 64)
         self.batch.setValue(self.s.get("train/batch", 2))
         self.batch.setToolTip(tr("Tiles per step. Lower it if the GPU runs out of memory."))
-        a.addRow(tr("Batch size:"), self.batch)
+        a.addRow(ui.label(tr("Batch size:")), self.batch)
         self.amp = self._check(a, tr("Mixed precision (less GPU memory)"), "train/amp", True)
         self.flip = self._check(a, tr("Augment: mirror"), "train/flip")
         self.affine = self._check(a, tr("Augment: move, scale and rotate"), "train/affine")
         self.gamma = self._check(a, tr("Augment: vary the original's gamma"), "train/gamma")
-        self.advanced.setVisible(False)
-        self.advanced_btn.toggled.connect(lambda on: (
-            self.advanced.setVisible(on),
-            self.advanced_btn.setText(tr("Advanced") + (" ▾" if on else " ▸"))))
         f.addRow(self.advanced)
-        self.start_btn = QPushButton(tr("Start training"))
+        f.setRowVisible(self.advanced, False)  # a hidden widget alone would keep the row's spacing
+        self.advanced_btn.toggled.connect(lambda on, f=f: (
+            f.setRowVisible(self.advanced, on),
+            self.advanced_btn.setIcon(ui.icon("down" if on else "chev", ui.C["acc"], on=ui.C["acc"]))))
+        self.start_btn = QPushButton(tr("Train"))
         self.start_btn.setObjectName("primary")
+        self.start_btn.setIcon(ui.icon("play", ui.C["onacc"], on=ui.C["onacc"]))
         self.start_btn.clicked.connect(self.start)
-        f.addRow(self.start_btn)
         self.stop_btn = QPushButton(tr("Stop"))
+        self.stop_btn.setIcon(ui.icon("stop", ui.C["t1"]))
         self.stop_btn.clicked.connect(self.stop)
-        f.addRow(self.stop_btn)
-        self.train_status = _wrap_label()
-        f.addRow(self.train_status)
-        pl.addWidget(g)
+        f.addRow(ui.Row(self.start_btn, self.stop_btn))
+        self.train_status = _Status(f)
 
-        g = QGroupBox(tr("3 · Use it"))
-        f = QFormLayout(g)
+        f = ui.step(pl, tr("3 · Use it"))
         self.source = self._path_row(f, tr("Clip:"), "train/source", video=True)
         self.apply_btn = QPushButton(tr("Apply to clip"))
-        self.apply_btn.setObjectName("primary")
         self.apply_btn.clicked.connect(self.apply)
         f.addRow(self.apply_btn)
-        row = QHBoxLayout()
         self.nuke_btn = QPushButton(tr("Export for {app}", app="Nuke"))
         self.nuke_btn.clicked.connect(lambda: self.export("nuke"))
         self.flame_btn = QPushButton(tr("Export for {app}", app="Flame"))
         self.flame_btn.clicked.connect(lambda: self.export("flame"))
-        row.addWidget(self.nuke_btn)
-        row.addWidget(self.flame_btn)
-        f.addRow(row)
-        self.use_status = _wrap_label()
-        f.addRow(self.use_status)
+        f.addRow(ui.Row(self.nuke_btn, self.flame_btn))
+        self.use_why = _Status(f)  # why the three buttons above are off
+        self.use_status = _Status(f)
         f.addRow(_wrap_label(tr("TuNet by Thiago Porto, Apache-2.0."), grey=True))
-        pl.addWidget(g)
         pl.addStretch()
 
         scroll = QScrollArea()
-        scroll.setWidget(left)
+        scroll.setWidget(panel)
         scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(460)
-
-        right = QSplitter(Qt.Orientation.Vertical)
-        top = QWidget()
-        tl = QVBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
-        self.preview = Preview()
-        tl.addWidget(self.preview, 1)
-        caption = _wrap_label(tr("Left: original · middle: finished · right: the model's attempt"), grey=True)
-        caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        tl.addWidget(caption)
-        right.addWidget(top)
-        self.log = LogView()
-        self.log.persist("train")
-        right.addWidget(self.log)
-        right.setSizes([600, 200])
-
-        root = QHBoxLayout(self)
-        root.addWidget(scroll)
-        root.addWidget(right, 1)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rl.addWidget(scroll, 1)
+        root.addWidget(right)
+        ui.align_labels(panel)
         self.model.textChanged.connect(lambda _: self._model_changed())
         self._model_changed()
 
     def _path_row(self, form: QFormLayout, label: str, key: str, video: bool = False) -> QLineEdit:
         edit = QLineEdit(self.s.get(key, ""))
         edit.editingFinished.connect(lambda: self.s.set(key, edit.text()))
+        edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout()
+        row.setSpacing(4)
         row.addWidget(edit, 1)
 
         def pick(file: bool):
@@ -208,24 +257,34 @@ class TrainTab(QWidget):
                 self.s.set(key, edit.text())
         edit.setAccessibleName(label.rstrip(":："))
         for text, file in ((tr("Folder…"), False), (tr("Video…"), True))[:2 if video else 1]:
-            b = QPushButton(text)
+            b = ui.IconButton("file" if file else "folder", text)
             b.setAccessibleName(tr("{field} {button}", field=label, button=text))
             b.clicked.connect(lambda _=False, file=file: pick(file))
             row.addWidget(b)
-        form.addRow(label, row)
+        if not video:  # the fields of the pane end at the same place: an unseen button keeps the second one's room
+            ghost = ui.IconButton("file", "")
+            keep = ghost.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)
+            ghost.setSizePolicy(keep)
+            ghost.hide()
+            row.addWidget(ghost)
+        form.addRow(ui.label(label), row)
         return edit
 
     def _combo(self, form, label, values, key, text, tip) -> QComboBox:
-        box = QComboBox()
+        box = ui.Combo()
         for v in values:
             box.addItem(text.format(v), v)
         box.setCurrentIndex(max(0, box.findData(self.s.get(key, values[0]))))
         box.setToolTip(tip)
-        form.addRow(label, box)
+        lbl = ui.label(label)
+        lbl.setToolTip(tip)
+        form.addRow(lbl, box)
         return box
 
     def _check(self, form, text, key, default=False) -> QCheckBox:
         box = QCheckBox(text)
+        ui.Wrap(box)
         box.setChecked(self.s.get(key, default))
         form.addRow(box)
         return box
@@ -262,8 +321,10 @@ class TrainTab(QWidget):
         d = self._model_dir()
         installed = tunet_jobs.installed(self.s.engine_dir)
         self.install_btn.setVisible(not installed)
+        self.install_box.setVisible(not installed or bool(self.install_status.text()))
         self.install_btn.setEnabled(not busy)
-        self.start_btn.setText(tr("Resume training") if trained else tr("Start training"))
+        self.start_btn.setText(tr("Resume") if trained else tr("Train"))
+        self.start_btn.setToolTip(tr("Resume training") if trained else tr("Start training"))
         self.start_btn.setEnabled(installed and not busy)
         self.stop_btn.setEnabled(busy)
         if not busy:
@@ -271,6 +332,8 @@ class TrainTab(QWidget):
             self.stop_btn.setText(tr("Stop"))
         for b in (self.apply_btn, self.nuke_btn, self.flame_btn):
             b.setEnabled(installed and trained and not busy)
+        self.use_why.setText("" if trained or busy else
+                             tr("Train a model, or choose the folder of a trained one, to use it."))
         # the model's own size can't change once it has weights
         self.size.setEnabled(not busy and not (trained and tunet_jobs.read_config(d)))
 
@@ -288,13 +351,13 @@ class TrainTab(QWidget):
         if jobs.venv_python(self.s.engine_dir).exists():
             return True
         QMessageBox.information(self, tr("Train"),
-                                tr("The engine's Python isn't set up yet. Open the Setup tab first."))
+                                tr("The engine's Python isn't set up yet. Open Settings first."))
         return False
 
     def _gpu_free(self) -> bool:
         if self.key.busy:
             QMessageBox.information(self, tr("Train"),
-                                    tr("The Key tab is using the GPU. Wait for it or stop it first."))
+                                    tr("The Key screen is using the GPU. Wait for it or stop it first."))
             return False
         self.run_started.emit()
         return True

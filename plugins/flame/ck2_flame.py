@@ -33,7 +33,7 @@ def _preset():
     found = sorted(os.path.join(d, f) for d, _, files in os.walk(root) for f in files
                    if f.lower().endswith(".xml") and "openexr" in f.lower() and "16" in f)
     if not found:
-        raise ck2.Failed("No 16-bit OpenEXR export preset in " + root)
+        raise ck2.Failed(ck2.t("No 16-bit OpenEXR export preset in {folder}", folder=root))
     return found[0]
 
 
@@ -41,7 +41,7 @@ def _frames_folder(root):
     """The exporter may add folders of its own: the one that holds the frames."""
     found = [d for d, _, files in os.walk(root) if any(f.lower().endswith(".exr") for f in files)]
     if len(found) != 1:
-        raise ck2.Failed("Flame's export of the clip isn't one sequence (does it have several tracks or channels?)")
+        raise ck2.Failed(ck2.t("Flame's export of the clip isn't one sequence (does it have several tracks or channels?)"))
     return found[0]
 
 
@@ -55,7 +55,7 @@ def _key(selection):
     QtCore, QtWidgets = _qt()
     clip = selection[0]
     name = str(clip.name).strip("'\"")
-    parent = QtWidgets.QFileDialog.getExistingDirectory(None, "Save the CorridorKey results in", os.path.expanduser("~"))
+    parent = QtWidgets.QFileDialog.getExistingDirectory(None, ck2.t("Output folder"), os.path.expanduser("~"))
     if not parent:
         return
     out = ck2.new_folder(parent, name)
@@ -72,7 +72,7 @@ def _key(selection):
         shutil.rmtree(out, ignore_errors=True)
         return _message(str(e))
 
-    state = {"done": 0, "total": 0, "text": "Starting CorridorKey", "cancel": False}
+    state = {"done": 0, "total": 0, "text": ck2.t("Starting CorridorKey"), "cancel": False}
 
     def tick(done, total, text):
         state.update(done=done, total=total, text=text)
@@ -88,7 +88,7 @@ def _key(selection):
     thread = threading.Thread(target=work)
     thread.start()
 
-    box = QtWidgets.QProgressDialog("Starting CorridorKey", "Cancel", 0, 0)
+    box = QtWidgets.QProgressDialog(ck2.t("Starting CorridorKey"), ck2.t("Cancel"), 0, 0)
     box.setWindowTitle("CorridorKey: " + name)
     box.setAutoClose(False)
     box.setAutoReset(False)
@@ -114,7 +114,7 @@ def _key(selection):
                 pattern, first, last = ck2.sequence(state["outputs"][which])
                 flame.import_clips(pattern.replace("%06d", "[%06d-%06d]" % (first, last)), clip.parent)
         except Exception as e:
-            _message("The key is in %s, but Flame couldn't import it: %s" % (out, e))
+            _message(ck2.t("The key is in {folder}, but Flame couldn't import it: {error}", folder=out, error=e))
     timer.timeout.connect(poll)
     timer.start(300)
     _running.append((box, timer))
@@ -127,4 +127,4 @@ def _one_clip(selection):
 
 def get_media_panel_custom_ui_actions():
     return [{"name": "CorridorKey", "actions": [
-        {"name": "Key", "isVisible": _one_clip, "execute": _key, "minimumVersion": "2022"}]}]
+        {"name": ck2.t("Key"), "isVisible": _one_clip, "execute": _key, "minimumVersion": "2022"}]}]

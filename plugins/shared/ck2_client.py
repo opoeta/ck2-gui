@@ -15,6 +15,26 @@ class Cancelled(Exception):
     pass
 
 
+_texts = None
+
+
+def t(text, **values):
+    """The text in the app's language (cli.json names it, ck2_texts.json next to this file has the words).
+    English when either is missing."""
+    global _texts
+    if _texts is None:
+        _texts = {}
+        try:
+            with open(os.path.join(os.path.expanduser("~"), ".ck2-gui", "cli.json"), encoding="utf-8") as fh:
+                language = json.load(fh).get("language", "")
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ck2_texts.json"), encoding="utf-8") as fh:
+                _texts = json.load(fh).get(language) or {}
+        except (OSError, ValueError, AttributeError):
+            pass
+    text = _texts.get(text) or text
+    return text.format(**values) if values else text
+
+
 def command():
     """How to start the command line; the app writes this file every time it starts."""
     f = os.path.join(os.path.expanduser("~"), ".ck2-gui", "cli.json")
@@ -22,7 +42,7 @@ def command():
         with open(f, encoding="utf-8") as fh:
             return json.load(fh)["cli"]
     except (OSError, ValueError, KeyError):
-        raise Failed("CorridorKey not found: open the CorridorKey app once, then try again.")
+        raise Failed(t("CorridorKey not found: open the CorridorKey app once, then try again."))
 
 
 def clean_env():
@@ -40,7 +60,7 @@ def run(args, tick=lambda done, total, text: False, argv=None):
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
-        raise Failed("CorridorKey didn't start (%s). Open the app once, then try again." % e)
+        raise Failed(t("CorridorKey didn't start ({error}). Open the app once, then try again.", error=e))
     lines = queue.Queue()
 
     def read():
@@ -49,7 +69,7 @@ def run(args, tick=lambda done, total, text: False, argv=None):
         lines.put(None)
     threading.Thread(target=read, daemon=True).start()
 
-    done, total, text, tail, outputs, error, stopping = 0, 0, "Starting CorridorKey", [], None, None, False
+    done, total, text, tail, outputs, error, stopping = 0, 0, t("Starting CorridorKey"), [], None, None, False
     while True:
         try:
             line = lines.get(timeout=0.3)
@@ -70,8 +90,8 @@ def run(args, tick=lambda done, total, text: False, argv=None):
             elif kind == "error":
                 error = e["message"]
             elif kind == "log":
-                text = e["text"]
-                tail = (tail + [text])[-8:]
+                tail = (tail + [e["text"]])[-8:]
+                text = t(e["text"])  # the app's own few lines are known; the engine's stay as they are
         if tick(done, total, text) and not stopping:
             stopping = True
             try:
@@ -85,7 +105,7 @@ def run(args, tick=lambda done, total, text: False, argv=None):
     if stopping or code == 3:
         raise Cancelled()
     if error or outputs is None:
-        raise Failed("\n".join([error or "CorridorKey ended with code %s" % code] + tail))
+        raise Failed("\n".join([error or t("CorridorKey ended with code {code}", code=code)] + tail))
     return outputs
 
 
@@ -106,7 +126,7 @@ def sequence(folder):
     """(pattern with %06d, first number, last number) of a folder of frames written by the app."""
     files = sorted(f for f in os.listdir(folder) if f.lower().endswith((".exr", ".png")))
     if not files:
-        raise Failed("CorridorKey wrote no frames in " + folder)
+        raise Failed(t("CorridorKey wrote no frames in {folder}", folder=folder))
 
     def number(f):
         return int(os.path.splitext(f)[0][-6:])

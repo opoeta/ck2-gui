@@ -12,11 +12,11 @@ A PySide6 front-end and installer for CorridorKey 2.0. It has three engines:
 `apple_gpu.py` doesn't modify the official engine. It redirects its `torch.cuda` /
 `.cuda()` / `autocast("cuda")` calls to PyTorch MPS when it starts, and ops that MPS
 lacks fall back to the CPU. This needs macOS 14 or newer on Apple Silicon. You pick
-the Mac engine in Setup (the app restarts to switch). Intel Macs can't run either one.
+the Mac engine in Settings (the app restarts to switch). Intel Macs can't run either one.
 
 ### Graphics cards
 
-Setup finds the card and installs PyTorch for it. Every card gets the newest PyTorch that its maker supports:
+The Settings screen finds the card and installs PyTorch for it. Every card gets the newest PyTorch that its maker supports:
 
 | Card | PyTorch | Tested |
 |---|---|---|
@@ -43,14 +43,38 @@ the app. The Windows installer named `-full` (with its `.bin` files next to it) 
 PyTorch and the other Python packages. CorridorKey itself and its model files always come from
 their authors, because their licence doesn't let this app include them.
 
-In the app, go to **Setup** and press **Install / repair everything**. That downloads
+In the app, go to **Settings** (the gear in the rail on the left) and press **Install / repair everything**. That downloads
 CorridorKey 2.0, PyTorch and the model weights (about 12 GB in total). Then use **Key**.
-On a Mac, check the **Mac engine** in Setup first.
+On a Mac, check the **Mac engine** in Settings first.
+
+### The window
+
+A rail on the left switches between the screens: **Key**, **Hint**, **Roto**, **Remove**, **Train** and
+**Settings** (Ctrl+1 to Ctrl+6). The bar at the bottom shows the engine, the card and the newest line of
+the **Log**; Ctrl+L opens it.
+
+**Key** has the clips on the left, the viewer in the middle and the inspector on the right:
+
+- Drag clips in, or press Ctrl+O (files) or Ctrl+Shift+O (a folder).
+- The viewer shows the input, the hint and every output as **Single**, **Curtain** (drag the line) or
+  **Side by side** (keys 1, 2, 3), over a checkerboard, black, white, a colour or an image. Space plays,
+  ← and → step, Home and End jump, F fits the picture.
+- **Test this frame** (T) keys only the frame shown, in a temporary folder. The clip's outputs and its
+  state in the queue stay as they are. The frame is keyed alone, without its neighbours, so edges can
+  flicker less in the real run than the test suggests.
+- The inspector holds the settings of the key, the hint, the outputs, image sequences, GPU memory and
+  the range. **Delivery** below it has the format, the folder and **Key all clips** (Ctrl+Enter; Esc stops).
+- Opened by a plugin, the window says which program sent the clip. **Key and send** keys it and sends the
+  result back by itself when the run ends well, never after an error or a stop. **Send finished result**
+  sends what is already there. Closing the window cancels.
+
+**Settings → Language** follows the system or fixes one of the nine languages (the app restarts to
+switch). The plugins speak the same language.
 
 ### Nuke, Flame, After Effects, Premiere and Resolve
 
 The `plugins/` folder holds one script or panel per program. Each sends the selected clip to
-this app and brings the result back. Install them from **Setup → Plugins**; see
+this app and brings the result back. Install them from **Settings → Plugins that open CorridorKey**; see
 [plugins/README.md](plugins/README.md) for how to use each one. Only the Nuke one (17.1) was
 tested in the real program so far. A TuNet model exported for Nuke was also rendered there.
 
@@ -59,9 +83,9 @@ tested in the real program so far. A TuNet model exported for Nuke was also rend
 `--cli` keys a clip, removes an object, or trains and uses a TuNet model without the window,
 with one JSON message per line. See [docs/CLI.md](docs/CLI.md).
 
-### DCC plugins
+### The built-in plugin (effect)
 
-**Setup → DCC plugins** lists the CorridorKey plugins published as
+**Settings → Built-in plugin (effect)** lists the CorridorKey plugins published as
 `github.com/roosaramendis/ck2-*` repos (today: DaVinci Resolve). **Install** downloads
 the latest release, installs it for your system and connects it to the engine; it
 asks once for your password (Windows: "allow changes"). **Update** appears when a new
@@ -97,9 +121,9 @@ git tag v1.0.0 && git push origin v1.0.0
 GitHub Actions (`.github/workflows/release.yml`) builds the `.exe`, AppImage and `.dmg`
 and publishes them. "Run workflow" on the Actions tab builds them without a release.
 
-## Picking what to keep (Hint, Roto and Remove tabs)
+## Picking what to keep (Hint, Roto and Remove screens)
 
-The tabs pick the same way, on any frame (the toolbar above the picture, or its key):
+The screens pick the same way, on any frame (the toolbar above the picture, or its key):
 
 - **Point (P):** click on what to keep, right-click (or Ctrl/⌥-click) on what to remove.
 - **Box (B):** drag a rectangle around an object or area. Use **+ Object** for more objects.
@@ -111,9 +135,9 @@ The tabs pick the same way, on any frame (the toolbar above the picture, or its 
 The mask shows straight away. Then **Track through the whole clip**, scrub through it, fix any
 frame where it drifts and track again. Your picks are saved with the clip.
 
-## Hint tab: help CorridorKey key the right thing
+## Hint screen: help CorridorKey key the right thing
 
-A quick, tracked helper matte (SAM 2.1). It isn't final roto: see the Roto tab for that.
+A quick, tracked helper matte (SAM 2.1). It isn't final roto: see the Roto screen for that.
 
 1. Add the clip in **Key**, open **Hint** (the clip loads by itself). The first time,
    SAM 2.1 downloads from Hugging Face (Large ≈ 0.9 GB).
@@ -126,14 +150,14 @@ A quick, tracked helper matte (SAM 2.1). It isn't final roto: see the Roto tab f
    hints) and `<clip>_roto/<clip>.mov` (the garbage-matted clip, ProRes 4444), and points
    the Key job at them. Outputs still go to `out_<clip>/`.
 
-The Hint tab runs in the official engine's Python environment, using the same GPU (NVIDIA
+The Hint screen runs in the official engine's Python environment, using the same GPU (NVIDIA
 or the Apple GPU). It isn't available with the MLX engine. SAM is unloaded automatically
 when keying starts, so CorridorKey gets the GPU memory. (The folder keeps its old
 `_roto` name, so earlier projects open as they were.)
 
-## Roto tab: real roto without a green screen
+## Roto screen: real roto without a green screen
 
-Needs **Setup → Roto models** once (below).
+Needs **Settings → Roto models** once (below).
 
 1. Open **Roto**, pick what to keep and track it (above). **Model:** SAM 2.1, or **SAM 3**
    (newest; needs a Hugging Face token).
@@ -151,9 +175,9 @@ Needs **Setup → Roto models** once (below).
 
 Roto works at the clip's **full resolution**: the masks, exact lassos and MatAnyone 2's edges are all made at full size. Only SAM looks at a smaller copy (1024 lines; the model always works at that size). At 4K MatAnyone 2 needs a lot of GPU memory: if it runs out, it tries again at 2160, 1440, then 1080 lines and says so in the log.
 
-### Setup → Roto models
+### Settings → Roto models
 
-The Roto tab (and the DaVinci Resolve plugin's **CorridorKey Roto** node) runs in its own
+The Roto screen (and the DaVinci Resolve plugin's **CorridorKey Roto** node) runs in its own
 environment next to the engine, `roto-env` (a few GB, with PyTorch for your GPU), because
 SAM 3 needs a newer `transformers` than the engine can use. **Install** creates it.
 
@@ -165,7 +189,7 @@ SAM 3 needs a newer `transformers` than the engine can use. **Install** creates 
   computer and, if the DaVinci Resolve plugin is installed, written to its `ofx.conf` too
   (bug reports remove it). SAM 2.1 doesn't need a token.
 
-## GPU memory (Key tab)
+## GPU memory (Key screen)
 
 - **Auto** picks the temporal window from free GPU memory; **Manual** lets you choose the
   window and **Low-VRAM mode**.
@@ -184,7 +208,7 @@ SAM 3 needs a newer `transformers` than the engine can use. **Install** creates 
 
 Dropping a folder of clips adds all of them.
 
-## Remove tab: paint an object out of the clip
+## Remove screen: paint an object out of the clip
 
 1. Open **Remove**, pick the object to erase and track it (above, but here the click marks what
    goes away). The first time, press **Install object removal…** (about 480 MB).
@@ -199,7 +223,7 @@ There are two methods from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Rot
 one. Both run in the engine's own Python environment, so there is only one PyTorch. The whole
 clip is held in RAM while it runs, so cut very long clips into shots.
 
-## Train tab: teach it a look (TuNet)
+## Train screen: teach it a look (TuNet)
 
 [TuNet](https://github.com/tpc2233/tunet) learns the change between two versions of the same
 frames, for example beauty work or a cleaned face, and then does it on the rest of the shot. Choose the
@@ -221,13 +245,13 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
   ffmpeg prep (no Qt)
 - `ck2/plat.py` – OS differences: backend choice, notifications, app-menu / Applications launcher
 - `ck2/apple_gpu.py` – runs the official engine on the Apple GPU (MPS) without modifying it
-- `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto tabs: point / box / lasso
+- `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto screens: point / box / lasso
   picking, SAM tracking, hint export, garbage matte, MatAnyone 2 edges, EXR and shape export
 - `ck2/ck2_masks.py`, `ck2/setup_roto_env.py` – shared with ck2-davinci-plugin (keep them
   identical): lasso and SAM helpers, MatAnyone 2, Fusion shapes; the Roto environment installer
-- `ck2/roto_models.py` – Setup → Roto models
-- `ck2/remove_tab.py`, `ck2/removal.py` – the Remove tab and its download; `tests/test_remove.py`
-- `ck2/train_tab.py`, `ck2/tunet_jobs.py`, `ck2/tunet/` – the Train tab; `tests/test_tunet.py`
+- `ck2/roto_models.py` – Settings → Roto models
+- `ck2/remove_tab.py`, `ck2/removal.py` – the Remove screen and its download; `tests/test_remove.py`
+- `ck2/train_tab.py`, `ck2/tunet_jobs.py`, `ck2/tunet/` – the Train screen; `tests/test_tunet.py`
 - `ck2/extra_models.py` – MiniMax-Remover, VideoMaMa, repeated drawings, anime model
 - `ck2/gpu.py`, `ck2/ck2_compat.py` – PyTorch for each card, and the fix the engine needs on 2.16
 - `ck2/cli.py`, `docs/CLI.md` – the command line; `ck2/host_plugins.py`, `plugins/` – the plugins
@@ -235,6 +259,10 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 - `packaging/vendor.py` – fetches what goes inside the app; `… vendor.py pack nvidia` adds the
   Python packages for the full installer
 - `ck2/setup_tab.py`, `ck2/key_tab.py`, `ck2/preview.py`, `ck2/procs.py`, `ck2/app.py`
+- `ck2/ui.py`, `ck2/icons.py` – the look: colours, the shared widgets (one slider, sections, status line)
+  and the icons; `tests/test_key_ui.py` checks the Key screen's logic without the engine
+- `plugins/shared/ck2_texts.json` – the plugins' texts in the app's languages; `tests/test_host_plugins.py`
+  checks that none is missing
 
 `CK2_BACKEND=cuda|mps|mlx` forces a backend, which is useful for testing
 the other UI.
@@ -244,7 +272,7 @@ the other UI.
 SAM 2.1 (code and checkpoints) is Apache 2.0. SAM 3 is Meta's, under the SAM Licence (gated
 on Hugging Face). MatAnyone 2 is S-Lab's (NTU S-Lab License 1.0, non-commercial use only).
 SAM 3 and MatAnyone 2 aren't included: they're downloaded when you install the Roto models,
-and MatAnyone 2 only after you accept its licence. ProPainter (the Remove tab) is S-Lab's too
+and MatAnyone 2 only after you accept its licence. ProPainter (the Remove screen) is S-Lab's too
 (S-Lab License 1.0, non-commercial use only) and is also downloaded only after you accept it,
 as are MiniMax-Remover and VideoMaMa (both CC BY-NC 4.0, non-commercial use only). TuNet is
 Apache 2.0 and included; `ck2/tunet/NOTICE` lists the changes.

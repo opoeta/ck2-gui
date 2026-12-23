@@ -1,216 +1,1013 @@
-"""Frame preview: pulls a single frame out of a video or image sequence with
-ffmpeg (so EXR and ProRes 4444 work) and shows it over a checkerboard."""
+"""The viewer of the Key screen: one frame or a comparison (curtain, side by side) over a chosen background,
+transport and a strip of frames. ffmpeg and ffprobe run as QProcess, so the window never waits for them."""
 from __future__ import annotations
 
+import json
 import os
-import subprocess
 import tempfile
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPixmap
+from PySide6.QtCore import QObject, QPointF, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSlider,
+    QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
-from .i18n import N_, tr
+from . import ui
+from .i18n import tr
 from .jobs import FRAME_EXT
+from .ui import C
+
+STRIP = 24  # frames in the strip
+MODES = ("single", "wipe", "side")
+ZOOMS = (0, 0.25, 0.5, 1, 2, 4)  # 0 = fit
 
 
-def _checker(w: int, h: int, cell: int = 12) -> QPixmap:
-    pm = QPixmap(w, h)
-    pm.fill(QColor("#5a5a5a"))
-    p = QPainter(pm)
-    dark = QColor("#3c3c3c")
-    for y in range(0, h, cell):
-        for x in range(0, w, cell):
-            if (x // cell + y // cell) % 2:
-                p.fillRect(x, y, cell, cell, dark)
-    p.end()
-    return pm
+@dataclass
+class Src:
+    label: str             # N_ text of the "Show" list
+    path: Path
+    linear: bool = False   # scene-linear EXR: shown through the sRGB curve
+    premult: bool = False  # colour already multiplied by alpha (the cutout)
+    at: int | None = None  # a test result: it is this one frame of the clip
+
+
+@dataclass
+class Info:
+    n: int = 1
+    fps: float = 0.0
+    w: int = 0
+    h: int = 0
+    frames: list[Path] | None = None  # image sequence
 
 
 def _frames(d: Path) -> list[Path]:
-    return sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in FRAME_EXT)
-
-
-def _duration(video: Path) -> float:
     try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "csv=p=0", str(video)],
-            capture_output=True, text=True, timeout=10).stdout.strip()
-        return float(out)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in FRAME_EXT)
+    except OSError:
+        return []
+
+
+def is_still(p: Path) -> bool:
+    return p.suffix.lower() in FRAME_EXT and p.is_file()
+
+
+def frame_args(path: Path, linear: bool, info: Info, i: int) -> list[str] | None:
+    """ffmpeg input arguments that read frame i. None: the source has no such frame."""
+    if info.frames is not None:
+        if not 0 <= i < len(info.frames):
+            return None
+        f = info.frames[i]
+        return [*(["-apply_trc", "iec61966_2_1"] if linear and f.suffix.lower() == ".exr" else []), "-i", str(f)]
+    if is_still(path):
+        return ["-i", str(path)]
+    if i < 0 or (info.n and i >= info.n):
+        return None
+    # -ss gives the first frame at or after that time: aim a little before frame i
+    return ["-ss", f"{max(0.0, (i - 0.4) / info.fps):.4f}" if info.fps else "0", "-i", str(path)]
+
+
+def _rate(r) -> float:
+    try:
+        n, d = str(r).split("/")
+        return float(n) / float(d) if float(d) else 0.0
+    except ValueError:
         return 0.0
 
 
-class PreviewPane(QWidget):
-    """Sources are (label, path, linear) — linear=True means scene-linear EXR
-    that needs an sRGB transfer applied for display. The label is an N_ text."""
+def parse_probe(out: bytes) -> Info | None:
+    """ffprobe's JSON -> Info. Without a frame count in the file, duration x frame rate."""
+    try:
+        d = json.loads(out or b"{}")
+        s = d["streams"][0]
+        fps = _rate(s.get("avg_frame_rate")) or _rate(s.get("r_frame_rate"))
+        n = s.get("nb_frames")
+        if not str(n).isdigit():
+            dur = float(s.get("duration") or d.get("format", {}).get("duration") or 0)
+            n = round(dur * fps)
+        return Info(max(1, int(n)), fps, int(s["width"]), int(s["height"]))
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
 
-    status = Signal(str)
+
+class Media(QObject):
+    """What a clip is (frames, rate, size) and small pictures of it. A few processes at a time, the newest
+    request first; answers are kept, the pictures up to a limit."""
+    KEEP = 512
+    AT_ONCE = 3
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._sources: list[tuple[str, Path, bool]] = []
-        self._img: QImage | None = None
-        self._proc: QProcess | None = None
-        self._again = False
-        self._png = Path(tempfile.gettempdir()) / f"ck2-gui-preview-{os.getpid()}.png"
+        self._infos: dict[tuple, Info | None] = {}
+        self._thumbs: OrderedDict[tuple, QImage] = OrderedDict()
+        self._todo: list[tuple] = []
+        self._wait: dict[tuple, list] = {}
+        self._procs: set[QProcess] = set()
+
+    @staticmethod
+    def _stamp(path: Path) -> tuple:
+        try:
+            return str(path), path.stat().st_mtime_ns
+        except OSError:
+            return str(path), 0
+
+    def info(self, path: Path, cb):
+        """cb(Info or None): at once for folders, still images and what is known; else after ffprobe."""
+        key = ("i", *self._stamp(path))
+        if key in self._infos:
+            cb(self._infos[key])
+        elif path.is_dir():
+            fr = _frames(path)
+            self._infos[key] = Info(n=len(fr), frames=fr)
+            cb(self._infos[key])
+        elif is_still(path):
+            self._infos[key] = Info()
+            cb(self._infos[key])
+        else:
+            self._ask(key, cb, "ffprobe", [
+                "-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=width,height,nb_frames,avg_frame_rate,r_frame_rate,duration:format=duration",
+                "-of", "json", str(path)], self._got_info)
+
+    def thumb(self, path: Path, linear: bool, i: int, h: int, cb):
+        """cb(QImage) with frame i, h pixels high. Nothing is called if the frame can't be read."""
+        key = ("t", *self._stamp(path), i, h, linear)
+        if key in self._thumbs:
+            self._thumbs.move_to_end(key)
+            cb(self._thumbs[key])
+            return
+
+        def known(inf):
+            args = frame_args(path, linear, inf, i) if inf else None
+            if args:
+                self._ask(key, cb, "ffmpeg", ["-v", "error", *args, "-frames:v", "1", "-vf", f"scale=-2:{h}",
+                                              "-f", "image2pipe", "-c:v", "png", "-"], self._got_thumb)
+        self.info(path, known)
+
+    def _ask(self, key, cb, program, args, parse):
+        if key in self._wait:
+            self._wait[key].append(cb)
+            return
+        self._wait[key] = [cb]
+        self._todo.append((key, program, args, parse))
+        if len(self._todo) > 300:  # scrolled past long ago
+            self._wait.pop(self._todo.pop(0)[0], None)
+        self._next()
+
+    def _next(self):
+        while self._todo and len(self._procs) < self.AT_ONCE:
+            key, program, args, parse = self._todo.pop()
+            p = QProcess(self)
+            self._procs.add(p)
+            p.finished.connect(lambda code, _s, p=p, a=(key, parse): self._done(p, *a, code))
+            p.errorOccurred.connect(lambda e, p=p, a=(key, parse): e == QProcess.ProcessError.FailedToStart
+                                    and self._done(p, *a, -1))
+            QTimer.singleShot(20000, p, p.kill)  # a file that hangs ffprobe
+            p.start(program, args)
+
+    def _done(self, p, key, parse, code):
+        if p not in self._procs:
+            return
+        self._procs.discard(p)
+        value = parse(key, bytes(p.readAllStandardOutput()) if code == 0 else b"")
+        p.deleteLater()
+        for cb in self._wait.pop(key, []):
+            if value is not None or key[0] == "i":
+                cb(value)
+        self._next()
+
+    def _got_info(self, key, out):
+        self._infos[key] = parse_probe(out)
+        if len(self._infos) > self.KEEP:
+            self._infos.pop(next(iter(self._infos)))
+        return self._infos[key]
+
+    def _got_thumb(self, key, out):
+        img = QImage.fromData(out)
+        if img.isNull():
+            return None
+        self._thumbs[key] = img
+        if len(self._thumbs) > self.KEEP:
+            self._thumbs.popitem(last=False)
+        return img
+
+    def stop(self):
+        self._todo.clear()
+        self._wait.clear()
+        procs, self._procs = self._procs, set()
+        for p in procs:
+            p.kill()
+        for p in procs:
+            p.waitForFinished(1500)
+
+
+def _checker() -> QBrush:
+    pm = QPixmap(20, 20)
+    pm.fill(QColor("#5A5D61"))
+    p = QPainter(pm)
+    p.fillRect(0, 0, 10, 10, QColor("#3F4246"))
+    p.fillRect(10, 10, 10, 10, QColor("#3F4246"))
+    p.end()
+    return QBrush(pm)
+
+
+def _for_screen(img: QImage, premult: bool) -> QImage:
+    """Ready to paint fast. The cutout's colour is already multiplied by its alpha."""
+    if not img.hasAlphaChannel():
+        return img.convertToFormat(QImage.Format.Format_RGB32)
+    if premult:
+        img = img.convertToFormat(QImage.Format.Format_RGBA8888)
+        img = QImage(img.constBits(), img.width(), img.height(), img.bytesPerLine(),
+                     QImage.Format.Format_RGBA8888_Premultiplied).copy()
+    return img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+class _WipeHandle(QWidget):
+    """The divider's grip: dragged with the mouse, or moved with the arrow keys when it has the focus."""
+
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.c = canvas
+        self.setFixedSize(32, 32)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setAccessibleName(tr("Curtain divider"))
+        self.setToolTip(tr("Drag, or use ← → while the divider has the focus"))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(C["acc"] if self.hasFocus() else "#000000"), 2 if self.hasFocus() else 1))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QRectF(2, 2, 28, 28))
+        p.drawPixmap(8, 8, 16, 16, ui.pixmap("swap", "#111111", 48))
+
+    def keyPressEvent(self, e):
+        step = {Qt.Key.Key_Left: -0.02, Qt.Key.Key_Right: 0.02}.get(e.key())
+        if step:
+            self.c.pane.set_wipe(self.c.pane.wipe + step)
+        else:
+            e.ignore()
+
+    def mouseMoveEvent(self, e):
+        self.c.drag_wipe(self.mapToParent(e.position().toPoint()).x())
+
+
+class Canvas(QWidget):
+    def __init__(self, pane):
+        super().__init__(pane)
+        self.pane = pane
+        self.setMinimumSize(240, 135)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(tr("Clip viewer"))
+        self.handle = _WipeHandle(self)
+        self.handle.hide()
+        self._chk = _checker()
+        self._drag = None  # "wipe", or the last mouse position while panning
+
+    # ---- geometry
+
+    def _image(self) -> QImage | None:
+        return self.pane.img[0] if self.pane.img[0] is not None else self.pane.img[1]
+
+    def areas(self) -> list[QRectF]:
+        r = QRectF(self.rect()).adjusted(14, 14, -14, -14)
+        if self.pane.mode != "side":
+            return [r]
+        w = (r.width() - 8) / 2
+        return [QRectF(r.left(), r.top(), w, r.height()), QRectF(r.right() - w, r.top(), w, r.height())]
+
+    def frame_rect(self, area: QRectF) -> QRectF:
+        img, p = self._image(), self.pane
+        a = img.width() / img.height() if img is not None and img.height() else 16 / 9
+        if p.zoom:
+            h = (img.height() if img is not None else 1080) * p.zoom / self.devicePixelRatioF()
+        else:
+            h = min(area.height(), area.width() / a)
+        w = h * a
+        c = area.center() + (p.pan if p.zoom else QPointF())
+        return QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+
+    def place_handle(self):
+        on = self.pane.mode == "wipe" and self.pane.img[1] is not None
+        self.handle.setVisible(on)
+        if on:
+            fr = self.frame_rect(self.areas()[0])
+            x = fr.left() + fr.width() * self.pane.wipe
+            y = max(0.0, min(self.height() - 32.0, fr.center().y() - 16))
+            self.handle.move(int(x) - 16, int(y))
+
+    def drag_wipe(self, x: float):
+        fr = self.frame_rect(self.areas()[0])
+        if fr.width() > 0:
+            self.pane.set_wipe((x - fr.left()) / fr.width())
+
+    def resizeEvent(self, e):
+        self.place_handle()
+
+    # ---- painting
+
+    def _tag(self, p: QPainter, text: str, fr: QRectF, right=False, bottom=False, accent=False):
+        if not text or fr.width() < 60:
+            return
+        f = QFont(self.font())
+        f.setPixelSize(10)
+        f.setBold(True)
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 105)
+        p.setFont(f)
+        text = p.fontMetrics().elidedText(text.upper(), Qt.TextElideMode.ElideRight, int(fr.width()) - 30)
+        w = p.fontMetrics().horizontalAdvance(text) + 14
+        x = fr.right() - 8 - w if right else fr.left() + 8
+        y = fr.bottom() - 26 if bottom else fr.top() + 8
+        r = QRectF(x, y, w, 18)
+        p.setPen(QPen(QColor(C["acc"]) if accent else QColor(255, 255, 255, 72), 1))
+        p.setBrush(QColor(C["acc"]) if accent else QColor(0, 0, 0, 184))
+        p.drawRoundedRect(r, 3, 3)
+        p.setPen(QColor(C["onacc"] if accent else "#FFFFFF"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _back(self, p: QPainter, fr: QRectF):
+        pane = self.pane
+        if pane.bg == "black":
+            p.fillRect(fr, QColor("#000000"))
+        elif pane.bg == "white":
+            p.fillRect(fr, QColor("#FFFFFF"))
+        elif pane.bg == "color":
+            p.fillRect(fr, pane.bg_color)
+        elif pane.bg == "image" and pane.bg_image is not None:
+            im = pane.bg_image
+            s = max(fr.width() / im.width(), fr.height() / im.height())
+            w, h = fr.width() / s, fr.height() / s
+            p.drawImage(fr, im, QRectF((im.width() - w) / 2, (im.height() - h) / 2, w, h))
+        else:
+            p.setBrushOrigin(fr.topLeft())
+            p.fillRect(fr, self._chk)
+
+    def _picture(self, p: QPainter, slot: int, fr: QRectF):
+        img = self.pane.img[slot]
+        if img is None:
+            p.fillRect(fr, QColor("#000000"))
+            p.setPen(QColor(C["t2"]))
+            p.setFont(self.font())
+            p.drawText(fr.adjusted(12, 30, -12, -12), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                       self.pane.msg[slot])
+            return
+        if img.hasAlphaChannel():
+            self._back(p, fr)
+        p.drawImage(fr, img)
+
+    @staticmethod
+    def _outline(p: QPainter, fr: QRectF):
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
+        p.drawRect(fr.adjusted(0.5, 0.5, -0.5, -0.5))
+
+    def paintEvent(self, _):
+        pane = self.pane
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(C["bg0"]))
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        areas = self.areas()
+        cur = pane.current()
+        name = pane.tag_of(cur) if cur else ""
+        test = cur is not None and cur.at is not None
+        if pane.mode == "side":
+            for slot, area in enumerate(areas):
+                p.save()
+                p.setClipRect(area)
+                fr = self.frame_rect(area)
+                self._picture(p, slot, fr)
+                self._outline(p, fr)
+                p.restore()
+                self._tag(p, tr("Original") if slot == 0 else name, fr & area, accent=slot == 1 and test)
+        else:
+            fr = self.frame_rect(areas[0])
+            if pane.mode == "wipe":
+                x = fr.left() + fr.width() * pane.wipe
+                self._picture(p, 0, fr)
+                p.save()
+                p.setClipRect(QRectF(x, fr.top(), fr.right() - x, fr.height()))
+                self._picture(p, 1, fr)
+                p.restore()
+                p.fillRect(QRectF(x - 2, fr.top(), 4, fr.height()), QColor(0, 0, 0, 180))
+                p.fillRect(QRectF(x - 1, fr.top(), 2, fr.height()), QColor("#FFFFFF"))
+            else:
+                self._picture(p, 1, fr)
+            self._outline(p, fr)
+            vis = fr & QRectF(self.rect())
+            if pane.mode == "wipe":
+                self._tag(p, tr("Original"), vis)
+                self._tag(p, name, vis, right=True, accent=test)
+            else:
+                self._tag(p, name, vis, accent=test)
+            if test:
+                self._tag(p, tr("Test: the clip's outputs are not changed"), vis, bottom=True)
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(C["acc"]), 1))
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        self.place_handle()
+
+    # ---- mouse
+
+    def mousePressEvent(self, e):
+        self.setFocus()
+        fr = self.frame_rect(self.areas()[0])
+        x = fr.left() + fr.width() * self.pane.wipe
+        if self.pane.mode == "wipe" and abs(e.position().x() - x) < 10:
+            self._drag = "wipe"
+        elif self.pane.zoom:
+            self._drag = e.position()
+
+    def mouseMoveEvent(self, e):
+        if isinstance(self._drag, str):
+            self.drag_wipe(e.position().x())
+        elif self._drag is not None:
+            self.pane.pan += e.position() - self._drag
+            self._drag = e.position()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.pane.set_zoom(0)
+
+    def wheelEvent(self, e):
+        z, up = self.pane.zoom, e.angleDelta().y() > 0
+        if not z:  # from "fit": the next fixed zoom that is bigger than what is shown
+            img = self._image()
+            if up and img is not None:
+                now = self.frame_rect(self.areas()[0]).height() * self.devicePixelRatioF() / img.height()
+                self.pane.set_zoom(next((x for x in ZOOMS[1:] if x > now * 1.05), ZOOMS[-1]))
+            return
+        i = ZOOMS.index(z) + (1 if up else -1)
+        self.pane.set_zoom(ZOOMS[min(len(ZOOMS) - 1, i)] if i >= 1 else 0)
+
+
+class Strip(QWidget):
+    """Frames across the clip and where the playhead is. Click or drag to move it."""
+    sought = Signal(int)
+
+    def __init__(self, pane):
+        super().__init__(pane)
+        self.pane = pane
+        self.setFixedHeight(54)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(tr("Position in the clip"))
+        self.setToolTip(tr("Position in the clip"))
+        self.thumbs: list[QImage | None] = [None] * STRIP
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(C["bg1"]))
+        r = QRectF(self.rect()).adjusted(10, 5, -10, -7)
+        on = self.pane.count > 0 and self.isEnabled()
+        p.setOpacity(1 if on else 0.45)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        w = (r.width() - (STRIP - 1)) / STRIP
+        for i in range(STRIP):
+            cell = QRectF(r.left() + i * (w + 1), r.top(), w, r.height())
+            p.fillRect(cell, QColor("#000000"))
+            im = self.thumbs[i]
+            if im is not None:
+                s = max(cell.width() / im.width(), cell.height() / im.height())
+                sw, sh = cell.width() / s, cell.height() / s
+                p.drawImage(cell, im, QRectF((im.width() - sw) / 2, (im.height() - sh) / 2, sw, sh))
+        p.setOpacity(1)
+        if on:
+            x = r.left() + r.width() * ((self.pane.frame + 0.5) / self.pane.count)
+            p.fillRect(QRectF(x - 2, 1, 4, self.height() - 3), QColor("#000000"))
+            p.fillRect(QRectF(x - 1, 1, 2, self.height() - 3), QColor("#FFFFFF"))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QPen(QColor("#000000"), 1))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, 1), QPointF(x + 5, 1), QPointF(x, 7)]))
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(C["acc"]), 1))
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+
+    def _seek(self, x: float):
+        if self.pane.count:
+            f = (x - 10) / max(1, self.width() - 20)
+            self.sought.emit(max(0, min(self.pane.count - 1, int(f * self.pane.count))))
+
+    def mousePressEvent(self, e):
+        self.setFocus()
+        self._seek(e.position().x())
+
+    def mouseMoveEvent(self, e):
+        self._seek(e.position().x())
+
+
+class PreviewPane(QWidget):
+    add_files = Signal()
+    add_folder = Signal()
+    test_frame = Signal()
+
+    def __init__(self, media: Media | None = None, parent=None):
+        super().__init__(parent)
+        self.media = media or Media(self)
+        self._sources: list[Src] = []
+        self._infos: dict[Path, Info] = {}
+        self.img: list[QImage | None] = [None, None]  # the clip itself, and what "Show" picks
+        self.msg = ["", ""]
+        self._procs: list[QProcess | None] = [None, None]
+        self._again = [False, False]
+        self._play: dict[int, QProcess] = {}
+        self._lead, self._first = 1, False
+        self._lists: list[Path] = []
+        self._gen = 0
+        self._fresh = False
+        self.frame, self.count, self.fps = 0, 0, 0.0
+        self.mode, self.wipe, self.zoom, self.pan = "single", 0.5, 0, QPointF()
+        self.bg, self.bg_color, self.bg_image = "checker", QColor("#1E7A46"), None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        top = QHBoxLayout()
-        top.addWidget(QLabel(tr("Show:")))
-        self.combo = QComboBox()
+        lay.setSpacing(0)
+
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(36)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(10, 0, 10, 0)
+        h.setSpacing(8)
+        self.modes = ui.Seg()
+        for n, (key, text) in enumerate((("single", tr("Single")), ("wipe", tr("Curtain")),
+                                         ("side", tr("Side by side"))), 1):
+            self.modes.add(key, text, key, tr("Key {n}", n=n)).setAccessibleName(text)
+        self.modes.set("single")
+        self.modes.picked.connect(self.set_mode)
+        h.addWidget(self.modes)
+        h.addStretch()
+        self._labels = [ui.muted(tr("Show"), wrap=False), ui.muted(tr("Background"), wrap=False)]
+        self.combo = ui.Combo()
         self.combo.setAccessibleName(tr("Show"))
-        self.combo.currentIndexChanged.connect(lambda _: self.request())
-        top.addWidget(self.combo, 1)
-        self.open_btn = QPushButton(tr("Open folder"))
-        self.open_btn.clicked.connect(self._open_folder)
-        top.addWidget(self.open_btn)
-        lay.addLayout(top)
+        self.combo.setFixedWidth(132)
+        self.combo.currentIndexChanged.connect(self._picked)
+        self.bg_combo = ui.Combo()
+        self.bg_combo.setAccessibleName(tr("Viewer background"))
+        self.bg_combo.setFixedWidth(118)
+        for key, text in (("checker", tr("Checkerboard")), ("black", tr("Black")), ("white", tr("White")),
+                          ("color", tr("Colour…")), ("image", tr("Image…"))):
+            self.bg_combo.addItem(text, key)
+        self.bg_combo.activated.connect(self._bg_picked)
+        self.zoom_combo = ui.Combo()
+        self.zoom_combo.setAccessibleName(tr("Zoom"))
+        self.zoom_combo.setFixedWidth(86)
+        for z in ZOOMS:
+            self.zoom_combo.addItem(f"{int(z * 100)}%" if z else tr("Fit"), z)
+        self.zoom_combo.activated.connect(lambda _: self.set_zoom(self.zoom_combo.currentData()))
+        for w in (self._labels[0], self.combo, self._labels[1], self.bg_combo, self.zoom_combo):
+            h.addWidget(w)
+        lay.addWidget(bar)
+        lay.addWidget(ui.line())
 
-        self.view = QLabel(tr("Drop a clip here"))
-        self.view.setWordWrap(True)
-        self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.view.setMinimumSize(320, 180)
-        self.view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.view.setStyleSheet("background:#1b1b1b; color:#9a9a9a; border-radius:4px")
-        lay.addWidget(self.view, 1)
+        self.canvas = Canvas(self)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._empty_page())
+        self.stack.addWidget(self.canvas)
+        lay.addWidget(self.stack, 1)
+        lay.addWidget(ui.line())
 
-        bottom = QHBoxLayout()
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(0, 1000)
-        self.slider.setValue(500)
-        self.slider.setToolTip(tr("Position in the clip"))
-        self.slider.setAccessibleName(tr("Position in the clip"))
-        self._debounce = QTimer(self, singleShot=True, interval=200)
-        self._debounce.timeout.connect(self.request)
-        self.slider.valueChanged.connect(lambda _: self._debounce.start())
-        bottom.addWidget(self.slider, 1)
-        self.info = QLabel("")
-        self.info.setStyleSheet("color:#9a9a9a")
-        bottom.addWidget(self.info)
-        lay.addLayout(bottom)
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(36)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(10, 0, 10, 0)
+        h.setSpacing(2)
+        self.counter = QLabel("— / —")
+        self.counter.setFont(ui.mono())
+        self.counter.setMinimumWidth(96)
+        self.counter.setAccessibleName(tr("Frame"))
+        h.addWidget(self.counter)
+        h.addStretch()
+        self._nav = []
+        for name, tip, fn in (("first", tr("First frame (Home)"), lambda: self.goto(0)),
+                              ("prev", tr("Previous frame (←)"), lambda: self.step(-1)),
+                              ("play", tr("Play (Space)"), self.play),
+                              ("next", tr("Next frame (→)"), lambda: self.step(1)),
+                              ("last", tr("Last frame (End)"), lambda: self.goto(self.count - 1))):
+            b = ui.IconButton(name, tip, px=20)
+            b.clicked.connect(fn)
+            h.addWidget(b)
+            self._nav.append(b)
+        self.play_btn = self._nav[2]
+        h.addStretch()
+        self.meta = ui.Elided()
+        self.meta.setObjectName("muted")
+        self.meta.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.meta.setMaximumWidth(170)
+        h.addWidget(self.meta, 1)
+        h.addSpacing(8)
+        self.test_btn = QPushButton(tr("Test this frame"))
+        self.test_btn.setIcon(ui.icon("test", C["t1"]))
+        self.test_btn.setToolTip(tr("Keys only the frame shown, in a temporary folder. "
+                                    "The clip's outputs are not touched (T)"))
+        self.test_btn.clicked.connect(self.test_frame)
+        self.test_btn.setEnabled(False)
+        h.addWidget(self.test_btn)
+        lay.addWidget(bar)
 
-    # ------------------------------------------------------------ sources
+        self.strip = Strip(self)
+        self.strip.sought.connect(self.goto)
+        lay.addWidget(self.strip)
+        self._enable(False)
 
-    def set_sources(self, sources: list[tuple[str, Path, bool]], prefer: str | None = None):
-        cur = prefer or self.combo.currentData()
-        self._sources = [s for s in sources if s[1].exists()]
-        self.combo.blockSignals(True)
-        self.combo.clear()
-        for label, _, _ in self._sources:
-            self.combo.addItem(tr(label), label)
-        idx = self.combo.findData(cur)
-        self.combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.combo.blockSignals(False)
-        if not self._sources:
-            self._img = None
-            self.view.setPixmap(QPixmap())
-            self.view.setText(tr("Drop a clip here") if not sources else tr("Select a clip to preview it."))
-            self.view.setToolTip("")
-            self.info.setText("")
-        else:
-            self.request()
+    def _empty_page(self) -> QWidget:
+        w = QWidget()
+        outer = QVBoxLayout(w)
+        outer.addStretch()
+        box = QVBoxLayout()
+        box.setSpacing(10)
+        art = QFrame()
+        art.setObjectName("drop")
+        art.setFixedSize(132, 84)
+        al = QVBoxLayout(art)
+        pic = QLabel()
+        pic.setPixmap(ui.pixmap("folderplus", "#7C828A", 60))
+        pic.setScaledContents(True)
+        pic.setFixedSize(20, 20)
+        al.addWidget(pic, 0, Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(art, 0, Qt.AlignmentFlag.AlignHCenter)
+        big = QLabel(tr("Drop a clip here"))
+        f = big.font()
+        f.setPixelSize(15)
+        f.setWeight(QFont.Weight.DemiBold)
+        big.setFont(f)
+        box.addWidget(big, 0, Qt.AlignmentFlag.AlignHCenter)
+        desc = ui.muted(tr("Videos (mp4, mov, mkv), camera RAW through DaVinci Resolve, EXR, PNG or JPG "
+                           "sequences, or a batch folder."))
+        desc.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        desc.setFixedWidth(400)
+        desc.setMinimumHeight(desc.heightForWidth(400))  # a centred item gets no height-for-width
+        box.addWidget(desc, 0, Qt.AlignmentFlag.AlignHCenter)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
+        b = QPushButton(tr("Add files…"))
+        b.setObjectName("primary")
+        b.setIcon(ui.icon("plus", C["onacc"], on=C["onacc"]))
+        b.clicked.connect(self.add_files)
+        row.addWidget(b)
+        b = QPushButton(tr("Add folder…"))
+        b.setIcon(ui.icon("folder", C["t1"]))
+        b.clicked.connect(self.add_folder)
+        row.addWidget(b)
+        row.addStretch()
+        box.addLayout(row)
+        nat = QKeySequence.SequenceFormat.NativeText
+        note = ui.muted(tr("{files} opens files · {folder} opens a folder",
+                           files=QKeySequence("Ctrl+O").toString(nat),
+                           folder=QKeySequence("Ctrl+Shift+O").toString(nat)), note=True, wrap=False)
+        note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        box.addWidget(note, 0, Qt.AlignmentFlag.AlignHCenter)
+        outer.addLayout(box)
+        outer.addStretch()
+        return w
 
-    def _current(self):
+    # ------------------------------------------------------------ what is shown
+
+    def _enable(self, on: bool):
+        for w in (self.modes, self.combo, self.bg_combo, self.zoom_combo, self.strip, *self._nav):
+            w.setEnabled(on)
+        self.stack.setCurrentIndex(1 if on else 0)
+
+    def set_small(self, small: bool):
+        """A narrow window has no room for the two labels of the toolbar."""
+        for lbl in self._labels:
+            lbl.setVisible(not small)
+        self.combo.setFixedWidth(116 if small else 132)  # or the longest names of the modes are cut (German)
+        self.bg_combo.setFixedWidth(104 if small else 118)
+
+    def current(self) -> Src | None:
         i = self.combo.currentIndex()
         return self._sources[i] if 0 <= i < len(self._sources) else None
 
-    def _open_folder(self):
-        cur = self._current()
-        if cur:
-            p = cur[1] if cur[1].is_dir() else cur[1].parent
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
+    def tag_of(self, s: Src) -> str:
+        if s.at is not None:
+            return tr("Test · frame {n}", n=s.at + 1)
+        return ui.after_colon(tr(s.label))
 
-    # ------------------------------------------------------------ extraction
-
-    def request(self):
-        cur = self._current()
-        if not cur:
+    def set_sources(self, sources, prefer: str | None = None):
+        """sources: Src, or (label, path, linear) as before. The first one is the clip itself."""
+        new = [s if isinstance(s, Src) else Src(*s) for s in sources]
+        new = [s for s in new if s.path.exists()]
+        other = not new or not self._sources or new[0].path != self._sources[0].path
+        cur = prefer or self.combo.currentData()
+        self.pause()
+        self._gen += 1
+        self._sources = new
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        for s in new:
+            self.combo.addItem(tr(s.label), s.label)
+        self.combo.setCurrentIndex(max(0, self.combo.findData(cur)))
+        self.combo.blockSignals(False)
+        self._enable(bool(new))
+        if not new:
+            self.combo.addItem(tr("Input"))  # greyed: what the list will hold
+            self.img, self.count, self.frame = [None, None], 0, 0
+            self.counter.setText("— / —")
+            self.meta.setText("")
+            self.strip.thumbs = [None] * STRIP
+            self.strip.update()
             return
-        if self._proc is not None:
-            self._again = True
+        if other:
+            self.img, self.count, self._fresh = [None, None], 0, True
+            self.strip.thumbs = [None] * STRIP
+            self.zoom, self.pan = 0, QPointF()
+            self.zoom_combo.setCurrentIndex(0)
+        gen = self._gen
+        for s in new:
+            self.media.info(s.path, lambda inf, s=s: self._known(gen, s, inf))
+
+    def _known(self, gen: int, s: Src, inf: Info | None):
+        if gen != self._gen:
             return
-        _, path, linear = cur
-        frac = self.slider.value() / 1000.0
-        pre: list[str] = []
-        if path.is_dir():
-            frames = _frames(path)
-            if not frames:
-                return
-            idx = min(len(frames) - 1, int(frac * len(frames)))
-            src = frames[idx]
-            if linear and src.suffix.lower() == ".exr":
-                pre = ["-apply_trc", "iec61966_2_1"]
-            seek: list[str] = []
-            self.info.setText(tr("Frame {i} of {n}", i=idx + 1, n=len(frames)))
-        else:
-            src = path
-            dur = _duration(path)
-            t = max(0.0, min(dur - 0.1, dur * frac)) if dur > 0 else 0.0
-            seek = ["-ss", f"{t:.3f}"]
-            self.info.setText(f"{t:.2f}s / {dur:.2f}s" if dur else "")
-        args = ["-v", "error", "-y", *seek, *pre, "-i", str(src),
-                "-frames:v", "1", str(self._png)]
-        p = QProcess(self)
-        p.finished.connect(self._done)
-        p.errorOccurred.connect(lambda e: self._fail(tr("ffmpeg is missing. Open the Setup tab and run step 1, Helper tools."))
-                                if e == QProcess.ProcessError.FailedToStart else None)
-        self._proc = p
-        p.start("ffmpeg", args)
+        self._infos[s.path] = inf or Info()
+        if s is self._sources[0]:
+            inf = self._infos[s.path]
+            self.count, self.fps = inf.n, inf.fps
+            if self._fresh:
+                self._fresh = False
+                self.frame = inf.n // 2
+                for i in range(STRIP):
+                    f = min(inf.n - 1, int((i + 0.5) * inf.n / STRIP))
+                    self.media.thumb(s.path, s.linear, f, 84, lambda im, i=i: self._strip_thumb(gen, i, im))
+            self.frame = max(0, min(self.frame, self.count - 1))
+        cur = self.current()
+        if cur is not None and cur.at is not None and self.count:
+            self.frame = min(cur.at, self.count - 1)
+        self._say()
+        self.request()
 
-    def _fail(self, msg):
-        self._proc = None
-        self.view.setText(msg)
+    def _strip_thumb(self, gen: int, i: int, im: QImage):
+        if gen == self._gen:
+            self.strip.thumbs[i] = im
+            self.strip.update()
 
-    def _done(self, code, _status):
-        err = bytes(self._proc.readAllStandardError()).decode(errors="replace").strip() \
-            if self._proc else ""
-        self._proc = None
-        if code == 0 and self._png.exists():
-            img = QImage(str(self._png))
-            if not img.isNull():
-                self._img = img
-                self.view.setToolTip("")
-                cur = self._current()
-                if cur:
-                    self.info.setText(f"{self.info.text()}   {img.width()}×{img.height()}")
-                self._render()
+    def _say(self):
+        self.counter.setText(f"{self.frame + 1} / {self.count}" if self.count else "— / —")
+        inf = self._infos.get(self._sources[0].path) if self._sources else None
+        img = self.img[0]
+        size = (f"{inf.w}×{inf.h}" if inf and inf.w else f"{img.width()}×{img.height()}" if img is not None else "")
+        rate = f"{self.fps:.3f}".rstrip("0").rstrip(".") + " fps" if self.fps else ""
+        self.meta.setText(" · ".join(x for x in (rate, size) if x))
+        self.strip.update()
+
+    def _picked(self, _=0):
+        cur = self.current()
+        self.pause()
+        if cur is not None and cur.at is not None and self.count:
+            self.frame = min(cur.at, self.count - 1)
+            self._say()
+        self.request()
+
+    def set_mode(self, mode: str):
+        if mode not in MODES or not self._sources:
+            return
+        self.pause()
+        self.mode = mode
+        self.modes.set(mode)
+        if mode != "single" and self.combo.currentIndex() == 0 and len(self._sources) > 1:
+            self.combo.blockSignals(True)  # comparing the clip with itself shows nothing
+            self.combo.setCurrentIndex(next((i for i, s in enumerate(self._sources) if s.premult),
+                                            len(self._sources) - 1))
+            self.combo.blockSignals(False)
+            self._picked()
         else:
-            self.view.setText(tr("This frame could not be read."))
-            self.view.setToolTip(err[-300:])
-        if self._again:
-            self._again = False
             self.request()
 
-    # ------------------------------------------------------------ drawing
+    def set_wipe(self, x: float):
+        self.wipe = max(0.0, min(1.0, x))
+        self.canvas.update()
 
-    def _render(self):
-        if self._img is None:
+    def set_zoom(self, z: float):
+        self.zoom = z
+        if not z:
+            self.pan = QPointF()
+        self.zoom_combo.setCurrentIndex(max(0, self.zoom_combo.findData(z)))
+        self.canvas.update()
+
+    def fit(self):
+        self.set_zoom(0)
+
+    def _bg_picked(self, _):
+        key = self.bg_combo.currentData()
+        if key == "color":
+            col = QColorDialog.getColor(self.bg_color, self, tr("Viewer background"))
+            if col.isValid():
+                self.bg_color = col
+        elif key == "image":
+            f, _ = QFileDialog.getOpenFileName(self, tr("Viewer background"), "",
+                                               tr("Images") + " (*.png *.jpg *.jpeg *.bmp *.webp);;"
+                                               + tr("All files") + " (*)")
+            im = QImage(f) if f else QImage()
+            if not im.isNull():
+                self.bg_image = im
+            elif self.bg_image is None:
+                key = "checker"
+                self.bg_combo.setCurrentIndex(0)
+        self.bg = key
+        self.canvas.update()
+
+    # ------------------------------------------------------------ moving in the clip
+
+    def goto(self, i: int):
+        if not self.count:
             return
-        size = self.view.size()
-        img = self._img.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-        if img.hasAlphaChannel():
-            pm = _checker(img.width(), img.height())
-            p = QPainter(pm)
-            p.drawImage(0, 0, img)
-            p.end()
-        else:
-            pm = QPixmap.fromImage(img)
-        self.view.setPixmap(pm)
+        self.pause()
+        i = max(0, min(self.count - 1, i))
+        cur = self.current()
+        if cur is not None and cur.at is not None and i != cur.at:
+            self.combo.blockSignals(True)  # the test result is of one frame only
+            self.combo.setCurrentIndex(0)
+            self.combo.blockSignals(False)
+        self.frame = i
+        self._say()
+        self.request()
 
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self._render()
+    def step(self, d: int):
+        self.goto(self.frame + d)
+
+    def key(self, e) -> bool:
+        """The viewer's keys, for a focused widget that doesn't use them itself. True if it was one."""
+        if e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier or not self._sources:
+            return False
+        fn = {Qt.Key.Key_Space: self.play, Qt.Key.Key_Left: lambda: self.step(-1),
+              Qt.Key.Key_Right: lambda: self.step(1), Qt.Key.Key_Home: lambda: self.goto(0),
+              Qt.Key.Key_End: lambda: self.goto(self.count - 1), Qt.Key.Key_1: lambda: self.set_mode("single"),
+              Qt.Key.Key_2: lambda: self.set_mode("wipe"), Qt.Key.Key_3: lambda: self.set_mode("side"),
+              Qt.Key.Key_F: self.fit,
+              Qt.Key.Key_T: lambda: self.test_btn.isEnabled() and self.test_frame.emit()}.get(e.key())
+        if fn:
+            fn()
+        return bool(fn)
+
+    # ------------------------------------------------------------ one frame
+
+    def _slots(self) -> dict[int, Src]:
+        cur = self.current()
+        if cur is None:
+            return {}
+        return {1: cur} if self.mode == "single" else {0: self._sources[0], 1: cur}
+
+    def request(self):
+        """Read the frame(s) the playhead is on."""
+        if self._play:
+            return
+        slots = self._slots()
+        for slot in (0, 1):
+            if slot in slots:
+                self._grab(slot, slots[slot])
+            else:
+                self.img[slot] = None
+        self.canvas.update()
+
+    def _grab(self, slot: int, s: Src):
+        if self._procs[slot] is not None:
+            self._again[slot] = True
+            return
+        inf = self._infos.get(s.path)
+        if inf is None:
+            return  # asked again when ffprobe answers
+        args = frame_args(s.path, s.linear, inf, 0 if s.at is not None else self.frame)
+        if args is None:
+            self.img[slot], self.msg[slot] = None, tr("This output has no frame here.")
+            return
+        p = QProcess(self)
+        self._procs[slot] = p
+        p.finished.connect(lambda code, _s: self._grabbed(slot, s, p, code))
+        p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._grabbed(slot, s, p, -1))
+        p.start("ffmpeg", ["-v", "error", *args, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
+                           "-compression_level", "1", "-"])
+
+    def _grabbed(self, slot: int, s: Src, p: QProcess, code: int):
+        if self._procs[slot] is not p:
+            return
+        self._procs[slot] = None
+        img = QImage.fromData(bytes(p.readAllStandardOutput())) if code == 0 else QImage()
+        err = bytes(p.readAllStandardError()).decode(errors="replace").strip() if code != -1 else ""
+        p.deleteLater()
+        if img.isNull():
+            self.img[slot] = None
+            self.msg[slot] = (tr("ffmpeg is missing. Open Settings and run step 1, Helper tools.") if code == -1
+                              else tr("This frame could not be read.") + ("\n" + err[-200:] if err else ""))
+        else:
+            self.img[slot] = _for_screen(img, s.premult)
+        self._say()
+        self.canvas.update()
+        if self._again[slot]:
+            self._again[slot] = False
+            self.request()
+
+    # ------------------------------------------------------------ playback
+
+    def play(self):
+        """Start or pause. Each picture comes from one ffmpeg that reads at the clip's own speed (-re).
+        shortcut: in a comparison each side shows its newest frame, so a slow decoder can lag a frame behind;
+        pausing reads both again at the same frame. Sync by frame number if that ever shows."""
+        if self._play:
+            self.pause()
+            self.request()
+            return
+        if not self.count:
+            return
+        if self.frame >= self.count - 1:
+            self.frame = 0
+        for slot, s in self._slots().items():
+            inf, img = self._infos.get(s.path), self.img[slot]
+            if inf is None or s.at is not None or is_still(s.path) or img is None:
+                continue
+            dpr = self.canvas.devicePixelRatioF()
+            h = int(min(img.height(), max(180, self.canvas.frame_rect(self.canvas.areas()[0]).height() * dpr))) // 2 * 2
+            w = round(h * img.width() / img.height()) // 2 * 2
+            if inf.frames is not None:
+                if self.frame >= len(inf.frames):
+                    continue
+                src = ["-f", "concat", "-safe", "0", "-i", str(self._list(slot, inf.frames[self.frame:]))]
+                if s.linear and inf.frames[0].suffix.lower() == ".exr":
+                    src = ["-apply_trc", "iec61966_2_1", *src]
+            else:
+                src = frame_args(s.path, s.linear, inf, self.frame)
+                if src is None:
+                    continue
+            p = QProcess(self)
+            p.readyReadStandardOutput.connect(lambda slot=slot, p=p, w=w, h=h, s=s: self._played(slot, p, w, h, s))
+            p.finished.connect(lambda *_a, slot=slot, p=p: self._play_ended(slot, p))
+            self._play[slot] = p
+            p.start("ffmpeg", ["-v", "error", "-re", *src, "-an", "-vf", f"scale={w}:{h}", "-pix_fmt", "rgba",
+                               "-f", "rawvideo", "-"])
+        if self._play:
+            self._lead, self._first = min(self._play), True
+            self.play_btn.set_icon("pause", 20)
+            self.play_btn.setToolTip(tr("Pause (Space)"))
+
+    def _list(self, slot: int, frames: list[Path]) -> Path:
+        f = Path(tempfile.gettempdir()) / f"ck2-gui-play-{os.getpid()}-{slot}.txt"
+        d = 1 / (self.fps or 24)
+        f.write_text("ffconcat version 1.0\n" + "".join(
+            "file '%s'\nduration %.6f\n" % (p.as_posix().replace("'", "'\\''"), d) for p in frames),
+            encoding="utf-8")
+        if f not in self._lists:
+            self._lists.append(f)
+        return f
+
+    def _played(self, slot: int, p: QProcess, w: int, h: int, s: Src):
+        if self._play.get(slot) is not p:
+            return
+        n = w * h * 4
+        fmt = QImage.Format.Format_RGBA8888_Premultiplied if s.premult else QImage.Format.Format_RGBA8888
+        while p.bytesAvailable() >= n:
+            self.img[slot] = QImage(p.read(n).data(), w, h, w * 4, fmt).copy()
+            if slot == self._lead:
+                if self._first:
+                    self._first = False  # the frame the playhead is already on
+                elif self.frame < self.count - 1:
+                    self.frame += 1
+        self.counter.setText(f"{self.frame + 1} / {self.count}")
+        self.strip.update()
+        self.canvas.update()
+
+    def _play_ended(self, slot: int, p: QProcess):
+        if self._play.get(slot) is p and slot == self._lead:
+            self.pause()
+            self.request()
+
+    def pause(self):
+        if not self._play:
+            return
+        procs, self._play = self._play, {}
+        for p in procs.values():
+            p.kill()
+            p.waitForFinished(1000)
+            p.deleteLater()
+        self.play_btn.set_icon("play", 20)
+        self.play_btn.setToolTip(tr("Play (Space)"))
+
+    @property
+    def playing(self) -> bool:
+        return bool(self._play)
 
     def cleanup(self):
-        try:
-            self._png.unlink()
-        except OSError:
-            pass
+        """Closing the window: no ffmpeg of the viewer stays behind."""
+        self.pause()
+        self._gen += 1
+        for i, p in enumerate(self._procs):
+            if p is not None:
+                self._procs[i] = None
+                p.kill()
+                p.waitForFinished(1000)
+        self.media.stop()
+        for f in self._lists:
+            try:
+                f.unlink()
+            except OSError:
+                pass

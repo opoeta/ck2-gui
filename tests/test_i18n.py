@@ -18,6 +18,9 @@ TAGS = re.compile(r"<[^<>]+>")
 SHOWN = {"setText", "setToolTip", "QLabel", "QPushButton", "QCheckBox", "QRadioButton", "QGroupBox", "addRow",
          "setPlaceholderText", "setWindowTitle", "setTitle", "addTab", "addItem", "setAccessibleName",
          "addButton", "information", "warning", "ask", "setFormat", "set_message"}
+# pt_BR uses the words of Brazilian post-production. These stay English only where a program shows them itself.
+LOOSE = re.compile(r"\b(hints?|key|keyed|keying|frames?|mattes?|logs?|queued)\b", re.I)
+KEPT = {"e.g. I pressed Key clip in Resolve's Fusion page, played the clip, and the viewer stayed at CAPTURING 192/231…"}  # names a button of the Resolve plugin
 
 
 def name_of(call: ast.Call) -> str:
@@ -79,6 +82,12 @@ def check(table: dict, texts, name: str) -> list[str]:
     return bad
 
 
+def loose(table: dict) -> list[str]:
+    """English terms left in pt_BR, outside the {placeholders}."""
+    return [f"pt_BR.json: English term in {t!r}" for t, v in table.items()
+            if t not in KEPT and LOOSE.search(NAMES.sub("", v))]
+
+
 if __name__ == "__main__":
     texts, bad, unwrapped = scan()
     if "--write" in sys.argv:
@@ -89,9 +98,17 @@ if __name__ == "__main__":
     assert files, "ck2/lang/en.json is missing: run with --write"
     for f in files:
         bad += check(json.loads(f.read_text(encoding="utf-8")), texts, f.name)
+    bad += loose(json.loads((LANG / "pt_BR.json").read_text(encoding="utf-8")))
     assert not bad, "\n".join(bad)
     assert not unwrapped, "text not wrapped in tr():\n" + "\n".join(unwrapped)
     # the checks themselves
     assert check({"a {n} <b>x</b>": "{m} x"}, {"a {n} <b>x</b>"}, "t") == [
         "t: other placeholders in 'a {n} <b>x</b>'", "t: other HTML tags in 'a {n} <b>x</b>'"]
+    assert loose({"a": "Abrir o Hint", "b": "Quadros: {frames}"}) == ["pt_BR.json: English term in 'a'"]
+    # the language: "auto" follows the system, falls back to English, and a chosen language wins
+    sys.path.insert(0, str(CK2.parent))
+    from ck2 import i18n
+    assert i18n.pick("auto", "pt_BR") == i18n.pick("auto", "pt-PT") == "pt_BR"
+    assert i18n.pick("auto", "nl_NL") == "en"
+    assert i18n.pick("de", "pt_BR") == "de" and i18n.pick("xx", "pt_BR") == "en"
     print("ok", len(texts), "texts")

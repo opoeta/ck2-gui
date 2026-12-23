@@ -7,7 +7,7 @@
     var STILLS = /\.(exr|png|jpe?g)$/i, MOVIES = /\.(mp4|mov|mkv|avi|mxf|m4v|webm|r3d|braw|crm)$/i;
     var job = null;  // the running one: {layer, started}
 
-    new Folder(dir).create();  // ck2_job.js is put above this code when the panel is installed
+    new Folder(dir).create();  // ck2_texts.json and ck2_job.js are put above this code when the panel is installed
 
     // ------------------------------------------------------------ files
 
@@ -24,16 +24,24 @@
         f.encoding = "UTF-8";
         f.lineFeed = "Unix";  // the text already has the right line ends
         if (!f.open("w") || !f.write(text) || !f.close())
-            throw new Error("After Effects may not write files yet. Turn on Preferences > Scripting & Expressions > " +
-                            "\"Allow Scripts to Write Files and Access Network\", then try again.");
+            throw new Error(T("After Effects may not write files yet. Turn on Preferences > Scripting & Expressions > " +
+                              "\"Allow Scripts to Write Files and Access Network\", then try again."));
     }
 
     function newFolder(parent, name) {
         var n = 1, d;
         name = name.replace(/[^\w\-]+/g, "_");
         do { d = new Folder(parent + "/CorridorKey/" + name + "_" + ("00" + n).slice(-3)); n++; } while (d.exists);
-        if (!d.create()) throw new Error("Can't write in " + parent);
+        if (!d.create()) throw new Error(T("Can't write in {folder}", { folder: parent }));
         return d;
+    }
+
+    // The app's language, as it was when the panel opened. Without the app, or its words: English.
+    var lang = "en";
+    try { lang = ck2Parse(read(home + "/cli.json")).language || "en"; } catch (e) { /* no app yet */ }
+
+    function T(text, values) {
+        return typeof ck2T === "undefined" ? text : ck2T(typeof ck2Texts === "undefined" ? null : ck2Texts, lang, text, values);
     }
 
     // ------------------------------------------------------------ key
@@ -43,16 +51,16 @@
         var layers = comp instanceof CompItem ? comp.selectedLayers : [];
         if (layers.length !== 1 || !(layers[0] instanceof AVLayer) || !(layers[0].source instanceof FootageItem) ||
                 !(layers[0].source.mainSource instanceof FileSource))
-            throw new Error("Select one footage layer (a video or an image sequence) in the timeline.");
+            throw new Error(T("Select one footage layer (a video or an image sequence) in the timeline."));
         return layers[0];
     }
 
     function start() {
         if (typeof ck2Script === "undefined")
-            throw new Error("A part of the plugin is missing: install it again from the CorridorKey app.");
+            throw new Error(T("A part of the plugin is missing: install it again from the CorridorKey app."));
         var layer = selectedLayer(), item = layer.source, src = item.mainSource, file = src.file, fps = item.frameRate;
         var cli = read(home + "/cli.json");
-        if (!cli) throw new Error("CorridorKey not found: open the CorridorKey app once, then try again.");
+        if (!cli) throw new Error(T("CorridorKey not found: open the CorridorKey app once, then try again."));
         cli = ck2Parse(cli).cli;
 
         var args = ["ui", "--host", "After Effects"];
@@ -61,11 +69,12 @@
         } else if (STILLS.test(file.name) && !src.isStill) {
             var inside = file.parent.getFiles(function (f) { return f instanceof File && STILLS.test(f.name); }).length;
             if (inside !== Math.round(item.duration * fps))
-                throw new Error("The folder " + file.parent.fsName + " must contain only this image sequence.");
+                throw new Error(T("The folder {folder} must contain only this image sequence.", { folder: file.parent.fsName }));
             args.push("--input", file.parent.fsName, "--fps", fps);
             if (/\.exr$/i.test(file.name)) args.push("--linear");
         } else {
-            throw new Error("CorridorKey reads mp4, mov, mkv, avi, mxf, r3d, braw and EXR / PNG / JPG sequences, not " + file.displayName);
+            throw new Error(T("CorridorKey reads mp4, mov, mkv, avi, mxf, r3d, braw and EXR / PNG / JPG sequences, not {file}",
+                              { file: file.displayName }));
         }
         if (!layer.timeRemapEnabled && layer.stretch === 100)  // nothing after the end of the layer is needed
             args.push("--frames", Math.max(1, Math.min(Math.round(item.duration * fps),
@@ -100,7 +109,7 @@
                 top.audioEnabled = false;
                 old.enabled = false;
             } catch (e) {
-                throw new Error("The cutout is in the Project panel, but its layer couldn't be made: " + e.message);
+                throw new Error(T("The cutout is in the Project panel, but its layer couldn't be made: {error}", { error: e.message }));
             }
         } finally { app.endUndoGroup(); }
     }
@@ -110,10 +119,12 @@
     var ui = host instanceof Panel ? host : new Window("palette", "CorridorKey", undefined, { resizeable: true });
     ui.orientation = "column";
     ui.alignChildren = ["fill", "top"];
-    var go = ui.add("button", undefined, "Key selected layer");
+    var READY = T("Select a video layer. The key is made in the CorridorKey window.");
+    var go = ui.add("button", undefined, T("Key selected layer"));
     var bar = ui.add("progressbar", undefined, 0, 100);
-    var info = ui.add("statictext", undefined, "Select a green or blue screen layer.", { truncate: "end" });
-    var stop = ui.add("button", undefined, "Cancel");
+    var info = ui.add("statictext", undefined, READY, { multiline: true });
+    info.preferredSize = [240, 48];  // three lines: the texts of some languages are long
+    var stop = ui.add("button", undefined, T("Cancel"));
     stop.enabled = false;
 
     function idle(text) {
@@ -126,7 +137,7 @@
 
     function guard(fn) {
         return function () {
-            try { fn(); } catch (e) { idle("Stopped."); alert(e.message, "CorridorKey"); }
+            try { fn(); } catch (e) { idle(READY); alert(e.message, "CorridorKey"); }
         };
     }
 
@@ -134,26 +145,26 @@
         start();
         go.enabled = false;
         stop.enabled = true;
-        info.text = "Starting CorridorKey";
+        info.text = T("Starting CorridorKey");
         app.scheduleTask("$.global.ck2Poll()", 700, false);
     });
-    stop.onClick = guard(function () { write(dir + "/cancel.txt", "cancel"); info.text = "Cancelling"; });
+    stop.onClick = guard(function () { write(dir + "/cancel.txt", "cancel"); info.text = T("Cancelling"); });
 
     $.global.ck2Poll = guard(function () {
         if (!job) return;
         var events = read(dir + "/events.jsonl"), s = ck2State(events, read(dir + "/exit.txt"));
         if (!s.ended) {
             if (!events && new Date().getTime() - job.started > 60000)
-                throw new Error("CorridorKey didn't start. Open the CorridorKey app once, then try again.");
+                throw new Error(T("CorridorKey didn't start. Open the CorridorKey app once, then try again."));
             if (s.total) bar.value = 100 * s.done / s.total;
-            info.text = s.text;
+            info.text = T(s.text);
             app.scheduleTask("$.global.ck2Poll()", 700, false);
             return;
         }
-        if (s.error === "cancelled") return idle("Cancelled.");
+        if (s.error === "cancelled") return idle(T("Cancelled."));
         if (s.error) throw new Error(s.error);
         place(s.outputs.cutout);
-        idle("Done.");
+        idle(T("Done: the keyed layer is above. The original was hidden."));
     });
 
     ui.onResizing = ui.onResize = function () { this.layout.resize(); };

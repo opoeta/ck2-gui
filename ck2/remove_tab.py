@@ -8,15 +8,14 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QMessageBox,
-                               QPushButton)
+from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QMessageBox, QPushButton
 
-from . import removal
+from . import removal, ui
 from .i18n import N_, tr
 from .jobs import Job
 from .kit_installer import KitInstaller
 from .procs import ask
-from .roto_tab import RotoTab, _slider
+from .roto_tab import RotoTab
 
 def _discard(part: Path):
     if part.is_dir():
@@ -38,21 +37,20 @@ class RemoveTab(RotoTab):
     _stopped_by_user = False
 
     def _build_hint_ui(self, pl):
-        g = QGroupBox(tr("4 · Remove"))
-        f = QFormLayout(g)
-        self.grow, w = _slider(0, 60, int(self.s.get("remove/grow", 8)))
+        f = ui.step(pl, tr("4 · Remove"))
+        self.grow = w = ui.Slider(0, 60, int(self.s.get("remove/grow", 8)), 8, suffix=" px")
         self.grow.setToolTip(tr("Remove a little more than the tracked mask. Increase it if an outline "
                                 "or shadow of the object is still visible."))
         self.grow.setAccessibleName(tr("Grow"))
-        f.addRow(tr("Grow:"), w)
-        self.method = QComboBox()
+        f.addRow(ui.label(tr("Grow:"), 84), w)
+        self.method = ui.Combo()
         self._narrow(self.method)
         self.method.addItem(tr("ProPainter – reuses other frames"), "propainter")
         self.method.addItem(tr("MiniMax-Remover – generates new background"), "minimax")
         self.method.setCurrentIndex(max(0, self.method.findData(self.s.get("remove/method", "propainter"))))
         self.method.currentIndexChanged.connect(lambda _: self._update_enabled())
-        f.addRow(tr("Method:"), self.method)
-        self.lines = QComboBox()
+        f.addRow(ui.label(tr("Method:"), 84), self.method)
+        self.lines = ui.Combo()
         self._narrow(self.lines)
         # Measured with 40 frames of 1080p: 480 peaked at 7 GB, 720 filled a 16 GB card, 1080 didn't fit.
         for n, text in ((480, tr("480p (needs 8 GB GPU memory)")), (720, tr("720p (needs 16 GB)")),
@@ -61,22 +59,19 @@ class RemoveTab(RotoTab):
         self.lines.setCurrentIndex(max(0, self.lines.findData(self.s.get("remove/lines", 480))))
         self.lines.setToolTip(tr("Resolution of the removed area. The rest of the picture keeps the full "
                                  "resolution of the clip."))
-        f.addRow(tr("Resolution:"), self.lines)
+        f.addRow(ui.label(tr("Resolution:"), 84), self.lines)
         self.to_queue = QCheckBox(tr("Add the clean clip to the Key queue"))
         self.to_queue.setChecked(self.s.get("remove/to_queue", True))
+        ui.Wrap(self.to_queue)
         f.addRow(self.to_queue)
-        self.credit = QLabel()
-        self.credit.setWordWrap(True)
-        self.credit.setStyleSheet("color:#9a9a9a")
+        self.credit = ui.muted(note=True)
         f.addRow(self.credit)
         self.kit = KitInstaller(self.method.currentData(), self, self._update_enabled)
         f.addRow(self.kit)
-        pl.addWidget(g)
         self.apply_btn = QPushButton(tr("Remove from the whole clip"))
-        self.apply_btn.setObjectName("primary")
+        self.apply_btn.setIcon(ui.icon("remove", ui.C["onacc"], on=ui.C["onacc"]))
         self.apply_btn.clicked.connect(self.remove)
         self.apply_status = QLabel("")
-        self.apply_status.setWordWrap(True)
 
     # ------------------------------------------------------------ what differs from Hint
 

@@ -40,8 +40,12 @@ class LogView(QPlainTextEdit):
     """Read-only log. Text after a carriage return replaces the current line,
     so tqdm / pip / git progress bars update in place instead of spamming."""
 
+    last = Signal(str)  # the newest line that isn't empty, for the bar at the bottom of the window
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.marked: set[str] = set()  # advice lines, shown in the warning colour
+        self.last_line = ""
         self.setReadOnly(True)
         self.setAccessibleName(tr("Log"))
         self.setMaximumBlockCount(5000)
@@ -98,8 +102,14 @@ class LogView(QPlainTextEdit):
                 self._cur = ""
         sb = self.verticalScrollBar()
         sb.setValue(sb.maximum())
+        shown = self._cur.strip() or next((x.strip() for x in reversed(parts) if x.strip()), "")
+        if shown and shown != self.last_line:
+            self.last_line = shown.rsplit("\r", 1)[-1]
+            self.last.emit(self.last_line)
 
-    def line(self, text: str):
+    def line(self, text: str, advice: bool = False):
+        if advice:
+            self.marked.add(text)
         if self._cur:
             self.feed("\n")
         self.feed(text + "\n")

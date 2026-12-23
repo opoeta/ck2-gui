@@ -1,4 +1,4 @@
-"""Main window: Setup + Key tabs, dark theme, live GPU readout."""
+"""Main window: rail of screens on the left, the screen, and a bar with the log, the engine and the GPU."""
 from __future__ import annotations
 
 import json
@@ -6,13 +6,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, Qt, QTimer, QTranslator
-from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, QRectF, QSize, Qt, QTimer, QTranslator
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QLabel, QMainWindow, QPushButton, QTabWidget,
+    QAbstractButton, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+    QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from . import i18n
+from . import i18n, ui
 from .i18n import tr
 from .key_tab import KeyTab
 from .procs import ask
@@ -25,58 +26,46 @@ from .plat import APP_ROOT, BACKEND, GPU, IS_MAC, fix_path, mac_hardware
 from .setup_tab import SetupTab
 from .train_tab import TrainTab
 
-ACCENT = "#46b46e"
+apply_dark_theme = ui.apply_theme  # the name the test scripts know
 
 
-def apply_dark_theme(app: QApplication):
-    app.setStyle("Fusion")
-    p = QPalette()
-    base, window, text = QColor("#1e1e1e"), QColor("#2a2a2a"), QColor("#e6e6e6")
-    for role, col in (
-        (QPalette.ColorRole.Window, window), (QPalette.ColorRole.WindowText, text),
-        (QPalette.ColorRole.Base, base), (QPalette.ColorRole.AlternateBase, window),
-        (QPalette.ColorRole.Text, text), (QPalette.ColorRole.Button, QColor("#353535")),
-        (QPalette.ColorRole.ButtonText, text), (QPalette.ColorRole.ToolTipBase, base),
-        (QPalette.ColorRole.ToolTipText, text), (QPalette.ColorRole.Highlight, QColor(ACCENT)),
-        (QPalette.ColorRole.HighlightedText, QColor("#101010")),
-        (QPalette.ColorRole.Link, QColor("#7fd0a0")),
-        (QPalette.ColorRole.PlaceholderText, QColor("#9a9a9a")),
-    ):
-        p.setColor(role, col)
-    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
-                 QPalette.ColorRole.WindowText):
-        p.setColor(QPalette.ColorGroup.Disabled, role, QColor("#6a6a6a"))
-    app.setPalette(p)
-    app.setStyleSheet(f"""
-        QGroupBox {{ border:1px solid #3a3a3a; border-radius:5px; margin-top:14px;
-                     padding:8px 6px 6px 6px; }}
-        QGroupBox::title {{ subcontrol-origin: margin; left:8px; padding:0 4px;
-                            color:#bdbdbd; font-weight:600; }}
-        QPushButton {{ padding:5px 10px; }}
-        QPushButton#primary {{ background:{ACCENT}; color:#0e0e0e; font-weight:700;
-                               border-radius:4px; padding:6px 14px; }}
-        QPushButton#primary:disabled {{ background:#3c4a40; color:#777; }}
-        QPushButton#primary:focus {{ border:2px solid #0e0e0e; padding:4px 12px; }}
-        QProgressBar {{ border:1px solid #3a3a3a; border-radius:4px; text-align:center;
-                        height:20px; background:#141414; color:#e6e6e6; }}
-        QProgressBar::chunk {{ background:#2b7245; border-radius:3px; }}
-        QListWidget:focus, QPlainTextEdit:focus, QGraphicsView:focus {{ border:1px solid {ACCENT}; }}
-        QCheckBox, QRadioButton {{ border:1px solid transparent; border-radius:3px; padding:1px; }}
-        QCheckBox:focus, QRadioButton:focus {{ border:1px solid {ACCENT}; }}
-        QCheckBox::indicator:unchecked, QRadioButton::indicator:unchecked {{
-            border:1px solid #8c8c8c; background:#1e1e1e; width:12px; height:12px; }}
-        QRadioButton::indicator:unchecked {{ border-radius:7px; }}
-        QToolButton:checked {{ background:{ACCENT}; color:#0e0e0e; border:1px solid {ACCENT};
-                               border-radius:3px; }}
-        QTabBar::tab {{ background:#333333; color:#bdbdbd; border:1px solid #1e1e1e; border-bottom:none;
-                        padding:5px 12px; margin-right:1px; border-top-left-radius:3px;
-                        border-top-right-radius:3px; }}
-        QTabBar::tab:selected {{ background:#2a2a2a; color:#ffffff; border-top:2px solid {ACCENT}; }}
-        QTabBar::tab:selected:focus {{ border:1px solid #e6e6e6; border-top:2px solid {ACCENT};
-                                       border-bottom:none; }}
-        QListWidget {{ font-size:10.5pt; }}
-        QListWidget::item {{ padding:4px 2px; }}
-    """)
+class RailButton(QAbstractButton):
+    """One screen of the rail: icon only, its name and shortcut in the tooltip. The active one has a
+    lighter square and a bar at the window's edge, so it isn't told by colour alone."""
+
+    def __init__(self, icon: str, name: str, tip: str, parent=None):
+        super().__init__(parent)
+        self._icon = icon
+        self.setFixedSize(52, 44)
+        self.setToolTip(tip)
+        self.setAccessibleName(name)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def enterEvent(self, e):
+        self.update()
+
+    def leaveEvent(self, e):
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(6, 2, 40, 40)
+        on = self.isChecked()
+        if on or self.underMouse():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(ui.C["bg3"] if on else ui.C["bg2"]))
+            p.drawRoundedRect(box, 6, 6)
+        if on:
+            p.setBrush(QColor(ui.C["acc"]))
+            p.drawRoundedRect(QRectF(0, 10, 2, 24), 1, 1)
+        col = "#FFFFFF" if on else ui.C["t1"] if self.underMouse() else ui.C["t2"]
+        p.drawPixmap(QRectF(16, 12, 20, 20).toRect(), ui.pixmap(self._icon, col, 60))
+        if self.hasFocus():
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(ui.C["acc"]), 2))
+            p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 5, 5)
 
 
 class GpuMonitor(QLabel):
@@ -84,7 +73,7 @@ class GpuMonitor(QLabel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("color:#9a9a9a; padding:0 6px")
+        self.setObjectName("muted")
         self._p: QProcess | None = None
         self._t = QTimer(self, interval=3000)
         self._t.timeout.connect(self._poll)
@@ -114,6 +103,7 @@ class GpuMonitor(QLabel):
             return
         name, used, total, util, temp = [x.strip() for x in out.splitlines()[0].split(",")]
         name = name.replace("NVIDIA GeForce ", "")
+        temp = temp.split(".")[0]  # some drivers give decimals
         self.setText(tr("{name}  ·  GPU memory {used}/{total} GB  ·  {load}%  ·  {temp}°C", name=name,
                         used=f"{int(used) / 1024:.1f}", total=f"{int(total) / 1024:.1f}", load=util,
                         temp=temp))
@@ -123,11 +113,12 @@ class MainWindow(QMainWindow):
     def __init__(self, initial_paths: list[Path], host: dict | None = None):
         super().__init__()
         from . import __version__
-        self.setWindowTitle(f"CorridorKey 2.0  ·  {__version__}")
+        self.setWindowTitle(f"CorridorKey 2.0  ·  {host['name'] if host else __version__}")
         icon = APP_ROOT / "ck2-gui.svg"
         if icon.exists():
             self.setWindowIcon(QIcon(str(icon)))
-        self.resize(1500, 920)
+        self.resize(1600, 900)
+        self.setMinimumSize(1100, 620)
         self.s = AppSettings()
 
         self.tabs = QTabWidget()
@@ -138,38 +129,115 @@ class MainWindow(QMainWindow):
         self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
         self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
         self.train = TrainTab(self.s, self.key)            # TuNet: learns a look from example frames
-        self.tabs.addTab(self.key, tr("Key"))
-        self.tabs.addTab(self.hint, tr("Hint"))
-        self.tabs.addTab(self.roto, tr("Roto"))
-        self.tabs.addTab(self.remove, tr("Remove"))
-        self.tabs.addTab(self.train, tr("Train"))
-        self.tabs.addTab(self.setup, tr("Setup"))
+        nat = QKeySequence.SequenceFormat.NativeText
+        rail = QFrame()
+        rail.setObjectName("railbox")
+        rail.setFixedWidth(52)
+        rl = QVBoxLayout(rail)
+        rl.setContentsMargins(0, 8, 0, 8)
+        rl.setSpacing(0)
+        self.rail = QButtonGroup(self)
+        for i, (tab, icon, name) in enumerate((
+                (self.key, "key", tr("Key")), (self.hint, "hint", tr("Hint")), (self.roto, "roto", tr("Roto")),
+                (self.remove, "remove", tr("Remove")), (self.train, "train", tr("Train")),
+                (self.setup, "setup", tr("Settings")))):
+            self.tabs.addTab(tab, name)
+            keys = QKeySequence(f"Ctrl+{i + 1}")
+            b = RailButton(icon, name, f"{name} ({keys.toString(nat)})")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
+            QShortcut(keys, self).activated.connect(lambda i=i: self.tabs.setCurrentIndex(i))
+            self.rail.addButton(b, i)
+            rl.addWidget(b)
+        rl.addStretch()
+        bug = RailButton("bug", tr("Report a bug"), tr("Report a bug") + "\n" + tr(
+            "Collects your logs and opens a GitHub issue (you check it before sending)"))
+        bug.clicked.connect(self.report_bug)
+        rl.addWidget(bug)
+        self.tabs.tabBar().hide()
+        self.tabs.setDocumentMode(True)
         for t in (self.hint, self.roto, self.remove):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
             self.train.run_started.connect(t.release)
             t.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.others_working = self._busy_sam
+        self.setup.can_restart = lambda: not (self.key.busy or self.setup.busy or self._busy_sam())
         self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
         self.hint.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.roto.refresh_clips)
-        self.setCentralWidget(self.tabs)
-        bug = QPushButton(tr("Report a bug"))
-        bug.setToolTip(tr("Collects your logs and opens a GitHub issue (you check it before sending)"))
-        bug.clicked.connect(self.report_bug)
-        self.tabs.setCornerWidget(bug, Qt.Corner.TopRightCorner)
 
         self.setup.engine_changed.connect(self.key.refresh_engine)
         self.key.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
+        self.key.request_hint.connect(self._hint_for)
         self.tabs.currentChanged.connect(self._tab_changed)
 
-        sb = self.statusBar()
-        self.engine_lbl = QLabel()
-        sb.addWidget(self.engine_lbl, 1)
-        sb.addPermanentWidget(GpuMonitor(self))
+        # ---- the bar at the bottom: log (closed: its last line), engine, GPU
+        bar = QFrame()
+        bar.setObjectName("sbar")
+        bar.setFixedHeight(26)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(4, 0, 10, 0)
+        bl.setSpacing(12)
+        self.log_btn = QPushButton(tr("Log"))
+        self.log_btn.setObjectName("logt")
+        self.log_btn.setCheckable(True)
+        self.log_btn.setToolTip(tr("Show or hide the log") + f" ({QKeySequence('Ctrl+L').toString(nat)})")
+        self.log_btn.toggled.connect(self.set_log)
+        QShortcut(QKeySequence("Ctrl+L"), self).activated.connect(self.log_btn.toggle)
+        self.last_lbl = ui.Elided()
+        self.last_lbl.setObjectName("muted")
+        self.last_lbl.setFont(ui.mono(11))
+        self.engine_ic = QLabel()
+        self.engine_ic.setFixedSize(14, 14)
+        self.engine_ic.setScaledContents(True)
+        self.engine_lbl = ui.Elided(mode=Qt.TextElideMode.ElideMiddle)
+        self.engine_lbl.setObjectName("muted")
+        self.engine_lbl.natural = True  # its own width; the last log line gives way first
+        self.engine_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        gpu = GpuMonitor(self)
+        bl.addWidget(self.log_btn)
+        bl.addWidget(self.last_lbl, 1)
+        bl.addWidget(ui.line(vertical=True))
+        eng = QHBoxLayout()
+        eng.setSpacing(5)
+        eng.addWidget(self.engine_ic)
+        eng.addWidget(self.engine_lbl)
+        bl.addLayout(eng)
+        bl.addWidget(ui.line(vertical=True))
+        bl.addWidget(gpu)
+        for t in self._screens():
+            t.log.last.connect(lambda line, t=t: self.tabs.currentWidget() is t and self.last_lbl.setText(line))
+            t.log_panel.closed.connect(lambda: self.log_btn.setChecked(False))
+        self.key.log_wanted.connect(lambda: self.log_btn.setChecked(True))
+        self.set_log(False)
+
+        page = QVBoxLayout()
+        page.setSpacing(0)
+        page.addWidget(self.tabs, 1)
+        page.addWidget(ui.line())
+        page.addWidget(bar)
+        central = QWidget()
+        central.setObjectName("page")
+        cl = QHBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(rail)
+        cl.addWidget(ui.line(vertical=True))
+        cl.addLayout(page, 1)
+        self.setCentralWidget(central)
+        QShortcut(QKeySequence("Ctrl+O"), self).activated.connect(lambda: self._to_key(self.key._add_files))
+        QShortcut(QKeySequence("Ctrl+Shift+O"), self).activated.connect(lambda: self._to_key(self.key._add_folder))
+        for keys in ("Ctrl+Return", "Ctrl+Enter"):
+            QShortcut(QKeySequence(keys), self).activated.connect(
+                lambda: self.tabs.currentWidget() is self.key and self.key.start_btn.isEnabled()
+                and self.key.start())
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self).activated.connect(
+            lambda: self.tabs.currentWidget() is self.key and self.key.stop_btn.isEnabled() and self.key.stop())
         self._update_engine_lbl()
         self.setup.engine_changed.connect(self._update_engine_lbl)
         self.setup.checked.connect(self._update_engine_lbl)
+        self._tab_changed(0)
 
         if self.s.problem():
             self.tabs.setCurrentWidget(self.setup)  # triggers check_all via _tab_changed
@@ -185,23 +253,55 @@ class MainWindow(QMainWindow):
                 "remove": self.remove.log.toPlainText(), "train": self.train.log.toPlainText()}
         BugReportDialog(self.s, logs, self).exec()
 
+    def _screens(self):
+        return self.key, self.hint, self.roto, self.remove, self.train, self.setup
+
+    def set_log(self, on: bool):
+        """One switch for every screen: the log of the screen in view opens at its bottom."""
+        pm = QPixmap(96, 48)  # chevron and log icon, as one icon of the button
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.drawPixmap(0, 6, 36, 36, ui.pixmap("down" if on else "chev", ui.C["t2"], 36))
+        p.drawPixmap(48, 0, 48, 48, ui.pixmap("log", ui.C["t2"], 48))
+        p.end()
+        pm.setDevicePixelRatio(3)
+        self.log_btn.setIcon(QIcon(pm))
+        self.log_btn.setIconSize(QSize(32, 16))
+        for t in self._screens():
+            t.log_panel.setVisible(on)
+
+    def _to_key(self, fn):
+        self.tabs.setCurrentWidget(self.key)
+        fn()
+
+    def _hint_for(self, job):
+        """From the inspector's link: the Hint screen with that clip."""
+        self.tabs.setCurrentWidget(self.hint)
+        i = self.hint.clip_combo.findData(self.key.jobs.index(job)) if job in self.key.jobs else -1
+        if i >= 0:
+            self.hint.clip_combo.setCurrentIndex(i)
+
     def _update_engine_lbl(self):
         prob = self.s.problem()
         kind = "MLX" if BACKEND == "mlx" else tr("Apple GPU") if BACKEND == "mps" else tr(GPUS[GPU][0])
         if prob:
             text = tr("Engine: not ready. {problem}", problem=prob)
         elif self.setup.needed:
-            text = tr("Setup step to run: {step}  ·  {gpu}  ·  {folder}", step=self.setup.needed, gpu=kind,
+            text = tr("Install step to run: {step}  ·  {gpu}  ·  {folder}", step=self.setup.needed, gpu=kind,
                       folder=self.s.engine_dir)
         else:
             text = tr("Engine: ready  ·  {gpu}  ·  {folder}", gpu=kind, folder=self.s.engine_dir)
         self.engine_lbl.setText(text)
+        bad = bool(prob or self.setup.needed)  # icon and words: not colour alone
+        self.engine_ic.setPixmap(ui.pixmap("warn" if bad else "ok", ui.C["warn" if bad else "ok"], 42))
 
     def _busy_sam(self) -> str:
         return next((t.name for t in (self.hint, self.roto, self.remove) if t.worker.working()),
                     "Train" if self.train.busy else "")
 
-    def _tab_changed(self, _):
+    def _tab_changed(self, i):
+        self.rail.button(i).setChecked(True)
+        self.last_lbl.setText(self.tabs.currentWidget().log.last_line)
         if self.tabs.currentWidget() is self.setup and not self.setup.busy:
             self.setup.refresh_fast()
             self.setup.check_all()  # slower import checks run in the background
@@ -227,7 +327,7 @@ class MainWindow(QMainWindow):
             self.setup.runner.wait(3000)
         self.key.stop_raw(8000)
         self.key.save_settings()
-        self.key.preview.cleanup()
+        self.key.shutdown()
         self.hint.shutdown()
         self.roto.shutdown()
         self.remove.shutdown()
@@ -254,7 +354,7 @@ def _log_crashes():
 def load_language(app: QApplication, s: AppSettings):
     """Before any window exists. Qt's own translator covers OK / Cancel and text-field menus."""
     choice = s.get("language", "auto")
-    i18n.load(i18n.match(QLocale.system().name()) if choice == "auto" else choice)
+    i18n.load(i18n.pick(choice, QLocale.system().name()))
     qt = QTranslator(app)
     if qt.load(f"qtbase_{i18n.current}", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         app.installTranslator(qt)
@@ -263,12 +363,12 @@ def load_language(app: QApplication, s: AppSettings):
 def main() -> int:
     fix_path()
     _log_crashes()
-    cli.announce()
     QApplication.setApplicationName("ck2-gui")
     QApplication.setDesktopFileName("ck2-gui")
     app = QApplication(sys.argv)
-    apply_dark_theme(app)
+    ui.apply_theme(app)
     load_language(app, AppSettings())
+    cli.announce(i18n.current)  # the plugins speak the app's language
     args, host = sys.argv[1:], None
     if args[:1] == ["--host"]:  # opened by a plugin, see cli.ui
         host, args = json.loads(args[1]), args[2:]

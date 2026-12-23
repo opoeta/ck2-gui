@@ -22,6 +22,11 @@ def match(locale: str) -> str:
     return next((c for c in LANGUAGES if c.split("_")[0] == base), "en")
 
 
+def pick(choice: str, system: str) -> str:
+    """The saved choice: "auto" follows the system's locale, a language's code wins over it."""
+    return match(system) if choice == "auto" else choice if choice in LANGUAGES else "en"
+
+
 def load(code: str):
     global current
     current = code if code in LANGUAGES else "en"

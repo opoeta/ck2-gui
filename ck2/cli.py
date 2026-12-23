@@ -96,7 +96,7 @@ def _engine():
     if BACKEND == "mlx":
         why = "the command line needs the official engine: Setup → Mac engine"
     if why:
-        raise Failed(f"CorridorKey isn't ready: {why.rstrip('.')}. Open the app's Setup tab.")
+        raise Failed(f"CorridorKey isn't ready: {why.rstrip('.')}. Open the app's Settings.")
     return s
 
 
@@ -198,7 +198,7 @@ def remove(a, run):
     from . import removal
     s = _engine()
     if not removal.installed(s.engine_dir, a.method):
-        raise Failed(f"{removal.KITS[a.method]['name']} isn't installed: open the app's Remove tab")
+        raise Failed(f"{removal.KITS[a.method]['name']} isn't installed: open the app's Remove screen")
     kind = "frames" if a.input.is_dir() else "video"
     out = a.output.resolve()
     if out.exists():
@@ -229,7 +229,7 @@ def _tunet(a):
     from . import tunet_jobs as T
     s = _engine()
     if not T.installed(s.engine_dir):
-        raise Failed("TuNet isn't installed: open the app's Train tab")
+        raise Failed("TuNet isn't installed: open the app's Train screen")
     return s.engine_dir, T
 
 
@@ -391,8 +391,9 @@ def main(argv: list[str]) -> int:
         return 1
 
 
-def announce():
-    """Tell plugins and other programs how to start this command line."""
+def announce(language: str = ""):
+    """Tell plugins and other programs how to start this command line, and the app's language.
+    The command line has none of its own: without `language` the app's last one stays."""
     if tools.FROZEN:
         appimage = os.environ.get("APPIMAGE")  # its unpacked folder is gone after closing the app
         argv = [appimage, "--cli"] if appimage else \
@@ -402,6 +403,12 @@ def announce():
     f = Path.home() / ".ck2-gui" / "cli.json"
     try:
         f.parent.mkdir(exist_ok=True)
-        f.write_text(json.dumps({"cli": argv, "contract": CONTRACT, "version": __version__}), encoding="utf-8")
+        if not language:
+            try:
+                language = json.loads(f.read_text(encoding="utf-8")).get("language", "")
+            except (OSError, ValueError, AttributeError):
+                pass
+        f.write_text(json.dumps({"cli": argv, "contract": CONTRACT, "version": __version__,
+                                 "language": language or "en"}), encoding="utf-8")
     except OSError:
         pass  # only the plugins need it

@@ -115,6 +115,14 @@ def where(host: str) -> list[Path]:
     return [base / "Scripts" / "Edit" / "CorridorKey.py"]
 
 
+def _texts_js(src: Path) -> bytes:
+    """The plugins' words (shared/ck2_texts.json) for the two that run JavaScript. Only ASCII: After Effects
+    reads a script without a byte order mark in the system's own encoding."""
+    words = json.loads((src / "shared/ck2_texts.json").read_text(encoding="utf-8"))
+    return (f"var ck2Texts = {json.dumps(words, sort_keys=True)};\n"
+            'if (typeof module !== "undefined") module.exports = ck2Texts;\n').encode("ascii")
+
+
 def _ccx(src: Path) -> bytes:
     """Adobe's plugin installer format: a plain, unsigned ZIP. Same input, same bytes."""
     buf = io.BytesIO()
@@ -122,12 +130,14 @@ def _ccx(src: Path) -> bytes:
         for f in (src / "premiere/manifest.json", src / "premiere/index.html", src / "premiere/main.js",
                   src / "shared/ck2_job.js"):
             z.writestr(zipfile.ZipInfo(f.name), f.read_bytes())
+        z.writestr(zipfile.ZipInfo("ck2_texts.js"), _texts_js(src))
     return buf.getvalue()
 
 
 def _panel(src: Path) -> bytes:
     """The After Effects panel as one file, so that it also works when it's copied by hand."""
-    return (src / "shared/ck2_job.js").read_bytes() + b"\n" + (src / "aftereffects/CorridorKey.jsx").read_bytes()
+    return b"\n".join((_texts_js(src), (src / "shared/ck2_job.js").read_bytes(),
+                       (src / "aftereffects/CorridorKey.jsx").read_bytes()))
 
 
 def export(folder: Path) -> list[Path]:
@@ -157,16 +167,16 @@ def add_to_premiere() -> bool:
 def _files(host: str) -> dict[Path, bytes]:
     """Everything the plugin consists of: {destination: content}."""
     src, app = tools.resource_root() / "plugins", _app_dir(host)
-    client = src / "shared" / "ck2_client.py"
+    client, texts = src / "shared" / "ck2_client.py", src / "shared" / "ck2_texts.json"  # the client reads the texts
     to = where(host)
     if host == "nuke":
-        return {to[0] / f.name: f.read_bytes() for f in (src / "nuke/ck2_nuke.py", src / "nuke/menu.py", client)}
+        return {to[0] / f.name: f.read_bytes() for f in (src / "nuke/ck2_nuke.py", src / "nuke/menu.py", client, texts)}
     if host == "premiere":
         return {to[0]: _ccx(src), app / "run.command": (src / "premiere/run.command").read_bytes().replace(b"\r\n", b"\n")}
     if host == "aftereffects":
         return {t: _panel(src) for t in to}
     script = (src / host / to[0].name).read_bytes()
-    out = {app / client.name: client.read_bytes()}
+    out = {app / f.name: f.read_bytes() for f in (client, texts)}
     if host == "resolve":
         out[app / "ck2_resolve.py"] = (src / "shared/ck2_resolve.py").read_bytes()
     if host == "flame":

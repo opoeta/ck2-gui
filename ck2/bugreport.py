@@ -162,7 +162,8 @@ class BugReportDialog(QDialog):
         self.part = QComboBox()
         self.part.addItem(tr("This app (CorridorKey 2.0)"), tools.APP_REPO)
         for p in dcc_plugins.cached_catalog()[0]:
-            self.part.addItem(p["manifest"].get("name", p["repo"]), p["repo"])
+            name = p["manifest"].get("name", p["repo"])
+            self.part.addItem(tr(name), p["repo"])
         form.addRow(tr("Problem is in:"), self.part)
         lay.addLayout(form)
         lay.addWidget(QLabel(tr("What happened, and what did you expect?")))

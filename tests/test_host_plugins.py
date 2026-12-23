@@ -3,6 +3,7 @@ against a stand-in for the app. Run: python tests/test_host_plugins.py"""
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,48 @@ def fails(kind, *a, **k):
 
 def tree(root):
     return {str(f.relative_to(root)): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+
+
+def test_texts():
+    """Every text the plugins show is in ck2_texts.json in every language of the app, with the same {names}."""
+    words = json.loads((ROOT / "plugins/shared/ck2_texts.json").read_text(encoding="utf-8"))
+    assert set(words) == {f.stem for f in (ROOT / "ck2/lang").glob("*.json")} - {"en"}, sorted(words)
+    shown = ["Key the clip in the CorridorKey window, then send it back", "Resolve is reading the clip"]  # progress lines
+    for f in (ROOT / "plugins").rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("t", "Failed") \
+                    and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                shown.append(node.args[0].value)
+    for f in list((ROOT / "plugins").rglob("*.js")) + list((ROOT / "plugins").rglob("*.jsx")):
+        for m in re.finditer(r'\bT\(((?:\s*"(?:[^"\\]|\\.)*"\s*\+?)+)', f.read_text(encoding="utf-8")):
+            shown.append("".join(json.loads(part) for part in re.findall(r'"(?:[^"\\]|\\.)*"', m[1])))
+    names = re.compile(r"\{(\w+)\}")
+    assert len(set(shown)) > 60, len(set(shown))
+    for lang, table in words.items():
+        for text in set(shown):
+            assert table.get(text) and sorted(names.findall(text)) == sorted(names.findall(table[text])), (lang, text)
+    assert b"\\u00e9" in hp._texts_js(ROOT / "plugins") and hp._texts_js(ROOT / "plugins").isascii()  # ExtendScript
+
+
+def test_language(td):
+    """The plugins speak the app's language (cli.json), and English without it."""
+    home = td / "lang"
+    (home / ".ck2-gui").mkdir(parents=True)
+    old = dict(os.environ)
+    os.environ.update(HOME=str(home), USERPROFILE=str(home))
+    try:
+        for language, want in (("pt_BR", "Cancelar"), ("xx", "Cancel"), (None, "Cancel")):
+            (home / ".ck2-gui/cli.json").write_text(json.dumps({"cli": [], "language": language}) if language else "{")
+            ck2_client._texts = None
+            assert ck2_client.t("Cancel") == want, (language, ck2_client.t("Cancel"))
+        (home / ".ck2-gui/cli.json").write_text(json.dumps({"language": "de"}))
+        ck2_client._texts = None
+        assert ck2_client.t("CorridorKey: key {name}", name="Read1") == "CorridorKey: Read1 keyen"
+        assert ck2_client.t("not a known text {x}") == "not a known text {x}"
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+        ck2_client._texts = None
 
 
 def test_client(fake):
@@ -88,6 +131,10 @@ def test_job_script(td, fake):
     assert go("error")["error"] == "no engine"
     assert "code 7" in go("crash")["error"]
     assert go("long", cancel=True)["error"] == "cancelled"
+    title = (f"const j=require({js});console.log(j.script(true,['x'],['ui'],'Olá & 100% \"é\"').split('\\r\\n')[5]+'|'+"
+             "j.t({pt:{'a {n}':'b {n} {n}'}},'pt','a {n}',{n:2})+'|'+j.t(null,'pt','a {n}',{n:2}))")
+    r = subprocess.run([node, "-e", title], capture_output=True, check=True, encoding="utf-8")
+    assert r.stdout.strip() == "title Olá   100   é |b 2 2|a 2", r.stdout
     # without JSON, like ExtendScript: reads JSON, never runs code
     code = (f"const src=require('fs').readFileSync({js},'utf8');const f=new Function('JSON','module',src+"
             "';return ck2Parse');const p=f(undefined,undefined);"
@@ -291,6 +338,8 @@ with tempfile.TemporaryDirectory() as td:
     td = Path(td).resolve()
     (td / "fake.py").write_text(FAKE, encoding="utf-8")
     fake = [sys.executable, str(td / "fake.py")]
+    test_texts()
+    test_language(td)
     test_client(fake)
     test_job_script(td, fake)
     test_install(td)

@@ -11,17 +11,19 @@ from . import host_plugins as hp
 from .dcc_plugins import os_key
 from .i18n import tr
 from .procs import LogView, ask
+from .ui import C, line as _line
 
-DIM, OK, WARN = "#9a9a9a", "#6fcf6f", "#e0a040"
+DIM, OK, WARN = C["t2"], C["ok"], C["warn"]
 
 
 class HostPanel(QGroupBox):
     def __init__(self, log: LogView, parent=None):
-        super().__init__(tr("Plugins: send a clip to this app from your editing or compositing program"), parent)
+        super().__init__(parent)
         self.log = log
         self.todo: dict[str, list[str]] = {}  # what the last install left for the user
         self.grid = QGridLayout(self)
-        self.grid.setColumnStretch(0, 1)
+        self.grid.setContentsMargins(0, 4, 0, 0)
+        self.grid.setVerticalSpacing(4)
         self.render_rows()
 
     def render_rows(self):
@@ -50,11 +52,11 @@ class HostPanel(QGroupBox):
             lbl.setTextFormat(Qt.TextFormat.RichText)
             lbl.setWordWrap(True)
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # the sudo command
-            self.grid.addWidget(lbl, i, 0)
+            self.grid.addWidget(lbl, i * 3, 0)
 
             box = QWidget()
             btns = QHBoxLayout(box)
-            btns.setContentsMargins(0, 0, 0, 0)
+            btns.setContentsMargins(0, 0, 0, 8)
             if state == "pending":
                 self._button(btns, tr("Open plugin file"), h["name"],
                              lambda host=host: QDesktopServices.openUrl(QUrl.fromLocalFile(str(hp.where(host)[0]))))
@@ -63,7 +65,9 @@ class HostPanel(QGroupBox):
             b.setEnabled(bool(there))
             if state:
                 self._button(btns, tr("Uninstall"), h["name"], lambda host=host: self.uninstall(host))
-            self.grid.addWidget(box, i, 1, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+            btns.addStretch()  # under the text: the column is narrow
+            self.grid.addWidget(box, i * 3 + 1, 0)
+            self.grid.addWidget(_line(), i * 3 + 2, 0)
 
     @staticmethod
     def _button(row, text, program, action) -> QPushButton:
@@ -92,6 +96,6 @@ class HostPanel(QGroupBox):
     def uninstall(self, host: str):
         name = hp.HOSTS[host]["name"]
         if ask(self, tr("Uninstall {name}?", name=name),
-               tr("This removes the plugin from the host app. The engine stays installed."),
+               tr("This removes the plugin from the other program. The engine stays installed."),
                tr("Uninstall"), tr("Cancel")):
             self._do(host, hp.uninstall)

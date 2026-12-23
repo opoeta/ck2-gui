@@ -8,17 +8,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QProcess, QUrl, Signal
+from PySide6.QtCore import QLocale, QProcess, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
 from . import gpu
+from . import ui
 from . import jobs
 from . import tools
+from . import i18n
 from .i18n import LANGUAGES, N_, tr
 from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC_ENGINES, MAC_UI, apple_silicon,
                    install_launcher, notify)
@@ -30,13 +32,13 @@ from .settings import AppSettings
 
 NEED_GB = {"mlx": 8, "mps": 10}  # the others: 12
 
-STATUS_STYLE = {  # glyph, text, colour
-    "unknown":  ("•", N_("Not checked"), "#9a9a9a"),
-    "missing":  ("○", N_("Not done"), "#e0a040"),
-    "checking": ("…", N_("Checking"), "#7fb0ff"),
-    "running":  ("⟳", N_("Running"), "#7fb0ff"),
-    "done":     ("✓", N_("Done"), "#6fcf6f"),
-    "failed":   ("✗", N_("Failed"), "#ff6b6b"),
+STATUS_STYLE = {  # icon, text
+    "unknown":  ("queue", N_("Not checked")),
+    "missing":  ("warn", N_("Not done")),
+    "checking": ("run", N_("Checking")),
+    "running":  ("run", N_("Running")),
+    "done":     ("ok", N_("Done")),
+    "failed":   ("err", N_("Failed")),
 }
 
 
@@ -59,6 +61,7 @@ class SetupTab(QWidget):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.s = settings
+        self.can_restart = lambda: True  # the window says when another screen is working
         self.runner = CommandRunner(self)
         self.checker = CommandRunner(self)
         self._pending: list[Step] = []
@@ -344,111 +347,140 @@ class SetupTab(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        cols = QHBoxLayout()
+        cols.setSpacing(0)
+        root.addLayout(cols, 1)
+        self._cols: list[QWidget] = []
 
-        paths = QGroupBox(tr("Locations"))
-        form = QFormLayout(paths)
+        def column(title: str) -> QVBoxLayout:
+            col = QWidget()
+            cl = QVBoxLayout(col)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(0)
+            head = ui.PaneHeader(title)
+            head.lay.setContentsMargins(16, 0, 16, 0)
+            cl.addWidget(head)
+            w = QWidget()
+            lay = QVBoxLayout(w)
+            lay.setContentsMargins(16, 12, 16, 16)
+            lay.setSpacing(8)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(w)
+            cl.addWidget(scroll, 1)
+            if self._cols:
+                cols.addWidget(ui.line(vertical=True))
+            cols.addWidget(col, 0 if self._cols else 1)
+            self._cols.append(col)
+            return lay
+
+        def field(edit: QLineEdit, name: str, fn) -> QHBoxLayout:
+            b = QPushButton(tr("Browse…"))
+            b.setAccessibleName(name)
+            b.clicked.connect(fn)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(edit, 1)
+            row.addWidget(b)
+            return row
+
+        # ---------------- column 1: the engine and its install steps
+        c1 = column(tr("Settings"))
+        c1.addWidget(ui.head(tr("Language")))
+        self.lang_combo = ui.Combo()
+        self.lang_combo.setAccessibleName(tr("Language"))
+        system = i18n.match(QLocale.system().name())
+        self.lang_combo.addItem(tr("Follow the system ({language})", language=LANGUAGES[system]), "auto")
+        for code, name in LANGUAGES.items():
+            self.lang_combo.addItem(name, code)
+        self.lang_combo.setCurrentIndex(max(0, self.lang_combo.findData(self.s.get("language", "auto"))))
+        self.lang_combo.currentIndexChanged.connect(self._language_changed)
+        c1.addWidget(self.lang_combo)
+        self.lang_note = ui.StatusLine()
+        self.lang_note.text.setObjectName("note")
+        self.restart_btn = QPushButton(tr("Restart now"))
+        self.restart_btn.clicked.connect(self._restart)
+        self.lang_row = QWidget()
+        lr = QHBoxLayout(self.lang_row)
+        lr.setContentsMargins(0, 0, 0, 0)
+        lr.setSpacing(8)
+        lr.addWidget(self.lang_note, 1)
+        lr.addWidget(self.restart_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.lang_row.hide()
+        c1.addWidget(self.lang_row)
+        self._lang_tick = QTimer(self, interval=1000)  # a job may start or end while the note shows
+        self._lang_tick.timeout.connect(self._language_note)
+        c1.addSpacing(12)
+        c1.addWidget(ui.head(tr("Engine")))
+        form = QFormLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(6)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.engine_edit = QLineEdit(str(self.engine))
         self.engine_edit.editingFinished.connect(self._engine_edited)
         self.engine_edit.setAccessibleName(tr("Engine folder"))
-        b = QPushButton(tr("Browse…"))
-        b.setAccessibleName(tr("Choose engine folder"))
-        b.clicked.connect(self._browse_engine)
-        row = QHBoxLayout()
-        row.addWidget(self.engine_edit)
-        row.addWidget(b)
-        form.addRow(tr("Engine folder:"), row)
+        form.addRow(ui.label(tr("Engine folder:")),
+                    field(self.engine_edit, tr("Choose engine folder"), self._browse_engine))
 
         self.temp_edit = QLineEdit(str(self.s.temp_dir))
         self.temp_edit.editingFinished.connect(
             lambda: setattr(self.s, "temp_dir", self.temp_edit.text().strip()))
         self.temp_edit.setAccessibleName(tr("Temp cache"))
-        b2 = QPushButton(tr("Browse…"))
-        b2.setAccessibleName(tr("Choose temp cache folder"))
-        b2.clicked.connect(self._browse_temp)
-        row2 = QHBoxLayout()
-        row2.addWidget(self.temp_edit)
-        row2.addWidget(b2)
-        form.addRow(tr("Temp cache:"), row2)
+        form.addRow(ui.label(tr("Temp cache:")),
+                    field(self.temp_edit, tr("Choose temp cache folder"), self._browse_temp))
 
         if MAC_UI:
-            self.engine_combo = QComboBox()
+            self.engine_combo = ui.Combo()
             for key, text in MAC_ENGINES.items():
                 self.engine_combo.addItem(tr(text), key)
             self.engine_combo.setCurrentIndex(max(0, self.engine_combo.findData(BACKEND)))
             self.engine_combo.currentIndexChanged.connect(self._mac_engine_changed)
-            form.addRow(tr("Mac engine:"), self.engine_combo)
+            form.addRow(ui.label(tr("Mac engine:")), self.engine_combo)
 
         if not IS_MAC:
-            self.gpu_combo = QComboBox()
+            self.gpu_combo = ui.Combo()
             self.gpu_combo.addItem(tr("Automatic ({gpu})", gpu=tr(gpu.GPUS[gpu.detect()][0])), "auto")
             for key in gpu.choices():
                 self.gpu_combo.addItem(tr(gpu.GPUS[key][0]), key)
             self.gpu_combo.setCurrentIndex(max(0, self.gpu_combo.findData(self.s.get("gpu", "auto"))))
             self.gpu_combo.currentIndexChanged.connect(self._gpu_changed)
-            form.addRow(tr("GPU:"), self.gpu_combo)
+            form.addRow(ui.label(tr("GPU:")), self.gpu_combo)
 
         if BACKEND == "mlx":
-            self.prec_combo = QComboBox()
+            self.prec_combo = ui.Combo()
             for key, text in jobs.MLX_PRECISION_TEXT.items():
                 self.prec_combo.addItem(tr(text), key)
             self.prec_combo.setCurrentIndex(self.prec_combo.findData(self.s.precision))
             self.prec_combo.currentIndexChanged.connect(self._precision_changed)
-            form.addRow(tr("Model precision:"), self.prec_combo)
+            form.addRow(ui.label(tr("Model precision:")), self.prec_combo)
 
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_edit.setText(self.s.get("roto/hf_token", "") or "")
         self.token_edit.setAccessibleName(tr("Hugging Face token"))
-        form.addRow(tr("Hugging Face token (optional):"), self.token_edit)
-        note = QLabel(tr("Needed only for SAM 3, or if a model download is refused (error 401 or 403). "
-                         "Saved on this computer."))
-        note.setWordWrap(True)
-        note.setMinimumWidth(600)  # else the form reserves height for a very narrow wrap
-        note.setStyleSheet("color:#9a9a9a")
-        form.addRow("", note)
-        self.lang_combo = QComboBox()
-        self.lang_combo.addItem(tr("Automatic"), "auto")
-        for code, name in LANGUAGES.items():
-            self.lang_combo.addItem(name, code)
-        self.lang_combo.setCurrentIndex(max(0, self.lang_combo.findData(self.s.get("language", "auto"))))
-        self.lang_combo.currentIndexChanged.connect(self._language_changed)
-        form.addRow(tr("Language:"), self.lang_combo)
-        self.space_label = QLabel()
-        self.space_label.setWordWrap(True)
-        self.space_label.setMinimumWidth(600)
-        form.addRow("", self.space_label)
-        paths.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        root.addWidget(paths)
+        self.token_edit.setToolTip(tr("Needed only for SAM 3, or if a model download is refused (error 401 or "
+                                      "403). Saved on this computer."))
+        form.addRow(ui.label(tr("Hugging Face token (optional):")), self.token_edit)
+        c1.addLayout(form)
+        self.space_label = ui.StatusLine()
+        self.space_label.text.setObjectName("note")
+        c1.addWidget(self.space_label)
 
-        box = QGroupBox(tr("Install steps"))
-        grid = QGridLayout(box)
-        grid.setColumnStretch(1, 1)
-        box.setMaximumWidth(1100)  # the state stays near its step on wide screens
-        self.rows: dict[str, tuple[QLabel, QPushButton]] = {}
-        self._state: dict[str, str] = {}
-        for i, st in enumerate(self.steps, 1):  # row 0: the buttons
-            title = QLabel(f"<b>{i}. {html.escape(st.title)}</b><br>"
-                           f"<span style='color:#9a9a9a'>{html.escape(st.desc)}</span>")
-            title.setTextFormat(Qt.TextFormat.RichText)
-            title.setWordWrap(True)
-            status = QLabel()
-            status.setMinimumWidth(110)
-            btn = QPushButton(tr("Run"))
-            btn.setAccessibleName(tr("Run step {i}: {title}", i=i, title=st.title))
-            btn.setToolTip(tr("Run this step now (even if it looks done)"))
-            btn.clicked.connect(lambda _=False, s=st: self.start_steps([s], force=True))
-            grid.addWidget(title, i, 0, 1, 2)
-            grid.addWidget(status, i, 2)
-            grid.addWidget(btn, i, 3)
-            self.rows[st.key] = (status, btn)
-            self._set_status(st, "unknown")
-
+        c1.addSpacing(12)
+        c1.addWidget(ui.head(tr("Install steps")))
         btns = QHBoxLayout()
-        self.run_all_btn = QPushButton("▶  " + tr("Install / repair everything"))
-        self.run_all_btn.setAccessibleName(tr("Install / repair everything"))
+        btns.setSpacing(8)
+        self.run_all_btn = QPushButton(tr("Install / repair everything"))
+        self.run_all_btn.setIcon(ui.icon("play", ui.C["onacc"], on=ui.C["onacc"]))
         self.run_all_btn.setObjectName("primary")
         self.run_all_btn.clicked.connect(lambda: self.start_steps(self.steps))
         self.stop_btn = QPushButton(tr("Stop"))
+        self.stop_btn.setIcon(ui.icon("stop", ui.C["t1"]))
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop)
         self.check_btn = QPushButton(tr("Check again"))
@@ -457,24 +489,43 @@ class SetupTab(QWidget):
         btns.addWidget(self.stop_btn)
         btns.addWidget(self.check_btn)
         btns.addStretch()
-        grid.addLayout(btns, 0, 0, 1, 4)
+        c1.addLayout(btns)
+        self.progress = ui.Bar()  # busy or not: the steps tell how far it is
+        self.progress.setRange(0, 1)
+        self.progress.setAccessibleName(tr("Progress"))
+        c1.addWidget(self.progress)
 
-        tools = QGridLayout()  # two rows: translated labels are longer
-        for i, (text, fn) in enumerate((
-                (tr("Update engine"), self._update_engine),
-                (tr("Add to Applications") if IS_MAC else tr("Add to Start menu") if IS_WIN
-                 else tr("Add to app menu"), self._make_desktop_entry),
-                (tr("Clear temp cache"), self._clear_temp),
-                (tr("Open engine folder"), lambda: self._open(self.engine)))):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            b.setMinimumHeight(b.sizeHint().height())  # wrapped step texts must not squash these
-            tools.addWidget(b, i // 2, i % 2)
-            if fn == self._update_engine:
-                self.update_btn = b
-        tools.setColumnStretch(2, 1)
-        grid.addLayout(tools, len(self.steps) + 1, 0, 1, 4)
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(5)
+        self.rows: dict[str, tuple[ui.StatusLine, QPushButton]] = {}
+        self._state: dict[str, str] = {}
+        for i, st in enumerate(self.steps):
+            num = ui.muted(str(i + 1), wrap=False)
+            num.setFont(ui.mono())
+            title = QLabel(f"<b>{html.escape(st.title)}</b><br>"
+                           f"<span style='color:{ui.C['t2']}'>{html.escape(st.desc)}</span>")
+            title.setTextFormat(Qt.TextFormat.RichText)
+            title.setWordWrap(True)
+            status = ui.StatusLine()
+            status.setFixedWidth(118)
+            btn = QPushButton(tr("Run"))
+            btn.setAccessibleName(tr("Run step {i}: {title}", i=i + 1, title=st.title))
+            btn.setToolTip(tr("Run this step now (even if it looks done)"))
+            btn.clicked.connect(lambda _=False, s=st: self.start_steps([s], force=True))
+            if i:
+                grid.addWidget(ui.line(), i * 2 - 1, 0, 1, 4)
+            grid.addWidget(num, i * 2, 0)
+            grid.addWidget(title, i * 2, 1)
+            grid.addWidget(status, i * 2, 2, Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(btn, i * 2, 3, Qt.AlignmentFlag.AlignVCenter)
+            self.rows[st.key] = (status, btn)
+            self._set_status(st, "unknown")
+        c1.addLayout(grid)
+        c1.addStretch()
 
+        # ---------------- column 2: plugins; column 3: optional models and tools
         self.log = LogView()
         self.log.persist("setup")
         self.plugins = PluginsPanel(self.s, self.log)
@@ -486,32 +537,54 @@ class SetupTab(QWidget):
             lambda: self.roto_models.save_token(self.token_edit.text().strip()))
         for r in (self.plugins.runner, self.roto_models.runner):
             r.busy_changed.connect(lambda on: self.stop_btn.setEnabled(on or self.busy))
-        top = QWidget()
-        top_lay = QVBoxLayout(top)
-        top_lay.setContentsMargins(0, 0, 0, 0)
-        top_lay.addWidget(box)
-        top_lay.addWidget(self.roto_models)
-        top_lay.addWidget(HostPanel(self.log))
-        top_lay.addWidget(self.plugins)
-        top_lay.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setWidget(top)
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(scroll)
-        split.addWidget(self.log)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
-        split.setSizes([620, 300])
-        root.addWidget(split, 1)
+        hosts = HostPanel(self.log)
+        c2 = column(tr("Plugins"))
+        c3 = column(self.roto_models.title())
+        for panel in (hosts, self.plugins, self.roto_models):  # a header above already says it
+            panel.setTitle("")
+            panel.setFlat(True)
+        c2.addWidget(ui.head(tr("Plugins that open CorridorKey")))
+        c2.addWidget(ui.muted(tr("Small scripts in the other program: they send a clip to this window and bring "
+                                 "the result back."), note=True))
+        c2.addWidget(hosts)
+        c2.addSpacing(12)
+        c2.addWidget(ui.head(tr("Built-in plugin (effect)")))
+        c2.addWidget(ui.muted(tr("An effect that keys inside the other program, without opening this window."),
+                              note=True))
+        c2.addWidget(self.plugins)
+        c2.addStretch()
+        c3.addWidget(self.roto_models)
+        c3.addSpacing(12)
+        c3.addWidget(ui.head(tr("Tools")))
+        for text, fn in ((tr("Update engine"), self._update_engine),
+                         (tr("Add to Applications") if IS_MAC else tr("Add to Start menu") if IS_WIN
+                          else tr("Add to app menu"), self._make_desktop_entry),
+                         (tr("Clear temp cache"), self._clear_temp),
+                         (tr("Open engine folder"), lambda: self._open(self.engine))):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            c3.addWidget(b)
+            if fn == self._update_engine:
+                self.update_btn = b
+        c3.addStretch()
+        self.log_panel = ui.LogPanel(self.log)
+        root.addWidget(self.log_panel)
+        self._widths()
+
+    def _widths(self):
+        """Below 1400 px the two side columns are narrower, like the panes of the other screens."""
+        for c in self._cols[1:]:
+            c.setFixedWidth(316 if self.width() + 52 < 1400 else 380)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._widths()
 
     def _set_status(self, step: Step, state: str, tip: str = ""):
-        glyph, label, color = STATUS_STYLE[state]
+        icon, label = STATUS_STYLE[state]
         self._state[step.key] = state
         lbl, _ = self.rows[step.key]
-        lbl.setText(f"{glyph}  {tr(label)}")
-        lbl.setStyleSheet(f"color:{color}; font-weight:600")
+        lbl.set(icon, tr(label))
         lbl.setToolTip(tip)
 
     @property
@@ -525,6 +598,7 @@ class SetupTab(QWidget):
         self.check_btn.setEnabled(not busy)
         self.update_btn.setEnabled(not busy)
         self.stop_btn.setEnabled(busy)
+        self.progress.setRange(0, 0 if busy else 1)
         self.engine_edit.setEnabled(not busy)
         for _, btn in self.rows.values():
             btn.setEnabled(not busy)
@@ -536,14 +610,13 @@ class SetupTab(QWidget):
         try:
             free = shutil.disk_usage(p).free / 2**30
         except OSError:
-            self.space_label.setText("")
+            self.space_label.set("", "")
             return
         warn = free < 15
-        color = "#ff6b6b" if warn else "#9a9a9a"
         values = dict(free=f"{free:.0f}", need=NEED_GB.get(BACKEND, 12))
-        text = ("⚠ " + tr("Low disk space: {free} GB free. A full install needs about {need} GB.", **values)
-                if warn else tr("Free disk space: {free} GB. A full install needs about {need} GB.", **values))
-        self.space_label.setText(f"<span style='color:{color}'>{text}</span>")
+        self.space_label.set("warn" if warn else "", (
+            tr("Low disk space: {free} GB free. A full install needs about {need} GB.", **values)
+            if warn else tr("Free disk space: {free} GB. A full install needs about {need} GB.", **values)))
 
     # ------------------------------------------------------------ actions
 
@@ -559,12 +632,31 @@ class SetupTab(QWidget):
 
     def _language_changed(self):
         self.s.set("language", self.lang_combo.currentData())
-        self._offer_restart(tr("Change language"), tr("The app needs to restart to change the language."))
+        self._language_note()
 
-    def _offer_restart(self, title: str, text: str):
-        if ask(self, title, text, tr("Restart now"), tr("Later")):
+    def _language_note(self):
+        """The language changes when the app starts: say so, and offer the restart only when nothing is working."""
+        chosen = i18n.pick(self.lang_combo.currentData(), QLocale.system().name())
+        changed, free = chosen != i18n.current, self.can_restart()
+        self.lang_row.setVisible(changed)
+        self._lang_tick.start() if changed else self._lang_tick.stop()
+        if changed:
+            self.lang_note.set("warn", tr("The language changes when the app restarts.") if free else
+                               tr("The language changes when the app restarts. Wait for the work in "
+                                  "progress to end, or stop it, then restart."))
+            self.restart_btn.setEnabled(free)
+
+    def _restart(self):
+        if self.can_restart():  # never in the middle of a key
             QProcess.startDetached(sys.executable, sys.argv)
             QApplication.quit()
+
+    def _offer_restart(self, title: str, text: str):
+        if not self.can_restart():
+            QMessageBox.information(self, title, text + "\n\n" + tr("Restart the app when the work in "
+                                                                    "progress has ended."))
+        elif ask(self, title, text, tr("Restart now"), tr("Later")):
+            self._restart()
 
     def _gpu_changed(self):
         self.s.set("gpu", self.gpu_combo.currentData())
@@ -789,10 +881,10 @@ class SetupTab(QWidget):
         self._cur = None
         self._set_busy(False)
         self._update_space()
-        msg = ("✓ " + tr("All done. Switch to the Key tab.") if ok else
+        msg = ("✓ " + tr("All done. Switch to the Key screen.") if ok else
                "✗ " + tr("Stopped. Fix the problem shown above, then press Install / repair everything again."))
         self.log.line(msg)
-        notify(tr("CorridorKey 2.0 Setup"), msg)
+        notify(tr("CorridorKey 2.0 install"), msg)
         QApplication.alert(self.window())
         self.engine_changed.emit()
 

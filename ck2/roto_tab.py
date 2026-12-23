@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -20,14 +21,14 @@ from PySide6.QtGui import (
     QPolygonF, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGraphicsEllipseItem,
+    QCheckBox, QComboBox, QFileDialog, QFrame, QGraphicsEllipseItem,
     QGraphicsPathItem, QGraphicsPixmapItem, QGridLayout, QLineEdit,
-    QSizePolicy, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QGroupBox, QHBoxLayout, QLabel,
-    QGraphicsTextItem, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSlider, QSplitter, QToolButton,
+    QSizePolicy, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
+    QGraphicsTextItem, QMessageBox, QPushButton, QScrollArea, QSlider, QToolButton,
     QVBoxLayout, QWidget,
 )
 
-from . import jobs, removal
+from . import jobs, removal, ui
 from .i18n import N_, tr
 from .jobs import Job
 from .kit_installer import KitInstaller
@@ -393,21 +394,6 @@ class RotoView(QGraphicsView):
             self.fitInView(self.frame_item, Qt.AspectRatioMode.KeepAspectRatio)
 
 
-def _slider(lo, hi, val, suffix=" px"):
-    w = QWidget()
-    lay = QHBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 0)
-    s = QSlider(Qt.Orientation.Horizontal)
-    s.setRange(lo, hi)
-    s.setValue(val)
-    lbl = QLabel(f"{val}{suffix}")
-    lbl.setMinimumWidth(48)
-    s.valueChanged.connect(lambda v: lbl.setText(f"{v}{suffix}"))
-    lay.addWidget(s, 1)
-    lay.addWidget(lbl)
-    return s, w
-
-
 # ==================================================================== tab
 
 class RotoTab(QWidget):
@@ -460,87 +446,116 @@ class RotoTab(QWidget):
     # ================================================================ UI
 
     def _build_ui(self):
-        root = QHBoxLayout(self)
-        split = QSplitter(Qt.Orientation.Horizontal)
-        root.addWidget(split)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.banner = ui.Banner()
+        self.banner.linkActivated.connect(lambda _: self.request_setup.emit())
+        root.addWidget(self.banner)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        root.addLayout(body, 1)
 
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        self.banner = QLabel()
-        self.banner.setWordWrap(True)
-        self.banner.setTextFormat(Qt.TextFormat.RichText)  # the text is escaped even without a link
-        self.banner.setStyleSheet("background:#4a3a14; color:#ffd27f; padding:8px; border-radius:4px")
-        self.banner.linkActivated.connect(lambda _: self.request_setup.emit())
-        ll.addWidget(self.banner)
-        tools = QHBoxLayout()
-        self.tool_group = QButtonGroup(self)
+        ll.setSpacing(0)
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(36)
+        tools = QHBoxLayout(bar)
+        tools.setContentsMargins(10, 0, 10, 0)
+        tools.setSpacing(12)
+        seg = ui.Seg()
         self.tool_btns: dict[str, QToolButton] = {}
         alt = "⌥" if IS_MAC else "Alt"
         for key, text, tip in (
-                ("point", tr("Point") + "  (P)", tr(self.POINT_TIP)),
-                ("box", tr("Box") + "  (B)", tr("Drag a rectangle around an object or area.")),
-                ("lasso", tr("Lasso") + "  (L)", tr("Draw around an area to add it; right-drag or {alt}+drag "
-                                                    "subtracts an area.", alt=alt))):
-            b = QToolButton()
-            b.setText(text)
-            b.setToolTip(tip)
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, k=key: self._set_tool(k))
-            self.tool_group.addButton(b)
-            self.tool_btns[key] = b
-            tools.addWidget(b)
+                ("point", tr("Point") + "  P", tr(self.POINT_TIP)),
+                ("box", tr("Box") + "  B", tr("Drag a rectangle around an object or area.")),
+                ("lasso", tr("Lasso") + "  L", tr("Draw around an area to add it; right-drag or {alt}+drag "
+                                                  "subtracts an area.", alt=alt))):
+            self.tool_btns[key] = seg.add(key, text, key, tip)
+        seg.picked.connect(self._set_tool)
+        tools.addWidget(seg)
         self.exact_cb = QCheckBox(tr("Lasso: exact edge"))
         self.exact_cb.setToolTip(tr("On: the lasso's outline is the edge, exactly as drawn.\n"
                                     "Off: SAM finds the real edge of what's inside the lasso."))
         self.exact_cb.setChecked(bool(self.s.get(f"{self.ns}/lasso_exact", True, typ=bool)))
         self.exact_cb.toggled.connect(lambda v: self.s.set(f"{self.ns}/lasso_exact", v))
-        tools.addSpacing(12)
         tools.addWidget(self.exact_cb)
         tools.addStretch()
-        ll.addLayout(tools)
+        ll.addWidget(bar)
+        ll.addWidget(ui.line())
         self.view = RotoView()
         self.view.setAccessibleName(tr("Clip viewer"))
+        self.view.setFrameShape(QFrame.Shape.NoFrame)
         self.view.clicked.connect(self._on_click)
         self.view.boxed.connect(self._on_box)
         self.view.lassoed.connect(self._on_lasso)
         ll.addWidget(self.view, 1)
-        nav = QHBoxLayout()
-        self.prev_btn = QPushButton("◀")
+        ll.addWidget(ui.line())
+        bar = QFrame()
+        bar.setObjectName("bar")
+        bar.setFixedHeight(36)
+        nav = QHBoxLayout(bar)
+        nav.setContentsMargins(10, 0, 10, 0)
+        nav.setSpacing(6)
+        self.frame_lbl = QLabel(tr("No clip loaded"))
+        self.frame_lbl.setMinimumWidth(130)
+        self.prev_btn = ui.IconButton("prev", tr("Previous frame") + " (←)", px=20)
         self.prev_btn.clicked.connect(lambda: self.goto(self.frame - 1))
-        self.next_btn = QPushButton("▶")
+        self.next_btn = ui.IconButton("next", tr("Next frame") + " (→)", px=20)
         self.next_btn.clicked.connect(lambda: self.goto(self.frame + 1))
-        for b, name in ((self.prev_btn, tr("Previous frame")), (self.next_btn, tr("Next frame"))):
-            b.setAccessibleName(name)
-            b.setToolTip(name)
         self.scrub = QSlider(Qt.Orientation.Horizontal)
         self.scrub.valueChanged.connect(self.goto)
         self.scrub.setAccessibleName(tr("Frame"))
-        self.frame_lbl = QLabel(tr("No clip loaded"))
-        self.frame_lbl.setMinimumWidth(130)
         self.fit_btn = QPushButton(tr("Fit view"))
+        self.fit_btn.setIcon(ui.icon("fit", ui.C["t1"]))
         self.fit_btn.clicked.connect(self.view.fit)
-        for w in (self.prev_btn, self.scrub, self.next_btn, self.frame_lbl, self.fit_btn):
+        for w in (self.frame_lbl, self.prev_btn, self.scrub, self.next_btn, self.fit_btn):
             nav.addWidget(w, 1 if w is self.scrub else 0)
-        ll.addLayout(nav)
-        self.help_lbl = QLabel()
-        self.help_lbl.setWordWrap(True)
-        self.help_lbl.setStyleSheet("color:#9a9a9a")
+        ll.addWidget(bar)
+        ll.addWidget(ui.line())
+        self.help_lbl = QLabel()  # one line, cut at the pane's edge; the whole text is its tooltip
+        self.help_lbl.setObjectName("note")
+        self.help_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.help_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.help_lbl.setFixedHeight(26)
+        self.help_lbl.setContentsMargins(10, 0, 10, 0)
         ll.addWidget(self.help_lbl)
-        split.addWidget(left)
+        self.log = LogView()
+        self.log.persist(self.ns)
+        self.log_panel = ui.LogPanel(self.log)
+        ll.addWidget(self.log_panel)
+        body.addWidget(left, 1)
+        body.addWidget(ui.line(vertical=True))
 
-        # ---------------- right panel
+        # ---------------- right pane: numbered steps, and the one action that ends them
+        right = QWidget()
+        right.setFixedWidth(320)
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        head = ui.PaneHeader(tr(self.name))
+        self.clip_name = ui.Elided(mode=Qt.TextElideMode.ElideMiddle)
+        self.clip_name.setObjectName("muted")
+        self.clip_name.setAlignment(Qt.AlignmentFlag.AlignRight)
+        head.lay.addWidget(self.clip_name, 1)
+        head.lay.setContentsMargins(12, 0, 12, 0)
+        rl.addWidget(head)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         # Never scroll sideways: everything below wraps or elides to the panel width.
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         panel = QWidget()
         panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         pl = QVBoxLayout(panel)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
 
-        g = QGroupBox(tr("1 · Clip"))
-        f = QFormLayout(g)
-        self.clip_combo = QComboBox()
+        f = ui.step(pl, tr("1 · Clip"))
+        self.clip_combo = ui.Combo()
         self._narrow(self.clip_combo)
         self.clip_combo.setAccessibleName(tr("Clip"))
         self.clip_combo.currentIndexChanged.connect(lambda _: self._auto_load())
@@ -548,100 +563,89 @@ class RotoTab(QWidget):
         self.load_btn = QPushButton(tr("Reload clip"))
         self.load_btn.setToolTip(tr("Clips load automatically; use this after replacing the file"))
         self.load_btn.clicked.connect(lambda: self.load_clip(force=True))
-        f.addRow(self.load_btn)
-        self.model_combo = QComboBox()
+        self.model_combo = ui.Combo()
         self._narrow(self.model_combo)
         for mid, text in MODELS + ([SAM3] if self.matte else []):
             self.model_combo.addItem(tr(text), mid)
         default = "facebook/sam2.1-hiera-large" if BACKEND == "cuda" else "facebook/sam2.1-hiera-base-plus"
         self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(
             self.s.get(f"{self.ns}/model", default))))
-        f.addRow(tr("Model:"), self.model_combo)
-        self.clip_info = QLabel(tr("Add clips in the Key tab, then load one here."))
-        self.clip_info.setWordWrap(True)
-        self.clip_info.setStyleSheet("color:#9a9a9a")
+        f.addRow(ui.label(tr("Model:"), 84), self.model_combo)
+        f.addRow(self.load_btn)
+        self.clip_info = ui.muted(tr("Add clips in the Key screen, then load one here."), note=True)
         f.addRow(self.clip_info)
-        pl.addWidget(g)
 
-        g = QGroupBox(tr(self.GROUP_TEXT))
-        f = QFormLayout(g)
-        self.obj_combo = QComboBox()
+        f = ui.step(pl, tr(self.GROUP_TEXT))
+        self.obj_combo = ui.Combo()
         self._narrow(self.obj_combo)
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
-        f.addRow(tr("Object:"), self.obj_combo)
+        f.addRow(ui.label(tr("Object:"), 84), self.obj_combo)
         b_add = self.b_add = QPushButton(tr("Add object"))
         b_add.setToolTip(tr(self.ADD_TIP))
         b_add.clicked.connect(self._add_obj)
         b_del = self.b_del = QPushButton(tr("Delete object"))
         b_del.clicked.connect(self._del_obj)
+        undo = QKeySequence(UNDO_KEY).toString(QKeySequence.SequenceFormat.NativeText)
         self.undo_btn = QPushButton(tr("Undo"))
+        self.undo_btn.setIcon(ui.icon("undo", ui.C["t1"]))
+        self.undo_btn.setToolTip(undo)
         self.undo_btn.clicked.connect(self._undo)
         self.clear_btn = QPushButton(tr("Clear frame"))
         self.clear_btn.clicked.connect(self._clear_frame)
         self.reset_btn = QPushButton(tr("Reset all"))
         self.reset_btn.clicked.connect(self._reset_all)
-        grid = QGridLayout()
-        for i, b in enumerate((b_add, b_del, self.undo_btn, self.clear_btn)):
-            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            grid.addWidget(b, i // 2, i % 2)
-        self.reset_btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        grid.addWidget(self.reset_btn, 2, 0, 1, 2)
-        f.addRow(grid)
-        pl.addWidget(g)
+        f.addRow(ui.Row(b_add, b_del))
+        f.addRow(ui.Row(self.undo_btn, self.clear_btn))
+        f.addRow(self.reset_btn)
 
-        g = QGroupBox(tr("3 · Track"))
-        f = QFormLayout(g)
+        f = ui.step(pl, tr("3 · Track"))
         self.hold = QCheckBox(tr("Animation: hold repeated drawings"))
         self.hold.setToolTip(tr("Animation often shows one drawing for 2 or 3 frames. This gives those "
                                 "frames the same mask, so the edges don't shimmer."))
         self.hold.setChecked(bool(self.s.get(f"{self.ns}/hold", False, typ=bool)))
         self.hold.toggled.connect(lambda on: self.s.set(f"{self.ns}/hold", on))
+        ui.Wrap(self.hold)
         f.addRow(self.hold)
-        self.track_btn = QPushButton("▶  " + tr("Track clip"))
-        self.track_btn.setAccessibleName(tr("Track clip"))
+        self.track_btn = QPushButton(tr("Track clip"))
+        self.track_btn.setIcon(ui.icon("play", ui.C["t1"]))
         self.track_btn.setToolTip(tr("Follow the selection through every frame of the clip."))
-        self.track_btn.setObjectName("primary")
         self.track_btn.clicked.connect(self.track)
-        f.addRow(self.track_btn)
-        self.prog = QProgressBar()
+        self.stop_btn = QPushButton(tr("Stop"))
+        self.stop_btn.setIcon(ui.icon("stop", ui.C["t1"]))
+        self.stop_btn.setVisible(False)
+        self.stop_btn.clicked.connect(self._stop_work)
+        f.addRow(ui.Row(self.track_btn, self.stop_btn))
+        self.prog = ui.Bar()
         self.prog.setRange(0, 1)
         self.prog.setValue(0)
         self.prog.setAccessibleName(tr("Progress"))
         f.addRow(self.prog)
-        self.stop_btn = QPushButton(tr("Stop"))
-        self.stop_btn.setVisible(False)
-        self.stop_btn.clicked.connect(self._stop_work)
-        f.addRow(self.stop_btn)
-        self.track_status = QLabel(tr("Not tracked yet."))
-        self.track_status.setWordWrap(True)
+        self.track_status = ui.muted(tr("Not tracked yet."), note=True)
         f.addRow(self.track_status)
-        pl.addWidget(g)
 
         if self.matte:
             self._build_matte_ui(pl)
         else:
             self._build_hint_ui(pl)
-
-        self.log = LogView()
-        self.log.persist(self.ns)
-        self.log.setMinimumHeight(140)
-        pl.addWidget(self.log, 1)
+        pl.addStretch()
         scroll.setWidget(panel)
-        right = QWidget()  # the main button stays in view below the scrolling settings
-        right.setMinimumWidth(330)
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
         rl.addWidget(scroll, 1)
-        rl.addWidget(self.apply_btn)
-        rl.addWidget(self.apply_status)
-        split.addWidget(right)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 0)
-        split.setSizes([800, 470])
-        for b in right.findChildren(QPushButton):  # long labels shrink instead of widening the panel
-            # fixed-width ones ("…") excluded: Ignored gives them no room and they stick out
-            if b.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Ignored and not b.minimumWidth():
-                b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        foot = QFrame()  # the main button stays in view below the scrolling steps
+        foot.setObjectName("deliver")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(12, 10, 12, 12)
+        fl.setSpacing(8)
+        self.apply_status.setObjectName("note")
+        self.apply_status.setWordWrap(True)
+        self.apply_status.setMinimumHeight(18)
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.setProperty("big", True)
+        fl.addWidget(self.apply_status)
+        fl.addWidget(self.apply_btn)
+        rl.addWidget(ui.line())
+        rl.addWidget(foot)
+        body.addWidget(right)
+        ui.align_labels(panel)
         self.view.set_message(tr("Choose a clip on the right. It loads automatically."))
 
         QShortcut(QKeySequence(UNDO_KEY), self).activated.connect(self._undo)
@@ -657,62 +661,61 @@ class RotoTab(QWidget):
         self._set_tool(self.s.get(f"{self.ns}/tool", "point") or "point")
 
     def _build_hint_ui(self, pl):
-        g = QGroupBox(tr("4 · Hint for CorridorKey"))
-        f = QFormLayout(g)
-        self.grow, w = _slider(-30, 30, int(self.s.get("roto/grow", 0)))
+        f = ui.step(pl, tr("4 · Hint for CorridorKey"))
+        self.grow = w = ui.Slider(-30, 30, int(self.s.get("roto/grow", 0)), 0, suffix=" px")
         self.grow.setToolTip(tr("Shrink (−) or grow (+) the hint. CorridorKey works well with "
                                 "a slightly eroded, soft hint."))
         self.grow.setAccessibleName(tr("Shrink or grow"))
-        f.addRow(tr("Shrink/Grow:"), w)
-        self.soften, w = _slider(0, 40, int(self.s.get("roto/soften", 4)))
+        f.addRow(ui.label(tr("Shrink/Grow:"), 84), w)
+        self.soften = w = ui.Slider(0, 40, int(self.s.get("roto/soften", 4)), 4, suffix=" px")
         self.soften.setAccessibleName(tr("Hint feather"))
-        f.addRow(tr("Feather:"), w)
+        f.addRow(ui.label(tr("Feather:"), 84), w)
         b = QPushButton(tr("Preview hint on this frame"))
+        b.setIcon(ui.icon("eye", ui.C["t1"]))
         b.clicked.connect(lambda: self._preview("hint"))
         f.addRow(b)
-        pl.addWidget(g)
 
-        g = QGroupBox(tr("5 · Garbage matte"))
-        f = QFormLayout(g)
         self.garbage_on = QCheckBox(tr("Remove everything outside the subject"))
         self.garbage_on.setChecked(self.s.get("roto/garbage", True))
+        f = ui.step(pl, tr("5 · Garbage matte"), self.garbage_on.isChecked())
+        sec = f.section  # closed, its header still tells whether it is on
+        self.garbage_on.toggled.connect(lambda on: sec.set_summary(tr("On") if on else tr("Off")))
+        sec.set_summary(tr("On") if self.garbage_on.isChecked() else tr("Off"))
         self.garbage_on.setToolTip(tr("Crew, light stands and other people outside the margin are "
                                       "replaced by the clip's own green/blue before keying, so they "
                                       "can't appear in any output."))
+        ui.Wrap(self.garbage_on)
         f.addRow(self.garbage_on)
-        self.margin, w = _slider(0, 300, int(self.s.get("roto/margin", 60)))
+        self.margin = w = ui.Slider(0, 300, int(self.s.get("roto/margin", 60)), 60, suffix=" px")
         self.margin.setToolTip(tr("Safety distance around the subject that stays untouched "
                                   "(hair, motion blur, shadows you want to keep)."))
         self.margin.setAccessibleName(tr("Margin"))
-        f.addRow(tr("Margin:"), w)
-        self.feather, w = _slider(0, 150, int(self.s.get("roto/feather", 30)))
+        f.addRow(ui.label(tr("Margin:"), 84), w)
+        self.feather = w = ui.Slider(0, 150, int(self.s.get("roto/feather", 30)), 30, suffix=" px")
         self.feather.setAccessibleName(tr("Garbage matte feather"))
-        f.addRow(tr("Feather:"), w)
-        self.screen = QComboBox()
+        f.addRow(ui.label(tr("Feather:"), 84), w)
+        self.screen = ui.Combo()
         self._narrow(self.screen)
         for text, val in ((tr("Auto-detect"), "auto"), (tr("Green screen"), "green"),
                           (tr("Blue screen"), "blue")):
             self.screen.addItem(text, val)
-        f.addRow(tr("Screen:"), self.screen)
+        f.addRow(ui.label(tr("Screen:"), 84), self.screen)
         b = QPushButton(tr("Preview garbage matte on this frame"))
+        b.setIcon(ui.icon("eye", ui.C["t1"]))
         b.clicked.connect(lambda: self._preview("garbage"))
         f.addRow(b)
-        pl.addWidget(g)
 
-        self.apply_btn = QPushButton("✓  " + tr("Apply hint to this clip"))
-        self.apply_btn.setAccessibleName(tr("Apply hint to this clip"))
-        self.apply_btn.setObjectName("primary")
+        self.apply_btn = QPushButton(tr("Apply hint to this clip"))
+        self.apply_btn.setIcon(ui.icon("check", ui.C["onacc"], on=ui.C["onacc"]))
         self.apply_btn.clicked.connect(self.apply)
         self.apply_status = QLabel("")
-        self.apply_status.setWordWrap(True)
         for sl in (self.grow, self.soften, self.margin, self.feather):
             sl.valueChanged.connect(lambda _: self._save_timer.start())
         self.garbage_on.toggled.connect(lambda _: self._save_timer.start())
 
     def _build_matte_ui(self, pl):
-        g = QGroupBox(tr("4 · Edges"))
-        f = QFormLayout(g)
-        self.edges = QComboBox()
+        f = ui.step(pl, tr("4 · Edges"))
+        self.edges = ui.Combo()
         self._narrow(self.edges)
         self.edges.addItem(tr("MatAnyone 2 – hair, motion blur"), "matanyone")
         self.edges.addItem(tr("VideoMaMa – finest hair, slower"), "videomama")
@@ -721,28 +724,23 @@ class RotoTab(QWidget):
         self.edges.setCurrentIndex(max(0, self.edges.findData(self.s.get(f"{self.ns}/edges", "matanyone"))))
         self.edges.currentIndexChanged.connect(lambda _: (self._save_timer.start(), self._edges_note()))
         f.addRow(self.edges)
-        self.edges_lbl = QLabel()
-        self.edges_lbl.setWordWrap(True)
-        self.edges_lbl.setStyleSheet("color:#9a9a9a")
+        self.edges_lbl = ui.muted(note=True)
         f.addRow(self.edges_lbl)
         self.mama = KitInstaller("videomama", self, self._update_enabled)
         f.addRow(self.mama)
-        pl.addWidget(g)
 
-        g = QGroupBox(tr("5 · Export"))
-        f = QFormLayout(g)
+        f = ui.step(pl, tr("5 · Export"))
         self.out_edit = QLineEdit(self.s.get(f"{self.ns}/out_dir", "") or "")
         self.out_edit.setPlaceholderText(tr("Default: next to the clip, in <clip>_roto_export"))
         self.out_edit.setAccessibleName(tr("Export folder"))
         self.out_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        b = QPushButton("…")
-        b.setFixedWidth(32)
-        b.setAccessibleName(tr("Choose export folder"))
+        b = ui.IconButton("folder", tr("Choose export folder"))
         b.clicked.connect(self._browse_out)
         row = QHBoxLayout()
+        row.setSpacing(4)
         row.addWidget(self.out_edit, 1)
         row.addWidget(b)
-        f.addRow(tr("Folder:"), row)
+        f.addRow(ui.label(tr("Folder:"), 84), row)
         self.exp_alpha = QCheckBox(tr("Matte – EXR sequence"))
         self.exp_cutout = QCheckBox(tr("Cutout – premultiplied RGBA EXR"))
         self.exp_shapes = QCheckBox(tr("Shapes for Fusion (.setting)"))
@@ -752,14 +750,12 @@ class RotoTab(QWidget):
         for cb, k in ((self.exp_alpha, "alpha"), (self.exp_cutout, "cutout"), (self.exp_shapes, "shapes")):
             cb.setChecked(bool(self.s.get(f"{self.ns}/exp_{k}", True, typ=bool)))
             cb.toggled.connect(lambda _: self._save_timer.start())
+            ui.Wrap(cb)
             f.addRow(cb)
-        pl.addWidget(g)
-        self.apply_btn = QPushButton("⬇  " + tr("Export"))
-        self.apply_btn.setAccessibleName(tr("Export"))
-        self.apply_btn.setObjectName("primary")
+        self.apply_btn = QPushButton(tr("Export"))
+        self.apply_btn.setIcon(ui.icon("export", ui.C["onacc"], on=ui.C["onacc"]))
         self.apply_btn.clicked.connect(self.export_matte)
         self.apply_status = QLabel("")
-        self.apply_status.setWordWrap(True)
         self._edges_note()
 
     def _edges_note(self):
@@ -767,7 +763,7 @@ class RotoTab(QWidget):
             return
         self.mama.refresh(self.edges.currentData() == "videomama" and not self.available())
         if self.edges.currentData() == "matanyone" and not matanyone_installed(self.s.engine_dir):
-            self.edges_lbl.setText(tr("MatAnyone 2 isn't installed (Setup → Roto models), so the edges "
+            self.edges_lbl.setText(tr("MatAnyone 2 isn't installed (Settings → Roto models), so the edges "
                                       "come from SAM."))
         elif self.edges.currentData() == "matanyone":
             self.edges_lbl.setText(tr("Made by S-Lab, NTU: free for non-commercial use only "
@@ -800,7 +796,9 @@ class RotoTab(QWidget):
         }[tool]
         common = tr("<b>{undo}</b>: undo · <b>Wheel</b>: zoom · <b>Middle-drag</b>: pan · "
                     "<b>←/→</b>: previous / next frame", undo=undo)
-        self.help_lbl.setText(" · ".join((text, common, "● " + tr("add") + "  ■ " + tr("subtract"))))
+        text = " · ".join((text, common, "● " + tr("add") + "  ■ " + tr("subtract")))
+        self.help_lbl.setText(text.replace("<b>", f"<b style='color:{ui.C['t1']}'>"))
+        self.help_lbl.setToolTip(re.sub("<[^>]+>", "", text))
 
     @staticmethod
     def _narrow(combo: QComboBox):
@@ -832,13 +830,13 @@ class RotoTab(QWidget):
     def _setup_missing(self) -> str | None:
         """What has to be done in Setup before this tab can work."""
         if BACKEND == "mlx":
-            return tr("This tab needs the official engine. In Setup, set Mac engine to "
+            return tr("This screen needs the official engine. In Settings, set Mac engine to "
                       "'Official engine on Apple GPU'.")
         if not jobs.venv_python(self.s.engine_dir).exists():
-            return tr("Install the engine in the Setup tab first.")
+            return tr("Install the engine in Settings first.")
         if self.matte and not self._python().exists():
             return tr("Roto runs in its own environment with the newest models: install it in "
-                      "Setup → Roto models (a few GB, once).")
+                      "Settings → Roto models (a few GB, once).")
         return None
 
     def available(self) -> str | None:
@@ -847,7 +845,7 @@ class RotoTab(QWidget):
             return why
         for other in RotoTab._tabs:  # they share the GPU memory
             if other is not self and other.worker.working():
-                return tr("{name} is still working on {clip}. This tab opens when it's done.",
+                return tr("{name} is still working on {clip}. This screen opens when it's done.",
                           name=tr(other.name), clip=other.job.name)
         return None
 
@@ -868,8 +866,9 @@ class RotoTab(QWidget):
         self.banner.setVisible(bool(why))
         link = ""
         if why and self._setup_missing():
-            link = "  <a href='#' style='color:#ffe2a8'>" + tr("Open the Setup tab") + "</a>"
-        self.banner.setText(f"⚠  {html.escape(why)}{link}" if why else "")
+            link = "  <a href='#' style='color:#FFE7AE'>" + tr("Open Settings") + "</a>"
+        self.banner.setText(f"{html.escape(why)}{link}" if why else "")
+        self.clip_name.setText(self.job.name if self.job else "")
         has = self.nframes > 0
         for w in (self.track_btn, self.apply_btn, self.undo_btn, self.clear_btn, self.reset_btn):
             w.setEnabled(has and not why and not self.worker.busy())
@@ -893,7 +892,7 @@ class RotoTab(QWidget):
         if not self.nframes:
             why = self.available()
             self.view.set_message(why or (tr("Choose a clip on the right. It loads automatically.")
-                                          if self.key.jobs else tr("Add clips in the Key tab first.")))
+                                          if self.key.jobs else tr("Add clips in the Key screen first.")))
         self._update_enabled()
 
     def _mark(self, j: Job) -> str:
@@ -937,7 +936,7 @@ class RotoTab(QWidget):
             else:
                 err = str(r.get("error", ""))
                 self.track_status.setText(
-                    tr("This model needs a Hugging Face token. Add it in Setup → Locations, then "
+                    tr("This model needs a Hugging Face token. Add it in Settings → Engine, then "
                        "restart the app.") if "gated" in err or "token" in err else
                     tr("The model did not load. Check your internet connection, then press Reload clip. "
                        "Details are in the log."))
@@ -1327,7 +1326,7 @@ class RotoTab(QWidget):
         self.track_status.setText(tr("Tracking…"))
         soft = self.edges.currentData() if self.matte else ""
         if soft == "matanyone" and not matanyone_installed(self.s.engine_dir):
-            self.log.line(tr("MatAnyone 2 isn't installed (Setup → Roto models), so the edges come from SAM."))
+            self.log.line(tr("MatAnyone 2 isn't installed (Settings → Roto models), so the edges come from SAM."))
             soft = ""
         elif soft == "videomama" and not removal.installed(self.s.engine_dir, "videomama"):
             self.log.line(tr("VideoMaMa isn't installed, so the edges come from SAM."))
@@ -1444,7 +1443,7 @@ class RotoTab(QWidget):
             if not self.garbage_on.isChecked():
                 if getattr(j, "original_input", None):
                     j.input, j.original_input = j.original_input, None
-                finish(tr("✓ {name}: hint saved. Open the Key tab and press Key all clips.", name=j.name))
+                finish(tr("✓ {name}: hint saved. Open the Key screen and press Key all clips.", name=j.name))
                 return
             self.apply_status.setText(tr("Writing garbage-matted clip (full resolution)…"))
             out = (self.dir / f"{j.name}.mov") if j.kind == "video" else (self.dir / j.name)
@@ -1463,13 +1462,13 @@ class RotoTab(QWidget):
                 j.original_input = src
             j.input = Path(r["out"])
             screen = r.get("screen")
-            finish(tr("✓ {name}: hint and garbage-matted clip saved ({screen} screen). Open the Key tab and "
+            finish(tr("✓ {name}: hint and garbage-matted clip saved ({screen} screen). Open the Key screen and "
                       "press Key all clips.", name=j.name,
                       screen=tr(SCREEN_TEXT[screen]) if screen in SCREEN_TEXT else screen))
 
         def finish(message):
             j.roto_dir = self.dir
-            j.note = N_("from the Hint tab")
+            j.note = N_("from the Hint screen")
             j.status = "queued" if j.status == "done" else j.status
             self.apply_status.setText(message)
             self.log.line(message)

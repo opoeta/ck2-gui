@@ -1,11 +1,14 @@
 """CorridorKey for Nuke: exports the selected node, opens it in the CorridorKey app and builds the keyed
 branch from what is sent back; removal runs in the background. Nuke 13 or newer."""
 import os
+import re
 import shutil
 import threading
 
 import ck2_client as ck2
 import nuke
+
+t = ck2.t
 
 
 def _export(node, folder, first, last, ext, f):
@@ -117,7 +120,7 @@ def key(node, first, last, parent):
         raise
     args = ["ui", "--host", "Nuke", "--input", src, "--output_dir", out, "--outputs", "alpha", "fg", "--format", "exr",
             "--linear", "--fps", nuke.root().fps()]
-    return start("CorridorKey: key " + node.name(), args, out, [src], lambda o: build_key(node, o, first))
+    return start(t("CorridorKey: key {name}", name=node.name()), args, out, [src], lambda o: build_key(node, o, first))
 
 
 def remove(node, mask, first, last, parent, lines=480, grow=8):
@@ -131,7 +134,7 @@ def remove(node, mask, first, last, parent, lines=480, grow=8):
         raise
     args = ["remove", "--input", src, "--masks", masks, "--output", os.path.join(out, "clean"), "--linear",
             "--lines", lines, "--grow", grow]
-    return start("CorridorKey: remove from " + node.name(), args, out, [src, masks],
+    return start(t("CorridorKey: remove from {name}", name=node.name()), args, out, [src, masks],
                  lambda o: build_remove(node, o, first))
 
 
@@ -143,24 +146,25 @@ def _parent():
 
 
 def _ask(title, node, extra):
-    """Panel with the range, the output folder and `extra` (label, value); None = the artist pressed Cancel."""
+    """Panel with the frames (first-last), the output folder and `extra` (label, value); None = the artist pressed Cancel."""
+    frames, folder = t("Frames"), t("Output folder")
     p = nuke.Panel(title)
     p.setWidth(460)
-    p.addSingleLineInput("First frame", node.firstFrame())
-    p.addSingleLineInput("Last frame", node.lastFrame())
+    p.addSingleLineInput(frames, "%d-%d" % (node.firstFrame(), node.lastFrame()))
     for label, value in extra:
         (p.addBooleanCheckBox if isinstance(value, bool) else p.addSingleLineInput)(label, value)
-    p.addFilenameSearch("Save results in", _parent())
+    p.addFilenameSearch(folder, _parent())
     if not p.show():
         return None
+    m = re.match(r"^\s*(-?\d+)\s*-\s*(-?\d+)\s*$", p.value(frames))  # 1001-1240, also -5-20
     try:
-        first, last = int(p.value("First frame")), int(p.value("Last frame"))
+        first, last = int(m.group(1)), int(m.group(2))
         values = [type(value)(p.value(label)) for label, value in extra]
-    except ValueError as e:
-        raise ck2.Failed("Please check the numbers: %s" % e)
+    except (AttributeError, ValueError):
+        raise ck2.Failed(t("Write the frames as first-last, for example 1001-1240, and whole numbers in the other fields."))
     if last < first:
-        raise ck2.Failed("The last frame is before the first one.")
-    return first, last, p.value("Save results in"), values
+        raise ck2.Failed(t("The last frame is before the first one."))
+    return first, last, p.value(folder), values
 
 
 def _command(fn):
@@ -172,7 +176,7 @@ def _command(fn):
             nuke.message(str(e))
         except RuntimeError as e:  # Nuke's own export: a missing frame, a full disk, Cancel
             if "ancel" not in str(e):
-                nuke.message("CorridorKey: the export failed.\n%s" % e)
+                nuke.message(t("CorridorKey: the export failed.") + "\n%s" % e)
     return wrapped
 
 
@@ -180,8 +184,8 @@ def _command(fn):
 def key_selected():
     nodes = nuke.selectedNodes()
     if len(nodes) != 1:
-        raise ck2.Failed("Select one node: the Read with the green or blue screen (or any node after it).")
-    a = _ask("CorridorKey: key " + nodes[0].name(), nodes[0], [])
+        raise ck2.Failed(t("Select one node: the Read with the green or blue screen (or any node after it)."))
+    a = _ask(t("CorridorKey: key {name}", name=nodes[0].name()), nodes[0], [])
     if a:
         key(nodes[0], a[0], a[1], a[2])
 
@@ -190,11 +194,11 @@ def key_selected():
 def remove_selected():
     nodes = nuke.selectedNodes()
     if len(nodes) not in (1, 2):
-        raise ck2.Failed("Select the plate and the mask (for example a Read and a Roto), "
-                         "or one node that has the plate in RGB and the mask in alpha. White = erase.")
+        raise ck2.Failed(t("Select the plate and the mask (for example a Read and a Roto), "
+                           "or one node that has the plate in RGB and the mask in alpha. White = erase."))
     plate = next((n for n in nodes if n.Class() == "Read"), nodes[-1])
     mask = next((n for n in nodes if n is not plate), plate)
-    a = _ask("CorridorKey: remove from %s, mask %s" % (plate.name(), mask.name()), plate,
-             [("Working height (lines)", 480), ("Grow mask (pixels)", 8)])
+    a = _ask(t("CorridorKey: remove from {name}, mask {mask}", name=plate.name(), mask=mask.name()), plate,
+             [(t("Working height (lines)"), 480), (t("Grow mask (pixels)"), 8)])
     if a:
         remove(plate, mask, a[0], a[1], a[2], a[3][0], a[3][1])
