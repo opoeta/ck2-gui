@@ -1,6 +1,7 @@
 """Key tab: clip queue, CorridorKey settings, run/progress, preview."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from dataclasses import replace
@@ -114,9 +115,13 @@ class KeyTab(QWidget):
         self._linebuf = ""
         self._done_count = 0
         self._loading_job = False
+        self.others_working = lambda: ""  # set by the window: name of a busy tab
 
         self._build_ui()
         self._load_settings()
+        self._load_queue()
+        self.jobs_changed.connect(self._save_queue)
+        self.setAcceptDrops(True)
         self.refresh_engine()
 
     # ================================================================ UI
@@ -145,11 +150,14 @@ class KeyTab(QWidget):
         self.list.currentRowChanged.connect(self._select_job)
         ll.addWidget(self.list, 1)
         row = QHBoxLayout()
-        for text, fn in (("Add files…", self._add_files), ("Add folder…", self._add_folder),
-                         ("Remove", self._remove_selected), ("Clear", self._clear)):
+        self._idle_btns = []  # not during a run
+        for text, fn, always in (("Add files…", self._add_files, True), ("Add folder…", self._add_folder, True),
+                                 ("Remove", self._remove_selected, False), ("Clear", self._clear, False)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
+            if not always:
+                self._idle_btns.append(b)
         ll.addLayout(row)
         self._del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.list)
         self._del_shortcut.activated.connect(self._remove_selected)
@@ -261,6 +269,26 @@ class KeyTab(QWidget):
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
         sl.addWidget(g)
 
+        g = QGroupBox("Output location")
+        f = QFormLayout(g)
+        self.out_next = QRadioButton("Next to each clip (out_<name>/)")
+        self.out_custom = QRadioButton("Inside this folder:")
+        grp2 = QButtonGroup(self)
+        grp2.addButton(self.out_next)
+        grp2.addButton(self.out_custom)
+        f.addRow(self.out_next)
+        f.addRow(self.out_custom)
+        self.out_parent = QLineEdit()
+        ob = QHBoxLayout()
+        ob.addWidget(self.out_parent, 1)
+        b = QPushButton("…")
+        b.clicked.connect(self._browse_out_parent)
+        ob.addWidget(b)
+        f.addRow(ob)
+        self.out_custom.toggled.connect(self.out_parent.setEnabled)
+        self.out_next.toggled.connect(lambda _: self._refresh_job_out())
+        self.out_parent.editingFinished.connect(self._refresh_job_out)
+        sl.addWidget(g)
         g = QGroupBox("Image sequences")
         f = QFormLayout(g)
         self.fps = QDoubleSpinBox()
@@ -347,32 +375,16 @@ class KeyTab(QWidget):
                                                self.start_mode.setEnabled(not on)))
         sl.addWidget(g)
 
-        g = QGroupBox("Output location")
-        f = QFormLayout(g)
-        self.out_next = QRadioButton("Next to each clip (out_<name>/)")
-        self.out_custom = QRadioButton("Inside this folder:")
-        grp2 = QButtonGroup(self)
-        grp2.addButton(self.out_next)
-        grp2.addButton(self.out_custom)
-        f.addRow(self.out_next)
-        f.addRow(self.out_custom)
-        self.out_parent = QLineEdit()
-        ob = QHBoxLayout()
-        ob.addWidget(self.out_parent, 1)
-        b = QPushButton("…")
-        b.clicked.connect(self._browse_out_parent)
-        ob.addWidget(b)
-        f.addRow(ob)
-        self.out_custom.toggled.connect(self.out_parent.setEnabled)
-        self.out_next.toggled.connect(lambda _: self._refresh_job_out())
-        self.out_parent.editingFinished.connect(self._refresh_job_out)
-        sl.addWidget(g)
         sl.addStretch()
 
         scroll.setWidget(sw)
-        scroll.setMinimumWidth(360)
-        self.settings_panel = scroll
-        main.addWidget(scroll)
+        self.settings_panel = QWidget()
+        self.settings_panel.setMinimumWidth(360)
+        pl = QVBoxLayout(self.settings_panel)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addWidget(QLabel("<b>Settings</b>  <span style='color:#9a9a9a'>for all clips</span>"))
+        pl.addWidget(scroll, 1)
+        main.addWidget(self.settings_panel)
 
         # ---------------- right: preview
         self.preview = PreviewPane()
@@ -483,6 +495,39 @@ class KeyTab(QWidget):
         st("key/out_custom", self.out_custom.isChecked())
         st("key/out_parent", self.out_parent.text().strip())
 
+    # The list survives closing the app (and a crash).
+    _QUEUE = ("source", "input", "hint_path", "out_dir", "original_input", "roto_dir")
+
+    def _save_queue(self):
+        self.s.set("key/queue", json.dumps([
+            {"kind": j.kind, "hint_mode": j.hint_mode, "status": j.status, "note": j.note,
+             **{k: str(getattr(j, k)) for k in self._QUEUE if getattr(j, k)}} for j in self.jobs]))
+
+    def _load_queue(self):
+        try:
+            saved = json.loads(self.s.get("key/queue", "[]"))
+        except ValueError:
+            return
+        for d in saved:
+            j = Job(**{k: Path(v) if k in self._QUEUE else v for k, v in d.items()})
+            if not j.source.exists() or not j.input.exists():
+                self.log.line(f"{j.name} was on the list but isn't there any more: {j.input}")
+                continue
+            j.status = "queued" if j.status == "running" else j.status
+            self.jobs.append(j)
+            self.list.addItem(QListWidgetItem())
+            self._paint_item(self.list.count() - 1)
+        if self.jobs:
+            self.list.setCurrentRow(0)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.add_paths([Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()])
+        e.acceptProposedAction()
+
     def _fmt_changed(self):
         exr = self.fmt.currentData() == "exr"
         self.exr_dtype.setEnabled(exr)
@@ -537,9 +582,7 @@ class KeyTab(QWidget):
     # ================================================================ queue
 
     def add_paths(self, paths: list[Path]):
-        if self.runner.running:
-            return
-        known = {j.input for j in self.jobs}
+        known = {j.input for j in self.jobs} | {j.source for j in self.jobs}
         new = [j for j in jobs.jobs_from_paths(paths) if j.input not in known]
         if not new:
             self.log.line("Nothing usable found in what was added "
@@ -553,7 +596,10 @@ class KeyTab(QWidget):
             self.log.line(f"+ {j.name} ({'frame sequence' if j.kind == 'frames' else 'video'}, "
                           f"{HINT_TEXT[j.hint_mode]}"
                           f"{': ' + j.hint_path.name if j.hint_path else ''})")
-        self.list.setCurrentRow(self.list.count() - len(new))
+        if self.runner.running:
+            self.log.line("Added to the list. Press Key again when this run ends.")
+        else:
+            self.list.setCurrentRow(self.list.count() - len(new))
         self.jobs_changed.emit()
 
     def _paint_item(self, row: int):
@@ -569,6 +615,7 @@ class KeyTab(QWidget):
     def job_updated(self, j: Job):
         """Called when another tab (Roto) changed a job's hint or input."""
         if j in self.jobs:
+            self._save_queue()
             r = self.jobs.index(j)
             self._paint_item(r)
             if self.list.currentRow() == r:
@@ -602,6 +649,10 @@ class KeyTab(QWidget):
 
     def _clear(self):
         if self.runner.running:
+            return
+        if len(self.jobs) > 1 and QMessageBox.question(
+                self, "Clear the list", f"Take all {len(self.jobs)} clips off the list? Files on disk "
+                "aren't deleted.") != QMessageBox.StandardButton.Yes:
             return
         self.list.clear()
         self.jobs.clear()
@@ -648,6 +699,7 @@ class KeyTab(QWidget):
         j = self._sel()
         if not j:
             return
+        before = (j.hint_mode, j.hint_path, j.out_dir)
         j.hint_mode = self.hint_mode.currentData()
         txt = self.hint_path.text().strip()
         j.hint_path = Path(txt).expanduser() if txt else None
@@ -656,6 +708,9 @@ class KeyTab(QWidget):
         j.out_dir = Path(out).expanduser() if out else None
         if j.hint_mode != "none" and j.hint_path and not j.hint_path.exists():
             self.log.line(f"[warn] hint not found: {j.hint_path}")
+        if j.status == "done" and before != (j.hint_mode, j.hint_path, j.out_dir):
+            j.status = "queued"  # so the next run does it again
+        self._save_queue()
         self._paint_item(self.list.currentRow())
         self._update_preview(j)
 
@@ -725,6 +780,8 @@ class KeyTab(QWidget):
         self.stop_btn.setEnabled(on)
         self.settings_panel.setEnabled(not on)
         self.clip_box.setEnabled(not on and self._sel() is not None)
+        for b in self._idle_btns:
+            b.setEnabled(not on)
 
     def start(self):
         problem = self.s.problem()
@@ -756,6 +813,11 @@ class KeyTab(QWidget):
                     != QMessageBox.StandardButton.Yes:
                 return
             todo = list(self.jobs)
+        other = self.others_working()
+        if other and QMessageBox.question(
+                self, "Still working", f"{other} is still working and needs the graphics card. Stop it "
+                "and start keying?") != QMessageBox.StandardButton.Yes:
+            return
         self.save_settings()
         s.temp_dir.mkdir(parents=True, exist_ok=True)
         self._cur_settings = s
@@ -929,6 +991,7 @@ class KeyTab(QWidget):
             msg += f", {failed} failed"
         self.status.setText(msg)
         self.log.line(msg)
+        self._save_queue()
         notify("CorridorKey 2.0", msg)
         QApplication.alert(self.window())  # taskbar flash / dock bounce if the window is in the back
         j = self._sel()

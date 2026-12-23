@@ -20,7 +20,7 @@ from . import gpu
 from . import jobs
 from . import tools
 from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC_ENGINES, MAC_UI, apple_silicon,
-                   install_launcher)
+                   install_launcher, notify)
 from .plugins_panel import PluginsPanel
 from .roto_models import RotoModelsPanel
 from .procs import Cmd, CommandRunner, LogView
@@ -52,6 +52,7 @@ class Step:
 class SetupTab(QWidget):
     engine_changed = Signal()
     roto_models_changed = Signal()
+    checked = Signal()
 
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
@@ -93,7 +94,7 @@ class SetupTab(QWidget):
         return self._cuda_steps()
 
     def _apple_gpu_steps(self) -> list[Step]:
-        """Official engine on the Apple GPU: Homebrew tools + the official repo,
+        """Official engine on the Apple GPU: the official repo,
         macOS PyTorch, and apple_gpu.py to redirect CUDA calls to MPS."""
         mac = {s.key: s for s in self._mac_steps()}
         lin = {s.key: s for s in self._cuda_steps()}
@@ -214,7 +215,7 @@ class SetupTab(QWidget):
                  clone, check_fn=lambda: (self.engine / "infer.py").is_file()),
             Step("venv", "Python 3.12 environment",
                  "Creates engine/venv with uv (your system Python is too new for numpy<2).",
-                 lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", jobs.PYTHON_VERSION,
+                 lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", tools.python_for_venv(),
                                "venv"], cwd=self.engine)],
                  check_cmd=venv_check),
             Step("torch", f"PyTorch {gpu.GPUS[GPU][1]} – {gpu.GPUS[GPU][0]}",
@@ -226,8 +227,10 @@ class SetupTab(QWidget):
             Step("reqs", "Python requirements",
                  "transformers, timm, opencv, utils3d … from requirements.txt.",
                  lambda: [Cmd(tools.self_cmd("fix-reqs", str(self.engine)), quiet=True),
-                          Cmd([tools.uv(), "pip", "install", "--python", str(self.py),
-                               "-r", "requirements-ck2.txt"], cwd=self.engine)],
+                          Cmd([tools.uv(), "pip", "install", "--python", str(self.py), *tools.pip_from(GPU),
+                               "-r", str((tools.offline_pack(GPU) or self.engine)
+                                         / ("requirements.txt" if tools.offline_pack(GPU)
+                                            else "requirements-ck2.txt"))], cwd=self.engine)],
                  check_cmd=reqs_check),
             Step("weights", "Model weights (~5 GB)",
                  "CorridorKey 2.0 + C-RADIO (NVIDIA), MoGe-2 (Microsoft), RVM (Google).",
@@ -242,31 +245,25 @@ class SetupTab(QWidget):
         prec = lambda: self.s.precision  # noqa: E731
 
         def tools_ok():
-            return apple_silicon() and all(
-                shutil.which(t) for t in ("git", "ffmpeg", "ffprobe", "uv"))
+            return apple_silicon() and all(tools.find_tool(t) for t in ("ffmpeg", "ffprobe", "uv"))
 
         def tools_install():
             if not apple_silicon():
                 self.log.line("[error] This Mac has an Intel CPU. The MLX engine only runs "
                               "on Apple Silicon (M1 or newer), so CorridorKey 2.0 can't run here.")
                 return []
-            if not shutil.which("brew"):
-                self.log.line("[error] Homebrew isn't installed. Open https://brew.sh, paste "
-                              "its one-line install command into Terminal, then come back "
-                              "and press the button again.")
-                return []
-            return [Cmd(["brew", "install", "uv", "ffmpeg", "git"])]
+            return [Cmd(tools.self_cmd("fetch-tools"))]
 
         def clone():
             eng = self.engine
-            if eng.exists() and any(eng.iterdir()) and not (eng / ".git").exists():
+            if eng.exists() and any(eng.iterdir()) and not (eng / "corridorkey_mlx").exists():
                 self.log.line(f"[error] {eng} exists and isn't a corridorkey-v2-mlx "
-                              "checkout. Pick an empty or new folder.")
+                              "folder. Pick an empty or new folder.")
                 return []
             eng.parent.mkdir(parents=True, exist_ok=True)
-            if (eng / ".git").exists():
+            if (eng / ".git").exists() and shutil.which("git"):
                 return [Cmd(["git", "-C", str(eng), "pull", "--ff-only"])]
-            return [Cmd(["git", "clone", jobs.MLX_REPO_URL, str(eng)])]
+            return [Cmd(tools.self_cmd("fetch-repo", jobs.MLX_REPO_URL, str(eng)))]
 
         def venv_check():
             if not self.py.exists():
@@ -314,8 +311,8 @@ class SetupTab(QWidget):
             ]
 
         return [
-            Step("system", "Tools (Homebrew)",
-                 "Apple Silicon check, then uv, ffmpeg and git via Homebrew.",
+            Step("system", "Helper tools",
+                 "Apple Silicon check, then uv and ffmpeg in the app's own folder.",
                  tools_install, check_fn=tools_ok),
             Step("engine", "Get the CorridorKey MLX engine",
                  "Clones github.com/peterteravskis/corridorkey-v2-mlx (community "
@@ -323,7 +320,7 @@ class SetupTab(QWidget):
                  clone, check_fn=lambda: (self.engine / "corridorkey_mlx" / "cli.py").is_file()),
             Step("venv", "Python 3.12 environment",
                  "Creates engine/venv with uv (the engine requires exactly Python 3.12).",
-                 lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", jobs.PYTHON_VERSION,
+                 lambda: [Cmd([tools.uv(), "venv", "--clear", "--python", tools.python_for_venv(),
                                "venv"], cwd=self.engine)],
                  check_cmd=venv_check),
             Step("pkgs", "Python packages",
@@ -395,7 +392,8 @@ class SetupTab(QWidget):
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.token_edit.setPlaceholderText(
-            "Optional. Only if a model download says 401/403 (not saved)")
+            "Only for SAM 3, or if a model download says 401 / 403 (saved on this computer)")
+        self.token_edit.setText(self.s.get("roto/hf_token", "") or "")
         form.addRow("Hugging Face token:", self.token_edit)
         self.space_label = QLabel()
         form.addRow("", self.space_label)
@@ -404,9 +402,11 @@ class SetupTab(QWidget):
         box = QGroupBox("Install steps")
         grid = QGridLayout(box)
         grid.setColumnStretch(1, 1)
+        box.setMaximumWidth(1100)  # the state stays near its step on wide screens
         self.rows: dict[str, tuple[QLabel, QPushButton]] = {}
-        for i, st in enumerate(self.steps):
-            title = QLabel(f"<b>{i + 1}. {html.escape(st.title)}</b><br>"
+        self._state: dict[str, str] = {}
+        for i, st in enumerate(self.steps, 1):  # row 0: the buttons
+            title = QLabel(f"<b>{i}. {html.escape(st.title)}</b><br>"
                            f"<span style='color:#9a9a9a'>{html.escape(st.desc)}</span>")
             title.setTextFormat(Qt.TextFormat.RichText)
             status = QLabel()
@@ -433,7 +433,7 @@ class SetupTab(QWidget):
         btns.addWidget(self.stop_btn)
         btns.addWidget(self.check_btn)
         btns.addStretch()
-        grid.addLayout(btns, len(self.steps), 0, 1, 4)
+        grid.addLayout(btns, 0, 0, 1, 4)
 
         tools = QHBoxLayout()
         for text, fn in (("Update engine", self._update_engine),
@@ -457,6 +457,10 @@ class SetupTab(QWidget):
         self.roto_models = RotoModelsPanel(self.s, self.log)
         self.roto_models.changed.connect(self.roto_models_changed)
         self.engine_changed.connect(self.roto_models.refresh)
+        self.token_edit.editingFinished.connect(
+            lambda: self.roto_models.save_token(self.token_edit.text().strip()))
+        for r in (self.plugins.runner, self.roto_models.runner):
+            r.busy_changed.connect(lambda on: self.stop_btn.setEnabled(on or self.busy))
         top = QWidget()
         top_lay = QVBoxLayout(top)
         top_lay.setContentsMargins(0, 0, 0, 0)
@@ -478,10 +482,17 @@ class SetupTab(QWidget):
 
     def _set_status(self, step: Step, state: str, tip: str = ""):
         text, color = STATUS_STYLE[state]
+        self._state[step.key] = state
         lbl, _ = self.rows[step.key]
         lbl.setText(text)
         lbl.setStyleSheet(f"color:{color}; font-weight:600")
         lbl.setToolTip(tip)
+
+    @property
+    def needed(self) -> str:
+        """The first step whose check failed, for the status bar."""
+        return next((f"{i}. {st.title}" for i, st in enumerate(self.steps, 1)
+                     if self._state.get(st.key) in ("missing", "failed")), "")
 
     def _set_busy(self, busy: bool):
         self.run_all_btn.setEnabled(not busy)
@@ -602,6 +613,11 @@ class SetupTab(QWidget):
                 self._set_status(st, "done" if st.check_fn() else "missing")
             elif st.check_cmd and st.check_cmd() is None:
                 self._set_status(st, "missing")
+            elif st.key == "verify" and self.s.get("verified", "") == self._verify_id():
+                self._set_status(st, "done")
+
+    def _verify_id(self) -> str:
+        return f"{self.engine}|{GPU}|{gpu.GPUS[GPU][1]}"
 
     def check_all(self):
         """Run every check (including the slower Python imports)."""
@@ -613,6 +629,7 @@ class SetupTab(QWidget):
         def nxt():
             if not self._pending:
                 self._set_busy(False)
+                self.checked.emit()
                 return
             st = self._pending.pop(0)
             self._set_status(st, "checking")
@@ -695,6 +712,8 @@ class SetupTab(QWidget):
             return
         if not st.recheck or (not st.check_fn and not st.check_cmd):
             self._set_status(st, "done")
+            if st.key == "verify":
+                self.s.set("verified", self._verify_id())
             self._next_step()
             return
         self._check(st, lambda ok2: self._after_recheck(st, ok2))
@@ -711,8 +730,7 @@ class SetupTab(QWidget):
 
     def _hint_on_failure(self, st: Step):
         hints = {
-            "system": ("In Terminal:  brew install uv ffmpeg git" if MAC_UI else
-                       "Check your internet connection and run this step again."),
+            "system": "Check your internet connection, then run again.",
             "weights": "If the error mentions 401/403, open the model page named in the "
                        "error (for example "
                        "https://huggingface.co/nvidia/C-RADIOv4-SO400M), accept the "
@@ -738,8 +756,11 @@ class SetupTab(QWidget):
         self._cur = None
         self._set_busy(False)
         self._update_space()
-        self.log.line("✓ All done. Switch to the Key tab." if ok
-                      else "✗ Stopped. Fix the problem above and press the button again.")
+        msg = ("✓ All done. Switch to the Key tab." if ok
+               else "✗ Stopped. Fix the problem above and press the button again.")
+        self.log.line(msg)
+        notify("CorridorKey 2.0 Setup", msg)
+        QApplication.alert(self.window())
         self.engine_changed.emit()
 
     def stop(self):

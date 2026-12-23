@@ -16,10 +16,14 @@ datas = [
     (str(ROOT / "ck2" / "ck2_compat.py"), "ck2"),    # copied into the engine's environment
     (str(ROOT / "ck2" / "roto_worker.py"), "ck2"),
     (str(ROOT / "ck2" / "extra_models.py"), "ck2"),
+    (str(ROOT / "ck2" / "tunet"), "ck2/tunet"),          # TuNet: run by the engine's own Python
+    (str(ROOT / "ck2" / "lang"), "ck2/lang"),
     (str(ROOT / "ck2" / "ck2_masks.py"), "ck2"),         # imported by roto_worker.py (engine / roto-env Python)
     (str(ROOT / "ck2" / "setup_roto_env.py"), "ck2"),    # Setup -> Roto models
     (str(ROOT / "ck2-gui.svg"), "."),
 ]
+if (ROOT / "packaging" / "vendor").is_dir():         # uv, ffmpeg, Python 3.12: packaging/vendor.py
+    datas.append((str(ROOT / "packaging" / "vendor"), "vendor"))
 hidden = ["ck2.dcc_plugins", "ck2.bugreport", "ck2.plugins_panel", "certifi"]
 excludes = ["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
             "PySide6.QtQuick3D", "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtMultimedia",
@@ -37,6 +41,6 @@ coll = COLLECT(gui, task, a.binaries, a.datas, name="ck2-gui", upx=False)
 
 if IS_MAC:
     app = BUNDLE(coll, name="CorridorKey 2.0.app", icon=ICON, bundle_identifier="io.github.roosaramendis.ck2-gui",
-                 info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0",
+                 info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "14.0",
                              "CFBundleShortVersionString": open(ROOT / "ck2" / "__init__.py").read()
                              .split('__version__ = "')[1].split('"')[0]})

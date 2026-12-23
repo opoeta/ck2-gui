@@ -95,7 +95,10 @@ def detect(choice: str = "auto") -> str:
 
 def torch_install(gpu: str) -> list[str]:
     """Arguments after `uv pip install --python <py>`."""
-    _, _, pkgs, index, _ = GPUS[gpu]
+    from .tools import pip_from
+    _, version, pkgs, index, _ = GPUS[gpu]
+    if pip_from(gpu):  # by name: AMD's Windows build is a list of addresses
+        return [f"torch=={version}", "torchvision", *pip_from(gpu)]
     return [*pkgs, *(["--index-url", index] if index else [])]
 
 

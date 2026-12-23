@@ -19,6 +19,7 @@ from . import cli
 from .gpu import GPUS
 from .plat import APP_ROOT, BACKEND, GPU, IS_MAC, fix_path, mac_hardware
 from .setup_tab import SetupTab
+from .train_tab import TrainTab
 
 ACCENT = "#46b46e"
 
@@ -115,14 +116,20 @@ class MainWindow(QMainWindow):
         self.hint = RotoTab(self.s, self.key)              # helper matte for CorridorKey's Hint input
         self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
         self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
+        self.train = TrainTab(self.s, self.key)            # TuNet: learns a look from example frames
         self.tabs.addTab(self.key, "Key")
         self.tabs.addTab(self.hint, "Hint")
         self.tabs.addTab(self.roto, "Roto")
         self.tabs.addTab(self.remove, "Remove")
+        self.tabs.addTab(self.train, "Train")
         self.tabs.addTab(self.setup, "Setup")
         for t in (self.hint, self.roto, self.remove):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
+            self.train.run_started.connect(t.release)
+            t.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
+        self.key.others_working = self._busy_sam
+        self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
         self.hint.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.roto.refresh_clips)
         self.setCentralWidget(self.tabs)
@@ -141,6 +148,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(GpuMonitor(self))
         self._update_engine_lbl()
         self.setup.engine_changed.connect(self._update_engine_lbl)
+        self.setup.checked.connect(self._update_engine_lbl)
 
         if self.s.problem():
             self.tabs.setCurrentWidget(self.setup)  # triggers check_all via _tab_changed
@@ -153,14 +161,19 @@ class MainWindow(QMainWindow):
         from .bugreport import BugReportDialog
         logs = {"setup": self.setup.log.toPlainText(), "key": self.key.log.toPlainText(),
                 "hint": self.hint.log.toPlainText(), "roto": self.roto.log.toPlainText(),
-                "remove": self.remove.log.toPlainText()}
+                "remove": self.remove.log.toPlainText(), "train": self.train.log.toPlainText()}
         BugReportDialog(self.s, logs, self).exec()
 
     def _update_engine_lbl(self):
         prob = self.s.problem()
         kind = {"mlx": "MLX", "mps": "Apple GPU"}.get(BACKEND) or GPUS[GPU][0]
-        self.engine_lbl.setText(f"{kind} engine: {self.s.engine_dir}  ·  "
-                                + ("ready" if not prob else prob.lower()))
+        state = prob.lower() if prob else f"Setup: {self.setup.needed} needs a run" if self.setup.needed \
+            else "ready"
+        self.engine_lbl.setText(f"{kind} engine: {self.s.engine_dir}  ·  {state}")
+
+    def _busy_sam(self) -> str:
+        return next((t.name for t in (self.hint, self.roto, self.remove) if t.worker.working()),
+                    "Train" if self.train.busy else "")
 
     def _tab_changed(self, _):
         if self.tabs.currentWidget() is self.setup and not self.setup.busy:
@@ -172,7 +185,7 @@ class MainWindow(QMainWindow):
             self.tabs.currentWidget().refresh_clips()
 
     def closeEvent(self, e):
-        if self.key.busy or self.setup.busy:
+        if self.key.busy or self.setup.busy or self._busy_sam():
             r = QMessageBox.question(self, "Still working",
                                      "A job is still running. Stop it and quit?")
             if r != QMessageBox.StandardButton.Yes:
@@ -188,6 +201,7 @@ class MainWindow(QMainWindow):
         self.hint.shutdown()
         self.roto.shutdown()
         self.remove.shutdown()
+        self.train.shutdown()
         e.accept()
 
 

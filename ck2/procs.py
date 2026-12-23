@@ -97,6 +97,7 @@ class CommandRunner(QObject):
 
     output = Signal(str)
     finished = Signal(bool)
+    busy_changed = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -113,6 +114,7 @@ class CommandRunner(QObject):
             raise RuntimeError("runner busy")
         self._queue = list(cmds)
         self._stopping = False
+        self.busy_changed.emit(True)
         self._next()
 
     def _next(self):
@@ -169,6 +171,7 @@ class CommandRunner(QObject):
 
     def _done(self, ok: bool):
         self._queue = []
+        self.busy_changed.emit(False)
         self.finished.emit(ok)
 
     def wait(self, ms: int) -> bool:

@@ -64,6 +64,49 @@ def tools_dir() -> Path:
     return d
 
 
+def bundled_dir() -> Path:
+    """uv, ffmpeg and Python shipped inside the packaged app (packaging/vendor.py)."""
+    return resource_root() / "vendor"
+
+
+def bundled_python(where: Path) -> Path:
+    return where / "python" / ("python.exe" if IS_WIN else "bin/python3.12")
+
+
+def python_for_venv() -> str:
+    """What `uv venv --python` gets: the app's own Python 3.12, else the version to download.
+    A copy outside the app, because an AppImage's inside is gone when it closes."""
+    ours = data_dir() / "python"
+    if not bundled_python(data_dir()).is_file() and bundled_python(bundled_dir()).is_file():
+        tmp = data_dir() / "python.new"
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(bundled_dir() / "python", tmp, symlinks=True)
+        shutil.rmtree(ours, ignore_errors=True)
+        tmp.rename(ours)
+    return str(bundled_python(data_dir())) if bundled_python(data_dir()).is_file() else "3.12"
+
+
+def offline_pack(gpu: str) -> Path | None:
+    """Folder with every Python package for this graphics card, if there is one: `offline` next
+    to the app or in its data folder, or $CK2_OFFLINE. Installs then need no internet for them."""
+    app = Path(os.environ.get("APPIMAGE") or sys.executable).parent
+    if IS_MAC and FROZEN:
+        app = app.parents[2]  # next to the .app, not inside
+    for d in (os.environ.get("CK2_OFFLINE"), app / "offline" if FROZEN else None, data_dir() / "offline"):
+        try:
+            if d and json.loads((Path(d) / "pack.json").read_text())["gpu"] == gpu:
+                return Path(d)
+        except (OSError, ValueError, KeyError):
+            pass
+    return None
+
+
+def pip_from(gpu: str) -> list[str]:
+    """Extra `uv pip install` arguments: take packages from the offline pack, if there is one."""
+    d = offline_pack(gpu)
+    return ["--no-index", "--find-links", str(d)] if d else []
+
+
 def log_dir() -> Path:
     d = data_dir() / "logs"
     d.mkdir(parents=True, exist_ok=True)
@@ -98,7 +141,7 @@ def fix_path():
     """Apps started from a menu/Dock get a short PATH: add our tools folder and
     the usual user/Homebrew locations."""
     _restore_frozen_env()
-    extra = [str(tools_dir())]
+    extra = [str(tools_dir()), str(bundled_dir())]
     if not IS_WIN:
         extra += ["/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin"),
                   str(Path.home() / ".cargo/bin")]
@@ -110,10 +153,10 @@ def fix_path():
 
 
 def find_tool(name: str) -> str | None:
-    """Our downloaded copy first (known-good), then the system's."""
-    ours = tools_dir() / exe(name)
-    if ours.is_file():
-        return str(ours)
+    """Our downloaded copy first (known-good), then the packaged one, then the system's."""
+    for d in (tools_dir(), bundled_dir()):
+        if (d / exe(name)).is_file():
+            return str(d / exe(name))
     return shutil.which(name)
 
 
@@ -262,8 +305,15 @@ def fetch_ffmpeg():
         print(f"ffmpeg: already here ({find_tool('ffmpeg')})")
         return
     td = tools_dir()
-    if IS_MAC:
-        raise SystemExit("On macOS install ffmpeg with Homebrew:  brew install ffmpeg")
+    if IS_MAC:  # static builds that only need macOS itself, from ffmpeg.martin-riedl.de
+        for name in ("ffmpeg", "ffprobe"):
+            arc = td / f"{name}.zip"
+            download(f"https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/{name}.zip", arc, name)
+            unpack(arc, td)
+            arc.unlink(missing_ok=True)
+            _make_executable(td / name)
+        print(f"ffmpeg: installed in {td}")
+        return
     # Static builds (no system libraries needed) from github.com/BtbN/FFmpeg-Builds
     base = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
     arm = platform.machine().lower() in ("arm64", "aarch64")
@@ -332,8 +382,7 @@ def run_task(args: list[str]) -> int:
         name, rest = args[0], args[1:]
         if name == "fetch-tools":
             fetch_uv()
-            if not IS_MAC:
-                fetch_ffmpeg()
+            fetch_ffmpeg()
         elif name == "fetch-repo":
             fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "")
         elif name == "fetch-extra":

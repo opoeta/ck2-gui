@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ck2"))
 import roto_worker  # noqa: E402  (first: it turns on OpenCV's EXR support)
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+import torch  # noqa: E402
 
 FAKE = '''
 import numpy as np
@@ -26,6 +27,9 @@ with tempfile.TemporaryDirectory() as td:
     for d in ("src", "masks", "code/propainterx"):
         (td / d).mkdir(parents=True)
     (td / "code/propainterx/propainterx_pipeline.py").write_text(FAKE)
+    (td / "code/weights").mkdir()
+    for n in ("ProPainter", "recurrent_flow_completion"):  # old format: re-saved on first use
+        torch.save({"n": 1}, td / f"code/weights/{n}.pth", _use_new_zipfile_serialization=False)
     img = np.random.default_rng(0).uniform(0, 4, (270, 480, 3)).astype(np.float32)  # HDR, linear
     mask = np.zeros((270, 480), np.uint8)
     cv2.circle(mask, (240, 135), 40, 255, -1)

@@ -66,14 +66,9 @@ class RemoveTab(RotoTab):
         self.apply_btn = QPushButton("Erase from the whole clip")
         self.apply_btn.setObjectName("primary")
         self.apply_btn.clicked.connect(self.remove)
-        pl.addWidget(self.apply_btn)
-        self.stop_btn = QPushButton("Stop")
-        self.stop_btn.setVisible(False)
-        self.stop_btn.clicked.connect(self.worker.kill)  # remove()'s callback cleans up
-        pl.addWidget(self.stop_btn)
         self.apply_status = QLabel("")
         self.apply_status.setWordWrap(True)
-        pl.addWidget(self.apply_status)
+
     # ------------------------------------------------------------ what differs from Hint
 
     def _roto_dir(self, j: Job) -> Path:
@@ -114,8 +109,6 @@ class RemoveTab(RotoTab):
             return
 
         def done(r):
-            self.stop_btn.setVisible(False)
-            self.clip_combo.setEnabled(True)
             self.prog.setValue(self.prog.maximum() if r.get("ok") else 0)
             if not r.get("ok"):
                 self.apply_status.setText(f"Not finished: {r.get('error', 'see the log')}")
@@ -133,20 +126,13 @@ class RemoveTab(RotoTab):
                     self.log.line(f"Cleaned clip: {out}")
                     if self.to_queue.isChecked():
                         self.key.add_paths([out])
-            QTimer.singleShot(0, self._reopen)
+            self._reopen_timer.start()  # ProPainterX's memory goes back to SAM
 
+        self.track_status.setText("")
         self.apply_status.setText("Erasing… this takes a while on long clips.")
-        self.stop_btn.setVisible(True)
-        self.clip_combo.setEnabled(False)
         self.worker.send(done, cmd="remove", masks_dir=str(self.dir / "masks"), src=str(src),
                          kind=j.kind, out=str(part), grow=self.grow.value(),
                          lines=self.lines.currentData(), code_dir=str(removal.removal_dir(self.s.engine_dir)),
                          method=self.method.currentData(),
                          linear=j.kind == "frames" and self.key.frame_linear.isChecked())
         self._update_enabled()
-
-    def _reopen(self):
-        """Back to picking: ProPainterX's memory is freed and SAM opens the clip again."""
-        self.worker.stop_worker()
-        self.nframes = 0  # when another tab is in front, the clip opens on the way back
-        self._auto_load()

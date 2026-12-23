@@ -50,6 +50,9 @@ jobs:
       - name: Icons
         run: python packaging/make_icons.py
 
+      - name: uv, ffmpeg and Python inside the app
+        run: python packaging/vendor.py
+
       - name: PyInstaller
         run: pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/ck2-gui.spec
 

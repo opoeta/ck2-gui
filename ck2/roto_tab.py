@@ -53,6 +53,7 @@ def roto_env_python(engine: Path) -> Path:
     return env / ("Scripts/python.exe" if IS_WIN else "bin/python")
 
 
+LONG = {"track", "matte", "videomama", "export_hint", "garbage", "export_matte", "shapes", "remove"}
 SOFT = {"matanyone": "MatAnyone 2", "videomama": "VideoMaMa"}  # edges made after tracking
 
 
@@ -68,6 +69,7 @@ class RotoWorker(QProcess):
     log = Signal(str)
     progress = Signal(int, int)
     died = Signal()
+    settled = Signal()  # a command ended and nothing waits
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -106,6 +108,11 @@ class RotoWorker(QProcess):
     def busy(self) -> bool:
         return self._pending is not None or bool(self._queue)
 
+    def working(self) -> bool:
+        """A long job whose result would be lost (not loading a model or a quick preview)."""
+        cmds = [c for c, _ in ([self._pending] if self._pending else []) + self._queue]
+        return any(c.get("cmd") in LONG for c in cmds)
+
     def send(self, cb=None, **cmd):
         self._queue.append((cmd, cb))
         self._pump()
@@ -141,6 +148,8 @@ class RotoWorker(QProcess):
                 if cb:
                     cb(msg)
                 self._pump()
+                if not self.busy():
+                    self.settled.emit()
 
     def _on_exit(self):
         pending = [self._pending] if self._pending else []
@@ -148,8 +157,9 @@ class RotoWorker(QProcess):
         self.session_dir = None
         for _cmd, cb in pending:
             if cb:
-                cb({"ok": False, "error": "worker stopped"})
+                cb({"ok": False, "error": "stopped"})
         self.died.emit()
+        self.settled.emit()
 
     def stop_worker(self, wait_ms=3000):
         if not self.running():
@@ -392,6 +402,7 @@ def _slider(lo, hi, val, suffix=" px"):
 
 class RotoTab(QWidget):
     applied = Signal(object)  # Job
+    request_setup = Signal()
     _tabs: list = []  # every Hint / Roto / Remove tab: only one keeps a model in GPU memory
     NAME = NS = ""    # set by RemoveTab
     PICK, UNPICK = "keep", "remove"  # what a click / right-click does, for the labels
@@ -425,6 +436,9 @@ class RotoTab(QWidget):
         self._build_ui()
         self._save_timer = QTimer(self, singleShot=True, interval=600)
         self._save_timer.timeout.connect(self._save_state)
+        self._reopen_timer = QTimer(self, singleShot=True, interval=0)
+        self._reopen_timer.timeout.connect(self._reopen)
+        self.worker.settled.connect(self._others_settled)
         self.refresh_clips()
         self._update_enabled()
 
@@ -441,6 +455,7 @@ class RotoTab(QWidget):
         self.banner = QLabel()
         self.banner.setWordWrap(True)
         self.banner.setStyleSheet("background:#4a3a14; color:#ffd27f; padding:8px; border-radius:4px")
+        self.banner.linkActivated.connect(lambda _: self.request_setup.emit())
         ll.addWidget(self.banner)
         tools = QHBoxLayout()
         self.tool_group = QButtonGroup(self)
@@ -497,7 +512,6 @@ class RotoTab(QWidget):
         scroll.setWidgetResizable(True)
         # Never scroll sideways: everything below wraps or elides to the panel width.
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setMinimumWidth(330)
         panel = QWidget()
         panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         pl = QVBoxLayout(panel)
@@ -532,10 +546,10 @@ class RotoTab(QWidget):
         self._narrow(self.obj_combo)
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
         f.addRow(f"{self.PICK.capitalize()}:", self.obj_combo)
-        b_add = QPushButton("+ Object")
+        b_add = self.b_add = QPushButton("+ Object")
         b_add.setToolTip(f"Another person/prop to {self.PICK} (all objects are combined)")
         b_add.clicked.connect(self._add_obj)
-        b_del = QPushButton("Delete object")
+        b_del = self.b_del = QPushButton("Delete object")
         b_del.clicked.connect(self._del_obj)
         self.undo_btn = QPushButton("Undo")
         self.undo_btn.clicked.connect(self._undo)
@@ -568,6 +582,10 @@ class RotoTab(QWidget):
         self.prog.setRange(0, 1)
         self.prog.setValue(0)
         f.addRow(self.prog)
+        self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setVisible(False)
+        self.stop_btn.clicked.connect(self._stop_work)
+        f.addRow(self.stop_btn)
         self.track_status = QLabel("Not tracked yet.")
         self.track_status.setWordWrap(True)
         f.addRow(self.track_status)
@@ -583,11 +601,18 @@ class RotoTab(QWidget):
         self.log.setMinimumHeight(140)
         pl.addWidget(self.log, 1)
         scroll.setWidget(panel)
-        split.addWidget(scroll)
+        right = QWidget()  # the main button stays in view below the scrolling settings
+        right.setMinimumWidth(330)
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(scroll, 1)
+        rl.addWidget(self.apply_btn)
+        rl.addWidget(self.apply_status)
+        split.addWidget(right)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 0)
         split.setSizes([1040, 440])
-        for b in panel.findChildren(QPushButton):  # long labels shrink instead of widening the panel
+        for b in right.findChildren(QPushButton):  # long labels shrink instead of widening the panel
             if b.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Ignored:
                 b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.view.set_message("Pick a clip on the right; it loads automatically.")
@@ -643,10 +668,8 @@ class RotoTab(QWidget):
         self.apply_btn = QPushButton("✓  Use for this clip in the Key queue")
         self.apply_btn.setObjectName("primary")
         self.apply_btn.clicked.connect(self.apply)
-        pl.addWidget(self.apply_btn)
         self.apply_status = QLabel("")
         self.apply_status.setWordWrap(True)
-        pl.addWidget(self.apply_status)
         for sl in (self.grow, self.soften, self.margin, self.feather):
             sl.valueChanged.connect(lambda _: self._save_timer.start())
         self.garbage_on.toggled.connect(lambda _: self._save_timer.start())
@@ -674,6 +697,7 @@ class RotoTab(QWidget):
         f = QFormLayout(g)
         self.out_edit = QLineEdit(self.s.get(f"{self.ns}/out_dir", "") or "")
         self.out_edit.setPlaceholderText("next to the clip: <clip>_roto_export")
+        self.out_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         b = QPushButton("…")
         b.setFixedWidth(32)
         b.clicked.connect(self._browse_out)
@@ -695,10 +719,8 @@ class RotoTab(QWidget):
         self.apply_btn = QPushButton("⬇  Export")
         self.apply_btn.setObjectName("primary")
         self.apply_btn.clicked.connect(self.export_matte)
-        pl.addWidget(self.apply_btn)
         self.apply_status = QLabel("")
         self.apply_status.setWordWrap(True)
-        pl.addWidget(self.apply_status)
         self._edges_note()
 
     def _edges_note(self):
@@ -759,7 +781,7 @@ class RotoTab(QWidget):
         idx = self.clip_combo.currentData()
         if idx is None or idx >= len(self.key.jobs):
             return
-        if self.job is self.key.jobs[idx] and self.nframes:
+        if self.job is self.key.jobs[idx] and self.nframes and self.worker.running():
             return
         self.load_clip()
 
@@ -776,7 +798,18 @@ class RotoTab(QWidget):
         if self.matte and not self._python().exists():
             return ("Roto runs in its own environment with the newest models: install it in "
                     "Setup → Roto models (a few GB, once).")
+        for other in RotoTab._tabs:  # they share the GPU memory
+            if other is not self and other.worker.working():
+                return (f"{other.name} is still working on {other.job.name}. This tab opens when "
+                        "it's done.")
         return None
+
+    def _others_settled(self):
+        """Another tab's long job ended: this one may have been waiting for the GPU."""
+        for t in RotoTab._tabs:
+            if t is not self and t.isVisible():
+                t._update_enabled()
+                t._auto_load()
 
     def _python(self) -> Path:
         eng = self.s.engine_dir
@@ -786,11 +819,18 @@ class RotoTab(QWidget):
         self._edges_note()
         why = self.available()
         self.banner.setVisible(bool(why))
-        self.banner.setText(f"⚠  {why}" if why else "")
+        self.banner.setText(f"⚠  {why}" + ("  <a href='#' style='color:#ffe2a8'>Open the Setup tab</a>"
+                                          if "Setup" in why else "") if why else "")
         has = self.nframes > 0
         for w in (self.track_btn, self.apply_btn, self.undo_btn, self.clear_btn, self.reset_btn):
             w.setEnabled(has and not why and not self.worker.busy())
-        self.load_btn.setEnabled(not why and self.clip_combo.count() > 0)
+        working = self.worker.working()
+        for w in (self.b_add, self.b_del):
+            w.setEnabled(has and not working)
+        for w in (self.clip_combo, self.model_combo):  # the running job belongs to this clip
+            w.setEnabled(not working)
+        self.stop_btn.setVisible(working)
+        self.load_btn.setEnabled(not why and not working and self.clip_combo.count() > 0)
 
     def refresh_clips(self):
         cur = self.clip_combo.currentData()
@@ -801,6 +841,10 @@ class RotoTab(QWidget):
         if cur is not None and cur < self.clip_combo.count():
             self.clip_combo.setCurrentIndex(cur)
         self.clip_combo.blockSignals(False)
+        if not self.key.jobs:
+            self.view.set_message("Add a clip in the Key tab first.")
+        elif not self.nframes:
+            self.view.set_message("Pick a clip on the right; it loads automatically.")
         self._update_enabled()
 
     def _mark(self, j: Job) -> str:
@@ -851,7 +895,21 @@ class RotoTab(QWidget):
     def _on_worker_died(self):
         self._prompt_busy = False
         self.log.line("[worker] stopped.")
+        if self.nframes:
+            self._save_state()
+            self.nframes = 0  # nothing works without it: the clip opens again when the tab is shown
+            self.track_status.setText("SAM was closed. Press Reload clip to go on.")
         self._update_enabled()
+
+    def _stop_work(self):
+        self.worker.kill()  # the running job's callback cleans up
+        self._reopen_timer.start()
+
+    def _reopen(self):
+        """A fresh SAM on the same clip: after a stop, or to free another model's memory."""
+        self.worker.stop_worker()
+        self.nframes = 0  # when another tab is in front, the clip opens on the way back
+        self._auto_load()
 
     def release(self):
         """Free GPU memory (called before CorridorKey keying starts)."""
@@ -904,13 +962,17 @@ class RotoTab(QWidget):
             return
         frames.mkdir(parents=True, exist_ok=True)
         src = self._source(j)
-        if j.kind == "frames":
+        if j.kind == "frames":  # a list: ffmpeg for Windows can't read "*.png"
             info = jobs.probe(src)
             ext = info.ext if info else ".png"
             linear = ext == ".exr" and self.key.frame_linear.isChecked()
-            args = ["-v", "error", "-y", "-framerate", "24",
-                    *(["-apply_trc", "iec61966_2_1"] if linear else []),
-                    "-pattern_type", "glob", "-i", f"{jobs.glob.escape(str(src))}/*{ext}"]
+            names = sorted(p for p in src.iterdir() if p.suffix.lower() == ext.lower()
+                           and not jobs.is_hint_name(p.name))
+            listing = self.dir / "frames.txt"
+            listing.write_text("".join("file '{}'\n".format(p.as_posix().replace("'", "'\\''"))
+                                       for p in names), encoding="utf-8")
+            args = ["-v", "error", "-y", *(["-apply_trc", "iec61966_2_1"] if linear else []),
+                    "-f", "concat", "-safe", "0", "-i", str(listing), "-fps_mode", "passthrough"]
         else:
             args = ["-v", "error", "-y", "-i", str(src), "-fps_mode", "passthrough"]
         if self.matte:  # Roto: full resolution, best JPEG quality
@@ -1070,7 +1132,7 @@ class RotoTab(QWidget):
         if self.nframes == 0 or not self.worker.running():
             return False
         if getattr(self.worker, "session_dir", None) != str(self.dir / "frames"):
-            self.log.line("Still loading SAM, try again in a moment.")
+            self.track_status.setText("Still loading SAM, try again in a moment.")
             return False
         return True
 
@@ -1160,6 +1222,11 @@ class RotoTab(QWidget):
         self._show_marks()
 
     def _del_obj(self):
+        n = sum(1 for p in self.prompts.get(self.obj, {}).values() if self._used(p))
+        if n and QMessageBox.question(
+                self, "Delete object", f"Delete object {self.obj} and its picks? Frames with picks: {n}. "
+                "This can't be undone.") != QMessageBox.StandardButton.Yes:
+            return
         if self.obj in self.prompts:
             del self.prompts[self.obj]
         remaining = sorted(self.prompts, key=int)
@@ -1191,10 +1258,10 @@ class RotoTab(QWidget):
         masks = self.dir / "masks"
         for sub in ("masks", "objects", "matte"):
             shutil.rmtree(self.dir / sub, ignore_errors=True)
+        self.tracked = self.stale = False
         self.prog.setRange(0, self.nframes)
         self.prog.setValue(0)
         self.track_status.setText("Tracking…")
-        self.track_btn.setEnabled(False)
         soft = self.edges.currentData() if self.matte else ""
         if soft == "matanyone" and not matanyone_installed(self.s.engine_dir):
             self.log.line("MatAnyone 2 isn't installed (Setup → Roto models): edges come from SAM.")
@@ -1295,7 +1362,6 @@ class RotoTab(QWidget):
         if not size[0]:
             QMessageBox.warning(self, "Apply", f"Can't read {src}.")
             return
-        self.apply_btn.setEnabled(False)
         self.apply_status.setText("Writing hint…")
         self._save_state()
 
@@ -1340,6 +1406,7 @@ class RotoTab(QWidget):
         self.worker.send(hint_done, cmd="export_hint", masks_dir=str(self.dir / "masks"),
                          size=list(size), out_dir=str(self.dir / "hint"),
                          grow=self.grow.value(), soften=self.soften.value())
+        self._update_enabled()
 
     def export_matte(self):
         """Roto: full-resolution EXRs (matte / cutout) and Fusion shapes."""
@@ -1359,7 +1426,6 @@ class RotoTab(QWidget):
             else j.source.parent / f"{j.name}_roto_export"
         alpha_dir = self.dir / ("matte" if self.edges_used in SOFT else "masks")
         self._save_state()
-        self.apply_btn.setEnabled(False)
         self.prog.setRange(0, self.nframes)
         self.prog.setValue(0)
         made = []
@@ -1403,6 +1469,7 @@ class RotoTab(QWidget):
                              alpha=self.exp_alpha.isChecked(), cutout=self.exp_cutout.isChecked())
         else:
             shapes()
+        self._update_enabled()
 
     # ================================================================ state
 

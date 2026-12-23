@@ -81,21 +81,11 @@ class RotoModelsPanel(QGroupBox):
         self.ma_cb.toggled.connect(lambda v: self.s.set("roto/want_matanyone", v))
         lay.addWidget(self.ma_cb)
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Hugging Face token (SAM 3):"))
-        self.token = QLineEdit(self.s.get("roto/hf_token", "") or "")
-        self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("only for SAM 3 (saved on this computer)")
-        self.token.editingFinished.connect(self._save_token)
-        row.addWidget(self.token, 1)
-        b = QPushButton("Get access…")
+        b = QPushButton("Get access to SAM 3…")
         b.setToolTip("SAM 3 is gated by Meta: request access with a free Hugging Face account, "
-                     "then create a 'Read' token and paste it here.")
+                     "then create a 'Read' token and paste it into 'Hugging Face token' above.")
         b.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl(SAM3_URL)),
                                    QDesktopServices.openUrl(QUrl(TOKENS_URL))))
-        row.addWidget(b)
-        lay.addLayout(row)
-
         btns = QHBoxLayout()
         self.install_btn = QPushButton("Install / update")
         self.install_btn.setObjectName("primary")
@@ -104,7 +94,7 @@ class RotoModelsPanel(QGroupBox):
         self.rm_ma_btn.clicked.connect(lambda: self._run(["--remove-matanyone"], "Removing MatAnyone 2"))
         self.rm_btn = QPushButton("Remove all")
         self.rm_btn.clicked.connect(self._remove_all)
-        for w in (self.install_btn, self.rm_ma_btn, self.rm_btn):
+        for w in (self.install_btn, self.rm_ma_btn, self.rm_btn, b):
             btns.addWidget(w)
         btns.addStretch()
         lay.addLayout(btns)
@@ -130,7 +120,7 @@ class RotoModelsPanel(QGroupBox):
             txt = (f"<span style='color:{OK}'>✓ Installed</span>: SAM 2.1 and SAM 3"
                    + (", MatAnyone 2 (non-commercial)" if ma else
                       f" <span style='color:{DIM}'>· MatAnyone 2 not installed: edges from SAM</span>"))
-            if not self.token.text().strip():
+            if not self.s.get("roto/hf_token", ""):
                 txt += f"<br><span style='color:{DIM}'>SAM 3 also needs a Hugging Face token.</span>"
         else:
             txt = f"<span style='color:{DIM}'>Not installed.</span>"
@@ -141,8 +131,7 @@ class RotoModelsPanel(QGroupBox):
         self.rm_ma_btn.setEnabled(have and ma and not busy)
         self.rm_btn.setEnabled(have and not busy)
 
-    def _save_token(self):
-        tok = self.token.text().strip()
+    def save_token(self, tok: str):
         if tok == (self.s.get("roto/hf_token", "") or ""):
             return
         self.s.set("roto/hf_token", tok)
@@ -155,7 +144,6 @@ class RotoModelsPanel(QGroupBox):
     # ------------------------------------------------------------------ actions
 
     def install(self):
-        self._save_token()
         args = []
         if self.ma_cb.isChecked():
             if not matanyone_installed(self.s.engine_dir):

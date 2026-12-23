@@ -3,7 +3,7 @@
     ck2-task --cli info
     ck2-task --cli key    --input CLIP --output_dir DIR [--outputs alpha fg cutout checker] ...
     ck2-task --cli remove --input CLIP --masks DIR --output FILE ...
-    ck2-task --cli train | apply | export ...      (TuNet, see tunet_jobs.py)
+    ck2-task --cli train | apply | export ...      (TuNet)
 
 stdout carries one JSON object per line, nothing else:
     {"event": "log", "text": ...}
@@ -42,13 +42,14 @@ class Runner:
 
     def __init__(self):
         self.proc, self.cancelled = None, False
+        self.on_cancel = self._kill  # training saves its work instead
         threading.Thread(target=self._listen, daemon=True).start()
 
     def _listen(self):
         for line in sys.stdin or ():
             if line.strip() == "cancel":
                 self.cancelled = True
-                self._kill()
+                self.on_cancel()
                 return
 
     def _kill(self):
@@ -164,6 +165,57 @@ def remove(a, run):
     return {"clean": str(out)}
 
 
+def _tunet(a):
+    from . import tunet_jobs as T
+    s = _engine()
+    if not T.installed(s.engine_dir):
+        raise Failed("TuNet isn't installed: open the app's Train tab")
+    return s.engine_dir, T
+
+
+def _tunet_line(T, endless=False):
+    def line(t):
+        m = T.parse_log(t)
+        if m:
+            say("progress", done=m["step"] if endless else m["done"], total=0 if endless else m["total"],
+                **({"loss": m["loss"]} if "loss" in m else {}))
+            return True
+    return line
+
+
+def train(a, run):
+    """Until "cancel", which saves the model: that is the normal end, so it reports done."""
+    eng, T = _tunet(a)
+    T.write_config(a.model, a.original, a.finished, resolution=a.resolution, size=a.size,
+                   batch_size=a.batch_size, flip=a.flip, affine=a.affine, gamma=a.gamma)
+    argv, env = T.prepare_cmd(eng, a.original, a.finished, a.model, a.resolution, a.batch_size)
+    run.run(argv, eng, env, _tunet_line(T))
+    if run.cancelled:
+        return None
+    run.on_cancel = lambda: T.stop_training(a.model)
+    argv, env = T.train_cmd(eng, a.model)
+    run.run(argv, eng, env, _tunet_line(T, endless=True))
+    run.cancelled = False
+    return {"model": str(T.checkpoint(a.model.resolve()))}
+
+
+def apply(a, run):
+    eng, T = _tunet(a)
+    out = (a.output or T.default_output(a.input)).resolve()
+    if out.exists():
+        raise Failed(f"{out} already exists")
+    argv, env = T.apply_cmd(eng, a.model, a.input, out)
+    run.run(argv, eng, env, _tunet_line(T))
+    return {"clip": str(out)}
+
+
+def export(a, run):
+    eng, T = _tunet(a)
+    argv, env = T.export_cmd(eng, a.model, a.to)
+    run.run(argv, eng, env)
+    return {a.to: str(a.model.resolve() / a.to)}
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ck2-task --cli", description="CorridorKey for other programs")
     sub = p.add_subparsers(dest="what", required=True)
@@ -192,6 +244,28 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--grow", type=int, default=8)
     r.add_argument("--linear", action="store_true")
     r.set_defaults(fn=remove)
+
+    t = sub.add_parser("train", help="TuNet: learn a look from pairs of frames, until cancelled")
+    t.add_argument("--original", type=Path, required=True, help="folder of frames, or a video")
+    t.add_argument("--finished", type=Path, required=True, help="the same frames, finished")
+    t.add_argument("--model", type=Path, required=True, help="folder for the model; continues if it has one")
+    t.add_argument("--resolution", type=int, choices=(512, 1024), default=512)
+    t.add_argument("--size", type=int, choices=(64, 128, 256, 512), default=64)
+    t.add_argument("--batch_size", type=int, default=2)
+    for name in ("flip", "affine", "gamma"):
+        t.add_argument(f"--{name}", action="store_true")
+    t.set_defaults(fn=train)
+
+    u = sub.add_parser("apply", help="TuNet: use a trained model on a clip")
+    u.add_argument("--model", type=Path, required=True)
+    u.add_argument("--input", type=Path, required=True)
+    u.add_argument("--output", type=Path, help="default: next to the clip")
+    u.set_defaults(fn=apply)
+
+    e = sub.add_parser("export", help="TuNet: write the model for Nuke or Flame")
+    e.add_argument("--model", type=Path, required=True)
+    e.add_argument("--to", choices=("nuke", "flame"), required=True)
+    e.set_defaults(fn=export)
     return p
 
 

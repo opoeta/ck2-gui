@@ -1,0 +1,75 @@
+# Command line for other programs
+
+The app's work without its window: for Lastro, the host plugins in `plugins/`, render farms and scripts.
+Nothing listens on the network. Your program starts one process per job, reads lines, waits for the exit code.
+
+## Find it
+
+The app writes `~/.ck2-gui/cli.json` (`%USERPROFILE%\.ck2-gui\cli.json`) each time it starts:
+
+```json
+{"cli": ["C:\\...\\ck2-task.exe", "--cli"], "contract": 1, "version": "0.4.0"}
+```
+
+`cli` is the start of the command, as a list: pass it to the system as separate arguments, not through a
+shell. If the file is missing, the app isn't installed or was never opened. Refuse a `contract` that is
+higher than the one you know; new commands, options, events and fields don't raise it, so ignore what you
+don't know.
+
+## Commands
+
+| Command | Needs | Does |
+|---|---|---|
+| `info` | – | Versions, graphics card, `problem` (why it can't run yet, or null), which extra models are installed |
+| `key` | `--input`, `--output_dir` | Keys one clip. Options: `--outputs alpha fg cutout checker`, `--format video\|exr`, `--hint_first`, `--hint_video`, `--despill`, `--fps`, `--linear`, `--low_vram`, `--frames` |
+| `remove` | `--input`, `--masks`, `--output` | Paints an object out. `--masks` is a folder with one PNG per frame, white = erase. Options: `--method propainter\|minimax`, `--lines`, `--grow`, `--linear` |
+| `train` | `--original`, `--finished`, `--model` | TuNet: learns the change from one side to the other. Runs until `cancel`, which saves and ends with `done`. `progress` has `total` 0 and a `loss`. Starts again from the model if the folder has one. Options: `--resolution`, `--size`, `--batch_size`, `--flip`, `--affine`, `--gamma` |
+| `apply` | `--model`, `--input` | TuNet: runs the model on a clip. Option: `--output` |
+| `export` | `--model`, `--to nuke\|flame` | TuNet: writes the model for Nuke (`.pt` + `.nk`) or Flame (`.onnx` + `.json`) |
+
+`--input` is a video file or a folder of frames. `<command> --help` lists everything. `--output_dir` is
+written to directly: use a new folder per job, same-named files in it are replaced. `remove` never
+overwrites.
+
+## What you get back
+
+One JSON object per line on stdout (UTF-8), nothing else:
+
+```
+{"event": "log", "text": "Loading CorridorKey v2 …"}
+{"event": "progress", "done": 3, "total": 10}
+{"event": "done", "outputs": {"alpha": "D:\\out\\clip_alpha.mp4", "fg": "D:\\out\\clip_fg.mp4"}}
+{"event": "error", "message": "CorridorKey isn't ready: …"}
+```
+
+The last line is always `done` or `error`. `progress` with `total` 0 means unknown.
+
+| Exit code | |
+|---|---|
+| 0 | done |
+| 1 | failed, see the `error` line |
+| 2 | wrong arguments |
+| 3 | cancelled |
+
+**Cancel:** write `cancel` and a newline to stdin. The whole process tree stops; half-written files can
+remain in the output folder. Keep stdin open (or closed) otherwise; nothing else is read from it.
+
+**One at a time:** a key uses nearly the whole graphics card. Queue the jobs.
+
+## Example (Rust, as in Lastro)
+
+```rust
+let mut child = platform::hidden(Command::new(&cli[0]).args(&cli[1..])
+    .args(["key", "--input", clip, "--output_dir", dir, "--outputs", "alpha", "fg"]))
+    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+    let ev: serde_json::Value = serde_json::from_str(&line?)?;
+    match ev["event"].as_str() {
+        Some("progress") => job.progress(ev["done"].as_u64(), ev["total"].as_u64()),
+        Some("done") => job.outputs(&ev["outputs"]),
+        Some("error") => job.fail(ev["message"].as_str()),
+        _ => {} // log lines, and events added later
+    }
+}
+// To cancel, from another thread: child.stdin.write_all(b"cancel\n")
+```

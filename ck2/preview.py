@@ -71,7 +71,7 @@ class PreviewPane(QWidget):
         top.addWidget(self.open_btn)
         lay.addLayout(top)
 
-        self.view = QLabel("Add a clip to see it here")
+        self.view = QLabel("Drop a clip here")
         self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.view.setMinimumSize(320, 180)
         self.view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -107,7 +107,7 @@ class PreviewPane(QWidget):
         if not self._sources:
             self._img = None
             self.view.setPixmap(QPixmap())
-            self.view.setText("Nothing to preview yet")
+            self.view.setText("Drop a clip here" if not sources else "Nothing to preview yet")
             self.info.setText("")
         else:
             self.request()

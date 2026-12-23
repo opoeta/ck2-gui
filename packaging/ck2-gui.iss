@@ -20,7 +20,15 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
+#if FileExists("offline\pack.json")
+; The full installer: the Python packages come along, next to the app (tools.offline_pack finds them).
+OutputBaseFilename=CK2-Setup-{#AppVersion}-full
+DiskSpanning=yes
+; GitHub takes files up to 2 GB
+DiskSliceSize=2000000000
+#else
 OutputBaseFilename=CK2-Setup-{#AppVersion}
+#endif
 SetupIconFile=ck2-gui.ico
 UninstallDisplayIcon={app}\ck2-gui.exe
 UninstallDisplayName=CorridorKey 2.0
@@ -33,6 +41,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\ck2-gui\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+#if FileExists("offline\pack.json")
+Source: "offline\*"; DestDir: "{app}\offline"; Flags: ignoreversion nocompression
+#endif
 
 [Icons]
 Name: "{autoprograms}\CorridorKey 2.0"; Filename: "{app}\ck2-gui.exe"

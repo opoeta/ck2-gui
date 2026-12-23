@@ -1,0 +1,16 @@
+TuNet by Thiago Porto (tpc2233), https://github.com/tpc2233/tunet, Apache License 2.0 (see LICENSE).
+Windows fork by opoeta. Only the files ck2-gui needs are copied here.
+
+Changes made by ck2-gui:
+- device.py (new): cuda (also AMD ROCm), else xpu, else mps, else cpu.
+- prepare.py, apply.py (new): video frames, pair checks, applying a model to a clip.
+- train.py: that device choice (mixed precision on cuda and xpu); torch.load with weights_only=True;
+  a "tunet.stop" file in the model folder ends training with a last checkpoint; checkpoints are
+  written to a temporary file first; a checkpoint that can't be resumed stops the run instead of
+  being overwritten; nothing is saved when no step ran; exit code 1 on failure; previews are made
+  without gradients; folder names with [ ] work.
+- inference.py: that device choice; weights_only=True; image borders are no longer black; folder
+  names with [ ] work.
+- utils/convert_nuke.py: weights_only=True; no 3 second pause; TorchScript's functions imported
+  from their modules (torch 2.16 no longer has torch.jit.script).
+- utils/convert_flame.py: weights_only=True; the TorchScript ONNX exporter (dynamo=False).

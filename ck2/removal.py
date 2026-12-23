@@ -19,7 +19,7 @@ CODE_ZIP = f"https://github.com/Zarxrax/Sammie-Roto-2/archive/{SAMMIE_COMMIT}.zi
 PROPAINTER = "https://github.com/sczhou/ProPainter/releases/download/v0.1.0"
 HF = "https://huggingface.co"
 # Goes to its own folder (removal/libs): the engine's environment isn't changed.
-DIFFUSERS = ("diffusers==0.35.2", "importlib_metadata==8.7.0", "zipp==3.23.0")
+DIFFUSERS = ("diffusers==0.35.2", "accelerate==1.12.0", "psutil==7.1.3", "importlib_metadata==8.7.0", "zipp==3.23.0")
 CC_NC = ("the <b>CC BY-NC 4.0</b> licence: free for <b>non-commercial use only</b>. Commercial work, "
          "such as paid client jobs, needs permission from its authors")
 
@@ -107,8 +107,9 @@ def install(engine: Path, kit: str = "propainter"):
             shutil.copy2(src / "checkpoints" / a, to)
     if k["libs"]:
         from .jobs import venv_python
+        from .plat import GPU
         subprocess.run([tools.uv(), "pip", "install", "--python", str(venv_python(Path(engine))), "--no-deps",
-                        "--target", str(dest / "libs"), *k["libs"]], check=True)
+                        "--target", str(dest / "libs"), *tools.pip_from(GPU), *k["libs"]], check=True)
     for name, url, md5 in k["weights"]:
         f = dest / "weights" / name
         if f.is_file() and _md5(f) == md5:
