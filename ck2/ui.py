@@ -1,6 +1,7 @@
 """The look every screen shares: colours, style sheet, icons, and the small widgets built from them."""
 from __future__ import annotations
 
+import html
 import re
 import tempfile
 from pathlib import Path
@@ -8,12 +9,12 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEvent, QLocale, QObject, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap,
-    QSyntaxHighlighter, QTextCharFormat,
+    QRegion, QSyntaxHighlighter, QTextCharFormat,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QProgressBar, QSizePolicy, QSlider, QStyle, QStyleOptionComboBox, QStyleOptionSlider,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QSizePolicy, QSlider, QStyle, QStyleOptionComboBox, QStyleOptionSlider,
     QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -26,7 +27,7 @@ C = dict(bg0="#0C0D0E", bg1="#16171A", bg2="#1F2124", bg3="#2A2D32", field="#0F1
          acch="#72B4FF", accp="#3585E6", onacc="#07182B", accsoft="#1B2A3F", ok="#4CC38A", warn="#E5B454",
          err="#FF6B6B", rail="#111214", deep="#131416")
 STATE_COLOR = {"ok": C["ok"], "warn": C["warn"], "err": C["err"], "run": C["acc"], "queue": C["t2"],
-               "halt": C["warn"]}
+               "halt": C["warn"], "eye": C["acc"]}
 
 QSS = """
 QWidget { color:@t1; }
@@ -80,6 +81,13 @@ QToolButton#ibtn { border:0; background:transparent; border-radius:4px; padding:
                    max-width:26px; min-height:26px; max-height:26px; }
 QToolButton#ibtn:hover, QToolButton#ibtn:checked { background:@bg3; }
 QToolButton#ibtn:focus { border:2px solid @acc; }
+QTabBar::tab { height:30px; border:0; border-right:1px solid @line; border-bottom:2px solid transparent; background:@bg1;
+               color:@t2; padding:0 6px; }
+QTabBar::tab:last { border-right:0; }
+QTabBar::tab:hover { background:@bg2; color:@t1; }
+QTabBar::tab:selected { background:@bg2; color:#FFFFFF; font-weight:600; border-bottom:2px solid @acc; }
+QTabBar:focus { border:1px solid @acc; }
+QLabel#stitle:disabled { color:@t3; }
 QFrame#seg { border:1px solid @edge; border-radius:4px; background:@bg2; }
 QToolButton#segb { border:0; border-right:1px solid @edge; border-radius:0; background:transparent; color:@t2;
                    min-height:24px; max-height:24px; padding:0 10px; }
@@ -125,10 +133,12 @@ QSlider { min-height:22px; border:1px solid transparent; border-radius:3px; }
 QSlider:focus { border:1px solid @acc; }
 QSlider::groove:horizontal { height:4px; background:@field; border:1px solid @line2; border-radius:3px; }
 QSlider::sub-page:horizontal { background:@acc; border:1px solid @acc; border-radius:3px; }
+QSlider[fine="true"]::sub-page:horizontal { background:@field; border-color:@line2; }
 QSlider::handle:horizontal { width:12px; height:12px; margin:-5px 0; border-radius:7px; background:#F2F3F5;
                              border:1px solid #000000; }
 QSlider::groove:horizontal:disabled { border-color:@line; }
 QSlider::sub-page:horizontal:disabled { background:#4A4F57; border-color:#4A4F57; }
+QSlider[fine="true"]::sub-page:horizontal:disabled { background:@field; border-color:@line; }
 QSlider::handle:horizontal:disabled { background:#6A6F77; }
 
 QProgressBar { min-height:4px; max-height:4px; border:1px solid @line2; border-radius:3px; background:@field; }
@@ -298,7 +308,7 @@ class Combo(QComboBox):
         p.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
         w = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
                                         QStyle.SubControl.SC_ComboBoxEditField, self).width() - 4
-        full = opt.currentText
+        full = opt.currentText or self.placeholderText()
         opt.currentText = self.fontMetrics().elidedText(full, Qt.TextElideMode.ElideRight, w)
         if not self.tip:
             super().setToolTip(full if opt.currentText != full else "")
@@ -461,41 +471,87 @@ class Number(QDoubleSpinBox):
             super().stepBy(steps)
 
 
+class _Track(QSlider):
+    """The bar of a slider that has a title: filled from zero (from the default where zero isn't on it), with a
+    mark at the default."""
+    default = 0
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        opt, st = QStyleOptionSlider(), self.style()
+        self.initStyleOption(opt)
+        groove, handle = (st.subControlRect(QStyle.ComplexControl.CC_Slider, opt, sc, self) for sc in
+                          (QStyle.SubControl.SC_SliderGroove, QStyle.SubControl.SC_SliderHandle))
+        lo, hi, y = self.minimum(), self.maximum(), handle.center().y() + 1
+        x = lambda v: groove.x() + handle.width() / 2 + (v - lo) / (hi - lo) * (groove.width() - handle.width())  # noqa: E731
+        a, b = sorted((x(0 if lo <= 0 <= hi else self.default), x(self.value())))
+        p = QPainter(self)
+        p.setClipRegion(QRegion(self.rect()) - QRegion(handle, QRegion.RegionType.Ellipse))
+        p.fillRect(QRectF(a, y - 2, b - a, 4), QColor(C["acc"] if self.isEnabled() else C["edge"]))
+        p.fillRect(QRectF(x(self.default) - 1, y - 6, 2, 12), QColor(C["t2"] if self.isEnabled() else C["edge"]))
+
+
 class Slider(QWidget):
     """The app's one slider: the bar, a field to type the value in (with arrows), and a button that puts
     the default back. value() counts in steps of 1/scale (scale 100: 95 is shown as 0.95). Arrows and wheel move
-    one step, with Shift ten; with Ctrl a tenth of one, where the value has decimals. Double click: the default."""
+    one step, with Shift ten; with Ctrl a tenth of one, where the value has decimals. Double click: the default.
+    With a title: the title, the field and the button in one line, the bar under them in the pane's whole width.
+    most: what the field takes beyond the bar's ends; sub: parts of a step; digits: decimals always shown."""
     valueChanged = Signal(float)
 
-    def __init__(self, lo: int, hi: int, value: int, default: int | None = None, scale: int = 1,
-                 suffix: str = "", parent=None):
+    def __init__(self, lo: int, hi: int, value: int, default: int | None = None, scale: float = 1,
+                 suffix: str = "", parent=None, title: str = "", most: tuple[int, int] | None = None,
+                 sub: int | None = None, digits: int | None = None):
         super().__init__(parent)
         self.default, self._scale = value if default is None else default, scale
-        self._sub = 10 if scale > 1 else 1  # the bar counts in these parts of a step
+        self._sub = sub or (10 if scale > 1 else 1)  # the bar counts in these parts of a step
         self._grab = None  # while dragging: the mouse's last x and the exact place on the bar
         self._wheel = 0
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        self.bar = QSlider(Qt.Orientation.Horizontal)
+        low, high = most or (lo, hi)
+        self._range = low * self._sub, high * self._sub
+        self._at = min(max(round(value * self._sub), self._range[0]), self._range[1])
+        self.bar = _Track(Qt.Orientation.Horizontal) if title else QSlider(Qt.Orientation.Horizontal)
+        self.bar.setProperty("fine", bool(title))
         self.bar.setRange(lo * self._sub, hi * self._sub)
-        self.field = Number(len(str(scale)) - 1, len(str(self._sub)) - 1)
-        self.field.setRange(lo / scale, hi / scale)
+        self.field = Number(len(str(scale)) - 1, len(str(self._sub)) - 1) if digits is None else Number(digits)
+        self.field.setRange(low / scale, high / scale)
         self.field.setSuffix(suffix)
         self.field.nudge = self._nudge
         # as narrow as its longest value, the arrows and the frame: in a 320 px pane the bar needs the rest
-        longest = max(self._show(lo), self._show(hi), self._show(hi - (self._sub > 1) / self._sub), key=len)
-        self.field.setFixedWidth(self.field.fontMetrics().horizontalAdvance(longest) + 36)
+        longest = max(self._show(low), self._show(high), self._show(high - (self._sub > 1) / self._sub), key=len)
+        self.field.setFixedWidth(max(80 if title else 0, self.field.fontMetrics().horizontalAdvance(longest) + 36))
         for w in (self.bar, self.field):
             w.installEventFilter(self)
         self.reset = IconButton("undo", "")
         self.reset.clicked.connect(lambda: self.setValue(self.default))
+        self.title = QLabel() if title else None
+        if title:
+            self.title.setObjectName("stitle")
+        self._name = title
         self.set_default(self.default)
-        self.bar.valueChanged.connect(self._moved)
+        self.bar.valueChanged.connect(self._set)
         self.field.valueChanged.connect(lambda v: self.setValue(v * scale))
-        lay.addWidget(self.bar, 1)
-        lay.addWidget(self.field)
-        lay.addWidget(self.reset)
+        if title:
+            lay = QGridLayout(self)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setHorizontalSpacing(4)
+            lay.setVerticalSpacing(0)
+            lay.addWidget(self.title, 0, 0)
+            lay.addWidget(self.field, 0, 1)
+            lay.addWidget(self.reset, 0, 2)
+            lay.addWidget(self.bar, 1, 0, 1, 3)
+            lay.setColumnStretch(0, 1)
+            keep = self.reset.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)
+            self.reset.setSizePolicy(keep)
+            self.setAccessibleName(title)
+        else:
+            lay = QHBoxLayout(self)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(6)
+            lay.addWidget(self.bar, 1)
+            lay.addWidget(self.field)
+            lay.addWidget(self.reset)
         self.setFocusProxy(self.bar)
         self.setValue(value)
 
@@ -509,17 +565,34 @@ class Slider(QWidget):
         self.field.blockSignals(True)
         self.field.setValue(self.value() / self._scale)
         self.field.blockSignals(False)
-        self.reset.setEnabled(self.value() != self.default)
+        other = self.value() != self.default
+        self.reset.setEnabled(other)
+        if self.title:
+            self.reset.setVisible(other)
+            self.title.setText((f"<span style='color:{C['acc']}; font-size:12px'>● </span>" if other else "")
+                               + html.escape(self._name))
 
-    def _moved(self):
-        self._show_value()
-        self.valueChanged.emit(self.value())
+    @property
+    def dragging(self) -> bool:
+        return self._grab is not None
+
+    def _set(self, at: int):
+        """at: in parts of a step; the bar stops at its end, the value goes on to the field's."""
+        at = min(max(at, self._range[0]), self._range[1])
+        moved, self._at = at != self._at, at
+        self.bar.blockSignals(True)
+        self.bar.setValue(at)
+        self.bar.blockSignals(False)
+        self.bar.update()
+        self._show_value()  # also when the value was there already
+        if moved:
+            self.valueChanged.emit(self.value())
 
     def _nudge(self, direction: int, mods, coarse: bool = False):
         self.field.interpretText()  # what is typed but not entered yet counts
         step = 10 * self._sub if coarse or mods & Qt.KeyboardModifier.ShiftModifier else \
             1 if mods & Qt.KeyboardModifier.ControlModifier else self._sub
-        self.bar.setValue(self.bar.value() + direction * step)
+        self._set(self._at + direction * step)
 
     def _drag(self, e, start: bool = False):
         """The handle follows the mouse: at a tenth of its speed with Ctrl, from ten to ten steps with Shift."""
@@ -540,7 +613,7 @@ class Slider(QWidget):
         step = 10 * self._sub if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else \
             1 if e.modifiers() & Qt.KeyboardModifier.ControlModifier else self._sub
         if not (start and on):
-            bar.setValue(round(at / step) * step)
+            self._set(round(at / step) * step)
 
     def eventFilter(self, obj, e) -> bool:
         kind, bar = e.type(), obj is self.bar
@@ -555,6 +628,9 @@ class Slider(QWidget):
             key, typed = e.key(), not bar and self.field.lineEdit().isModified()
             up = {Qt.Key.Key_Up: 1, Qt.Key.Key_Down: -1, Qt.Key.Key_PageUp: 1, Qt.Key.Key_PageDown: -1,
                   **({Qt.Key.Key_Right: 1, Qt.Key.Key_Left: -1} if bar else {})}.get(key)
+            if key == Qt.Key.Key_Z and kind == QEvent.Type.ShortcutOverride and not bar and not typed:
+                e.ignore()  # the screen's undo, not the field's own
+                return True
             if not up and not (bar and key == Qt.Key.Key_Delete) and not (typed and key == Qt.Key.Key_Escape):
                 return False
             if kind == QEvent.Type.ShortcutOverride:
@@ -584,6 +660,8 @@ class Slider(QWidget):
 
     def set_default(self, v: float):
         self.default = v
+        if self.title:
+            self.bar.default = round(v * self._sub)
         tip = tr("Restore the default ({value})", value=self._show(v))
         self.reset.setToolTip(tip)
         self.reset.setAccessibleName(tip)
@@ -591,12 +669,11 @@ class Slider(QWidget):
 
     def value(self) -> float:
         """In steps: a whole number, unless Ctrl or typing went between two."""
-        n, part = divmod(self.bar.value(), self._sub)
+        n, part = divmod(self._at, self._sub)
         return n + part / self._sub if part else n
 
     def setValue(self, v: float):
-        self.bar.setValue(round(v * self._sub))
-        self._show_value()  # also when the bar was there already
+        self._set(round(v * self._sub))
 
     def setAccessibleName(self, name: str):
         self.bar.setAccessibleName(name)
@@ -857,7 +934,7 @@ class StatusLine(QWidget):
         self.set("")
 
     def set(self, kind: str, text: str | None = None):
-        """kind: ok, warn, err, run, queue, halt or "" (no icon)."""
+        """kind: ok, warn, err, run, eye, queue, halt or "" (no icon)."""
         self.icon.setVisible(bool(kind))
         if kind:
             self.icon.setPixmap(pixmap(kind, STATE_COLOR[kind], 48))

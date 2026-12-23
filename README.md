@@ -68,11 +68,21 @@ the **Log**; Ctrl+L opens it.
 - **Test this frame** (T) keys only the frame shown, in a temporary folder. The clip's outputs and its
   state in the queue stay as they are. The frame is keyed alone, without its neighbours, so edges can
   flicker less in the real run than the test suggests.
-- The inspector holds the settings of the key, the hint, the outputs, image sequences, GPU memory and
-  the range. **Delivery** below it has the format, the folder and **Key all clips** (Ctrl+Enter; Esc stops).
+- **Test 3 frames** (Shift+T) keys three marked frames in one run and shows them together (**Three**; 1, 2 and 3
+  choose the big one). Open **Test frames** in the fine adjust and drag 1, 2 and 3 on the timeline, or press
+  Shift+1, 2 or 3 to put one at the current frame. Each clip keeps its own.
+- The inspector has three tabs: **Keyer** (hint, GPU memory, range, camera RAW), **Fine adjust** and **Output**.
+  **Delivery** below them has the format, the folder and **Key all clips** (Ctrl+Enter; Esc stops).
+- **Fine adjust** changes a finished key without the AI: despill (green or blue screen), edge, black and white
+  point, gamma, specks, holes, flicker, source color and edge color. The viewer follows while you drag. Hold `\`
+  (or **Before**) for the engine's result. Each clip has its own adjustments, with undo (Ctrl+Z, Ctrl+Shift+Z),
+  presets, and copy and paste (Ctrl+Shift+C, then right-click on clips in the queue).
+  **Apply to clip** (Ctrl+Enter) writes `<clip>_alpha_refined` and `<clip>_cutout_refined` next to the engine's
+  files, which never change. A clip keyed again gets its adjustments again by itself. Not in the Mac's MLX engine.
 - Opened by a plugin, the window says which program sent the clip. **Key and send** keys it and sends the
   result back by itself when the run ends well, never after an error or a stop. **Send finished result**
-  sends what is already there. Closing the window cancels.
+  sends what is already there. A clip with adjustments is sent adjusted; what isn't applied yet is applied
+  first. Closing the window cancels.
 
 **Settings → Language** follows the system or fixes one of the nine languages (the app restarts to
 switch). The plugins speak the same language.
@@ -251,6 +261,8 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
   ffmpeg prep (no Qt)
 - `ck2/plat.py` – OS differences: backend choice, notifications, app-menu / Applications launcher
 - `ck2/apple_gpu.py` – runs the official engine on the Apple GPU (MPS) without modifying it
+- `ck2/fine.py`, `ck2/refine.py` – the fine adjust: its controls, and the maths, which the engine's Python runs
+  on the processor (one process for the viewer, one that writes the files); `tests/test_refine.py` needs that Python
 - `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto screens: point / box / lasso
   picking, SAM tracking, hint export, garbage matte, MatAnyone 2 edges, EXR and shape export
 - `ck2/ck2_masks.py`, `ck2/setup_roto_env.py` – shared with ck2-davinci-plugin (keep them

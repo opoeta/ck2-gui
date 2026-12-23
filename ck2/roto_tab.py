@@ -91,7 +91,7 @@ class RotoWorker(QProcess):
         self.device = "?"
         self.session_dir = None
 
-    def start_worker(self, python: Path, cwd: Path, extra_env: dict | None = None):
+    def start_worker(self, python: Path, cwd: Path, extra_env: dict | None = None, args=(str(WORKER),)):
         env = QProcessEnvironment.systemEnvironment()
         for k, v in (extra_env or {}).items():
             if v:
@@ -105,7 +105,7 @@ class RotoWorker(QProcess):
         self.setWorkingDirectory(str(cwd))
         self.ready = False
         self.model = None
-        self.start(str(python), [str(WORKER)])
+        self.start(str(python), list(args))
 
     def running(self) -> bool:
         return self.state() != QProcess.ProcessState.NotRunning

@@ -15,6 +15,7 @@ datas = [
     (str(ROOT / "ck2" / "apple_gpu.py"), "ck2"),     # run by the engine's own Python
     (str(ROOT / "ck2" / "ck2_compat.py"), "ck2"),    # copied into the engine's environment
     (str(ROOT / "ck2" / "roto_worker.py"), "ck2"),
+    (str(ROOT / "ck2" / "refine.py"), "ck2"),  # run by the engine's own Python
     (str(ROOT / "ck2" / "extra_models.py"), "ck2"),
     (str(ROOT / "ck2" / "tunet"), "ck2/tunet"),          # TuNet: run by the engine's own Python
     (str(ROOT / "ck2" / "lang"), "ck2/lang"),
@@ -28,7 +29,8 @@ if (ROOT / "packaging" / "vendor").is_dir():         # uv, ffmpeg, Python 3.12: 
 hidden = ["ck2.dcc_plugins", "ck2.bugreport", "ck2.plugins_panel", "ck2.host_plugins", "certifi"]
 excludes = ["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
             "PySide6.QtQuick3D", "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtMultimedia",
-            "PySide6.QtPdf", "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtSensors"]
+            "PySide6.QtPdf", "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtSensors",
+            "numpy", "cv2"]  # refine.py uses them in the engine's Python, never in the window's
 
 a = Analysis([str(ROOT / "ck2_gui.py")], pathex=[str(ROOT)], datas=datas, hiddenimports=hidden,
              excludes=excludes, noarchive=False)

@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -129,6 +130,8 @@ class Job:
     original_input: Path | None = None  # set when Roto swapped in a garbage-matted copy
     roto_dir: Path | None = None
     made: list[str] | None = None  # the recipe() its outputs were made with
+    refine: dict = field(default_factory=dict)  # fine adjust: only what differs from refine.DEFAULT
+    marks: list[int] | None = None  # the three frames of the test; None = the default ones
     replaces: Job | None = field(default=None, repr=False, compare=False)  # another part of the RAW, still in the queue
 
     @property
@@ -276,7 +279,7 @@ def jobs_from_paths(paths: list[Path]) -> list[Job]:
 @dataclass
 class RunSettings:
     temp_dir: Path
-    outputs: list[str] = field(default_factory=lambda: ["alpha", "fg"])
+    outputs: list[str] = field(default_factory=lambda: ["alpha", "fg"])  # the two that fine adjust works on
     output_format: str = "video"     # video | exr
     exr_dtype: str = "half"          # half | float
     despill: float = 0.5
@@ -495,6 +498,87 @@ def find_existing_outputs(out_dir: Path, clip: str) -> dict[str, Path]:
         if key not in found or made > found[key][0]:
             found[key] = made, item
     return {k: item for k, (_, item) in found.items()}
+
+
+# ---------------------------------------------------------------- fine adjust (refine.py, run by the engine's Python)
+
+def refine_input(out_dir: Path, clip: str) -> tuple[Path, Path] | None:
+    """The matte and the raw colour the engine made of the clip: both videos, or both folders."""
+    found = find_existing_outputs(out_dir, clip)
+    a, f = found.get("alpha"), found.get("fg")
+    return (a, f) if a and f and a.is_dir() == f.is_dir() else None
+
+
+def refined_outputs(out_dir: Path, clip: str, exr: bool, keys) -> dict[str, Path]:
+    """Where the adjusted files go: next to the engine's, which stay as they are."""
+    return {k: out_dir / (f"{clip}_{k}_refined" + ("_exr" if exr else ".mov" if k == "cutout" else ".mp4")) for k in keys}
+
+
+def stamp(path: Path) -> list:
+    """Changes when the engine writes the file or the folder of frames again."""
+    try:
+        st = [e.stat() for e in os.scandir(path)] if path.is_dir() else [path.stat()]
+        return [path.name, len(st), sum(x.st_size for x in st), max((x.st_mtime_ns for x in st), default=0)]
+    except OSError:
+        return [path.name, 0, 0, 0]
+
+
+def refine_record(out_dir: Path, clip: str) -> Path:
+    """What the adjusted files were made of; next to them."""
+    return out_dir / f"{clip}.refine.json"
+
+
+def refine_disk(job: Job, out_dir: Path, keys) -> dict:
+    """What there is of the clip: the engine's pair as it is now, the adjusted files and what they were made of."""
+    clip = raw_clip_name(job.input)
+    pair = refine_input(out_dir, clip)
+    files = refined_outputs(out_dir, clip, bool(pair) and pair[0].is_dir(), keys)
+    try:
+        note = json.loads(refine_record(out_dir, clip).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        note = None
+    return {"pair": pair, "engine": [stamp(p) for p in pair or ()], "note": note,
+            "files": files if all(p.exists() for p in files.values()) else None}
+
+
+def refined(job: Job, disk: dict) -> dict[str, Path] | None:
+    """The adjusted files, if they are of the clip's settings of now and of the engine's newest outputs."""
+    return disk["files"] if disk["note"] == {"settings": job.refine, "engine": disk["engine"]} else None
+
+
+def to_refine(job: Job, disk: dict) -> bool:
+    """The clip has adjustments (or files with earlier ones) that its adjusted files don't show."""
+    return bool(disk["pair"] and (job.refine or disk["note"])) and not refined(job, disk)
+
+
+def drop_parts(job: Job, s: RunSettings, keys):
+    """What a stopped refine.py left half written; the names are its own."""
+    for f in refined_outputs(job_out_dir(job, s), raw_clip_name(job.input), False, keys).values():
+        f.with_name(f.stem + ".part" + f.suffix).unlink(missing_ok=True)
+        shutil.rmtree(f.with_name(f.stem + "_exr.part"), ignore_errors=True)
+
+
+def refine_source(job: Job, s: RunSettings) -> dict:
+    """The clip itself for refine.py ("restore source color"), and which part of it was keyed."""
+    return {"path": str(job.input), "linear": job.kind == "frames" and s.frame_linear, "count": s.num_frames,
+            "mode": s.start_mode if job.kind == "video" else "begin"}
+
+
+def refine_cmd(job: Job, s: RunSettings, engine: Path, keys) -> list[str]:
+    """argv that writes the adjusted files of the whole clip."""
+    from .tools import resource_root
+    out, clip = job_out_dir(job, s), raw_clip_name(job.input)
+    pair = refine_input(out, clip)
+    if pair is None:
+        raise OSError(tr("Fine adjust needs the alpha and the foreground of this clip. Key it again."))
+    s.temp_dir.mkdir(parents=True, exist_ok=True)
+    f = s.temp_dir / f"ck2_refine_{os.getpid()}.json"
+    f.write_text(json.dumps({
+        "alpha": str(pair[0]), "fg": str(pair[1]), "source": refine_source(job, s), "settings": job.refine,
+        "linear": s.cutout_linear, "record": str(refine_record(out, clip)),
+        "note": {"settings": job.refine, "engine": [stamp(p) for p in pair]},
+        "outputs": {k: str(p) for k, p in refined_outputs(out, clip, pair[0].is_dir(), keys).items()}}), encoding="utf-8")
+    return [str(venv_python(engine)), str(resource_root() / "ck2" / "refine.py"), "apply", str(f)]
 
 
 # ================================================================ MLX (Mac)

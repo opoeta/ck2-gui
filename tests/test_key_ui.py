@@ -3,6 +3,7 @@ the slider, the test of one frame, and what goes back to the program that opened
 Nothing of the user's is touched: settings and logs go to a temporary folder. Run: python tests/test_key_ui.py"""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -197,7 +198,7 @@ def test_frame(td, K, s):
         k.preview.count, k.preview.frame = 3, 1
         k.test_frame()
         t = k._test
-        assert t and t["frame"] == 1 and ran == [[]], ran  # a sequence: the frame is copied, nothing for ffmpeg
+        assert t and t["frames"] == (1,) and ran == [[]], ran  # a sequence: the frame is copied, nothing for ffmpeg
         assert k.stop_btn.isEnabled() and not k.preview.test_btn.isEnabled() and not k.start_btn.isEnabled()
         k.test_frame()  # a second press while it runs does nothing
         k.start()
@@ -211,7 +212,7 @@ def test_frame(td, K, s):
         (tj.out_dir / "clip_alpha.mp4").touch()
         (tj.out_dir / "clip_cutout.mov").touch()
         k._test_step(True)
-        assert k._test is None and k._test_job is j and [x.at for x in k._test_srcs] == [1, 1]
+        assert k._test is None and k._test_job is j and [x.at for x in k._test_srcs] == [(1,), (1,)]
         assert not k.stop_btn.isEnabled()
         assert j.status == "done" and not real.exists() and k.preview.mode == "wipe"
         # a failure says so, and still leaves the clip alone
@@ -245,7 +246,38 @@ def test_host(td, K, s):
         assert k.stop_btn.isEnabled() and not k.start_btn.isEnabled() and not k.send_btn.isEnabled()
         k._all_finished()
         assert len(sent) == want and not k.stop_btn.isEnabled(), (status, stopped, sent)
-    del k._send  # "Send finished result": the answer lists what exists
+    # adjusted, but the adjusted files aren't there: they are written first, and the end of that sends
+    j.refine, k._stop_all, applied = {"grow": -1.0}, False, []
+    out_a, out_f = (jobs.expected_outputs(j, rs)[x] for x in ("alpha", "fg"))
+    frames(out_a, 1)
+    frames(out_f, 1)
+    k._disks.clear()
+    del k._send
+    j.status, j.made = "done", jobs.recipe(j, rs)
+    k._apply = applied.append
+    k._send()
+    assert applied == [[j]] and not (out / "ck2_answer.json").exists()
+    del k._apply
+    files = jobs.refined_outputs(out, j.name, True, k._refine_keys())
+    assert sorted(files) == ["alpha", "cutout", "fg"]  # Nuke joins the matte and the foreground by itself
+    for f in files.values():
+        f.mkdir()
+    jobs.refine_record(out, j.name).write_text(json.dumps(
+        {"settings": j.refine, "engine": [jobs.stamp(out_a), jobs.stamp(out_f)]}), encoding="utf-8")
+    k._disks.clear()
+    for deliver in (True, False):
+        k.deliver.setChecked(deliver)
+        k._send()
+        answer = json.loads((out / "ck2_answer.json").read_text(encoding="utf-8"))
+        assert answer["alpha"] == str(files["alpha"] if deliver else out_a), answer
+    (out / "ck2_answer.json").unlink()
+    for f in (*files.values(), out_f):
+        shutil.rmtree(f)
+    shutil.rmtree(out_a)
+    jobs.refine_record(out, j.name).unlink()
+    j.refine = {}
+    k._disks.clear()
+    # "Send finished result": the answer lists what exists
     j.status, k._stop_all = "done", False
     frames(jobs.expected_outputs(j, rs)["alpha"], 1)
     k._actions()
@@ -260,54 +292,241 @@ def test_host(td, K, s):
 
 
 def test_outdated(td, K, s):
-    """Another despill after the key: the row, the status and the button say so, also after a restart."""
+    """Another hint setting after the key: the row, the status and the button say so, also after a restart."""
     k = K.KeyTab(s)
-    k.despill.setValue(50)
+    k.hint_q.setValue(95)
     k.add_paths([frames(td / "old")])
     j = k.jobs[-1]
+    j.hint_mode, j.hint_path = "first", td / "hint.png"
     k._cur, k._cur_settings, k._run_list = j, k.run_settings(), []
     j.status = "running"
     k._on_job_finished(True)
     row = k.jobs.index(j)
     assert k.clip_state(j) == ("ok", "Keyed") and k.start_btn.text() == "Key again", (k.clip_state(j), k.start_btn.text())
-    k.despill.setValue(50.5)
+    k.hint_q.setValue(90.5)
     assert k.clip_state(j) == ("warn", "Settings changed") and k.start_btn.text() == "Key all clips"
     assert "Settings changed" in k.list.item(row).text() and "Settings changed" in k.status.text()
     k.low_vram.toggle()  # doesn't change the picture
-    k.despill.setValue(50)
+    k.hint_q.setValue(95)
+    assert k.clip_state(j)[0] == "ok"
+    k.fine.sliders["despill"].setValue(80)  # the fine adjust never asks for a new key
     assert k.clip_state(j)[0] == "ok" and "0.500" in " ".join(jobs.build_args(j, k.run_settings(), td))
-    k.despill.setValue(80)
+    k.hint_q.setValue(80)
     k._save_queue()
     k.save_settings()
     k.shutdown()
     k = K.KeyTab(s)
-    assert k.clip_state(k.jobs[row])[0] == "warn"
-    k.list.clear()
-    k.jobs.clear()
-    k.jobs_changed.emit()
-    k.despill.setValue(50)
+    assert k.clip_state(k.jobs[row])[0] == "warn" and k.jobs[row].refine == {"despill": 0.8}
+    # keyed by an earlier version, when the despill was the engine's: it is a fine adjust now
+    j = k.jobs[row]
+    k.hint_q.setValue(95)
+    j.refine = {}
+    j.made[j.made.index("--despill_strength") + 1] = "0.700"
+    j.made.remove("fg")
+    k.save_settings()
+    k._save_queue()
+    k.shutdown()
+    k = K.KeyTab(s)
+    assert k.clip_state(k.jobs[row])[0] == "ok" and k.jobs[row].refine == {"despill": 0.7}
+    empty(k)
     k.save_settings()
     k.shutdown()
 
 
+def empty(k):
+    k.list.clear()
+    k.jobs.clear()
+    k.jobs_changed.emit()
+
+
+def test_fine(td, K, s):
+    """Fine adjust: each clip keeps its own, undo, presets, copy and paste, and what is still to be applied."""
+    from PySide6.QtTest import QTest
+    k = K.KeyTab(s)
+    k.show()
+    clips = [td / "one.mp4", td / "two.mp4"]
+    for c in clips:
+        c.write_bytes(b"x")
+    k.add_paths(clips)
+    a, b = k.jobs[-2:]
+    rows = [k.jobs.index(a), k.jobs.index(b)]
+    asked = []
+    k.refiner.ask = lambda python, slot, cmd, cb: asked.append((cmd, cb))
+    rs = k.run_settings()
+    assert {"alpha", "fg"} <= set(rs.outputs) and rs.despill == 0.5  # what the fine adjust works on
+    for j in (a, b):
+        out = jobs.job_out_dir(j, rs)
+        out.mkdir(parents=True)
+        for x in ("alpha", "fg"):
+            (out / f"{j.name}_{x}.mp4").write_bytes(b"engine")
+        j.status, j.made = "done", jobs.recipe(j, rs)
+    k.list.setCurrentRow(rows[0])
+    k._select_job(rows[0])
+    P, sl = k.fine, k.fine.sliders
+    assert P.settings() == {} and not k._to_apply()
+    k.tabs.setCurrentIndex(1)
+    assert k.preview.current().label == "Adjusted: Cutout" and k.preview.before_btn.isEnabled()
+
+    # one drag is one step of undo; small pictures while it moves, the whole size after it
+    asked.clear()
+    for v in (-2, -4, -6):
+        sl["grow"].setValue(v)
+        k.fine._moved()
+    k.preview.count = 3
+    k.preview.adjusted()
+    assert asked[-1][0]["max"] == 960 and asked[-1][0]["settings"] == {"grow": -0.6}
+    P._settle(True)
+    assert asked[-1][0]["max"] == 0 and a.refine == {"grow": -0.6}
+    assert [x.name for x in k._to_apply()] == ["one"] and k.start_btn.text() == "Apply to clip"
+    assert "not applied yet" in k.status.text() and "with fine adjust" in k.clip_meta(a, 3)
+    sl["despill"].setValue(70)
+    P._settle(True)
+    P.undo()
+    assert a.refine == {"grow": -0.6}
+    P.undo()
+    assert a.refine == {} and not k._to_apply()
+    P.undo(redo=True)
+    P.undo(redo=True)
+    assert a.refine == {"grow": -0.6, "despill": 0.7}
+
+    # "Before", held: the engine's picture, and the adjusted one again
+    asked.clear()
+    QTest.keyPress(k, Qt.Key.Key_Backslash)
+    assert k.preview.before and asked[-1][0]["settings"] == {}
+    QTest.keyRelease(k, Qt.Key.Key_Backslash)
+    assert not k.preview.before and asked[-1][0]["settings"] == a.refine
+
+    # the other clip has its own; copy and paste; undo of a paste
+    k._copy_fine()
+    k.list.setCurrentRow(rows[1])
+    assert P.settings() == b.refine == {}
+    sl["edge"].setValue(50)
+    P._settle(True)
+    assert b.refine == {"edge": 0.5} and a.refine == {"grow": -0.6, "despill": 0.7}
+    k._paste_fine()
+    assert b.refine == a.refine and b.refine is not a.refine
+    P.undo()
+    assert b.refine == {"edge": 0.5}
+
+    # another clip a moment after a change: each keeps what is its own
+    sl["soften"].setValue(20)
+    assert P.moving
+    k.list.setCurrentRow(rows[0])
+    assert b.refine == {"edge": 0.5, "soften": 2.0} and P.settings() == a.refine == {"grow": -0.6, "despill": 0.7}
+    k.list.setCurrentRow(rows[1])
+    P.undo()
+    assert b.refine == {"edge": 0.5}
+
+    # presets
+    P.save_preset("Hair")
+    assert P.preset.currentText() == "Hair"
+    P.put({})
+    assert P.preset.currentText() == "Default" and not P.restore_all.isEnabled()
+    P._preset_picked(P.preset.findText("Hair"))
+    assert b.refine == {"edge": 0.5}
+    sl["gamma"].setValue(110)
+    assert P.preset.currentIndex() == -1 and "Hair" in P.preset.placeholderText()
+    P._settle(True)
+    from ck2.fine import load_presets
+    assert load_presets() == {"Hair": {"edge": 0.5}}
+
+    # applied: the files, and the record of what made them; another value and it is old again
+    ran = []
+    k.runner.run = ran.append
+    k.start()
+    assert k._running and "apply" in ran[0][0].argv and "infer.py" not in " ".join(ran[0][0].argv)
+    job = json.loads(Path(ran[0][0].argv[-1]).read_text(encoding="utf-8"))
+    assert all("_refined" in Path(f).name for f in job["outputs"].values()) and job["settings"] == b.refine
+    for f in job["outputs"].values():
+        Path(f).write_bytes(b"new")
+    Path(job["record"]).write_text(json.dumps(job["note"]), encoding="utf-8")
+    k._on_job_finished(True)
+    assert not k._running and not k._to_apply() and "applied" in k.status.text(), k.status.text()
+    assert all((jobs.job_out_dir(b, rs) / f"two_{x}.mp4").read_bytes() == b"engine" for x in ("alpha", "fg"))
+    assert next(x for x in k.preview.sources() if x.label == "Adjusted: Cutout").done == Path(job["outputs"]["cutout"])
+    sl["gamma"].setValue(120)
+    P._settle(True)
+    assert k._to_apply() == [b]
+    k._save_queue()
+    k.shutdown()
+    k = K.KeyTab(s)
+    assert [x.refine for x in k.jobs[-2:]] == [a.refine, b.refine]  # after a restart too
+    empty(k)
+    k.shutdown()
+
+
+def test_three(td, K, s):
+    """The three test frames: kept per clip, one run of the engine, the clip's outputs stay."""
+    clip = frames(td / "long", 21)
+    k = K.KeyTab(s)
+    k.add_paths([clip])
+    j, ran = k.jobs[-1], []
+    k._can_run = lambda: True
+    k.test_runner.run = ran.append
+    k.refiner.ask = lambda *x: None
+    k.preview.count, k.preview.frame = 21, 0
+    assert k._marks(j) == [2, 10, 18]
+    from PySide6.QtTest import QTest
+    k.show()
+    k.activateWindow()
+    QApplication.processEvents()
+    for key, i in ((Qt.Key.Key_1, 5), (Qt.Key.Key_3, 1)):  # they stay in the clip's order
+        k.preview.frame = i
+        QTest.keyClick(k, key, Qt.KeyboardModifier.ShiftModifier)
+    k.preview.frame = 0
+    assert j.marks == [1, 5, 10], j.marks
+    key_cmd, jobs.key_cmd = jobs.key_cmd, lambda tj, ts, eng: (["engine", str(tj.input), str(tj.out_dir)], {})
+    try:
+        k.tabs.setCurrentIndex(1)
+        k.sections["frames3"].set_open(True)
+        k._show_marks()
+        assert k.preview.strip.marks == [1, 5, 10] and k.preview.test_btn.text() == "Test 3 frames"
+        k.preview.test_btn.click()
+        t = k._test
+        tj, ts = t["tj"], t["ts"]
+        assert t["frames"] == (1, 5, 10) and len(ran) == 1
+        assert [f.read_bytes() for f in sorted(tj.input.iterdir())] == [(clip / f"f{i:04d}.png").read_bytes() for i in (1, 5, 10)]
+        assert (ts.auto_memory, ts.hann_chunk, ts.hann_stride, ts.carry_hint) == (False, 1, 1, False)
+        k._test_step(True)
+        assert len(ran) == 2 and len(ran[1]) == 1  # one run of the engine for the three
+        for n in ("alpha.mp4", "fg.mp4", "cutout.mov"):
+            (tj.out_dir / f"{tj.input.name}_{n}").touch()
+        k._test_step(True)
+        p = k.preview
+        assert p.mode == "three" and p.current().at == (1, 5, 10) and p.current().fine and not p.three_btn.isHidden()
+        assert p.frame == 5 and p.order() == [1, 0, 2] and len(p.canvas.areas()) == 3
+        p.pick(2)
+        assert p.frame == 10 and p.order() == [2, 0, 1] and p.mode == "three"
+        assert j.status != "done" and k.start_btn.text() == "Key this clip" and "Test of 3 frames" in k.status.text()
+        assert not jobs.job_out_dir(j, k.run_settings()).exists()
+        p.goto(7)  # not a test frame: the clip itself
+        assert p.mode == "single" and p.current().label == "Input"
+        k._save_queue()
+        assert json.loads(s.get("key/queue_fine", ""))[str(clip)]["marks"] == [1, 5, 10]
+    finally:
+        jobs.key_cmd = key_cmd
+        empty(k)
+        k.shutdown()
+
+
 def test_blue(td, K, s):
-    """The note on blue screens is there for a clip with one, not for a green one or an empty queue."""
+    """A clip with a blue screen is told to choose Blue; a green one isn't."""
     ims = []
     for col in ("#2040c0", "#30b040", "#808080"):
         ims.append(QImage(40, 22, QImage.Format.Format_RGB32))
         ims[-1].fill(QColor(col))
     assert [K.blue_screen(im) for im in (*ims, None)] == [True, False, False, False]
     k = K.KeyTab(s)
-    notes, k.blue_note = [], lambda on: notes.append(on)
     k.add_paths([frames(td / "blue"), frames(td / "green")])
     for j, im in zip(k.jobs[-2:], ims):
         k.clip_data(j)[1] = im
     for back, blue in ((1, False), (2, True)):
         k.list.setCurrentRow(len(k.jobs) - back)
-        assert K.MLX or notes[-1] is blue, notes
-    k.jobs.clear()
-    k.list.clear()
-    k.jobs_changed.emit()
+        k._note_blue()
+        assert k.fine.blue.isHidden() is not blue
+    k.fine.put({"screen": "blue"})  # done as the note says
+    assert k.fine.blue.isHidden()
+    empty(k)
     k.shutdown()
 
 
@@ -538,6 +757,7 @@ with tempfile.TemporaryDirectory() as td:
             super().__init__(str(td / "settings.ini"), ini)
     S.QSettings = Q
     tools.log_dir = lambda: td / "none"  # no such folder: the screens keep no log file open
+    tools.data_dir = lambda: td  # the presets
     app = QApplication(sys.argv)
     import ck2.key_tab as K  # noqa: E402
     K.notify = lambda *a, **k: None
@@ -550,6 +770,8 @@ with tempfile.TemporaryDirectory() as td:
     test_frame(td, K, s)
     test_host(td, K, s)
     test_outdated(td, K, s)
+    test_fine(td, K, s)
+    test_three(td, K, s)
     test_blue(td, K, s)
     test_outputs(td, K)
     test_raw(td, K, s)
