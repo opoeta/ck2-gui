@@ -1,4 +1,4 @@
-"""Our own small plugins (the plugins/ folder) for Nuke, Flame, After Effects, Premiere and Resolve:
+"""Our own small plugins (the plugins/ folder) for Nuke, Flame, After Effects, Premiere, Photoshop and Resolve:
 find the programs, install and remove. No Qt. Plugins from GitHub are in dcc_plugins.py."""
 from __future__ import annotations
 
@@ -27,6 +27,9 @@ HOSTS = {
                      "use": N_("Restart After Effects, then Window > CorridorKey.jsx")},
     "premiere": {"name": "Adobe Premiere Pro", "os": ("windows", "macos"),
                  "use": N_("Window > UXP Plugins > CorridorKey")},
+    "photoshop": {"name": "Adobe Photoshop", "os": ("windows", "macos"),
+                  "use": N_("File > Scripts > Browse…, then choose CorridorKey.jsx in the folder .ck2-gui/photoshop of "
+                            "your user folder")},
     "resolve": {"name": "DaVinci Resolve", "os": ("windows", "macos", "linux"),
                 "use": N_("On the Edit page: Workspace > Scripts > CorridorKey")},
 }
@@ -56,6 +59,8 @@ def _patterns(host: str) -> list[str]:
         ("aftereffects", "macos"): ["/Applications/Adobe After Effects*"],
         ("premiere", "windows"): [f"{pf}/Adobe/Adobe Premiere*"],
         ("premiere", "macos"): ["/Applications/Adobe Premiere*"],
+        ("photoshop", "windows"): [f"{pf}/Adobe/Adobe Photoshop [0-9(]*"],  # not Photoshop Elements
+        ("photoshop", "macos"): ["/Applications/Adobe Photoshop [0-9(]*"],
         ("resolve", "windows"): [f"{pf}/Blackmagic Design/DaVinci Resolve"],
         ("resolve", "macos"): ["/Applications/DaVinci Resolve/DaVinci Resolve*.app"],
         ("resolve", "linux"): ["/opt/resolve"],
@@ -109,6 +114,8 @@ def where(host: str) -> list[Path]:
         return [d / "Scripts" / "ScriptUI Panels" / "CorridorKey.jsx" for d in versions]
     if host == "premiere":
         return [_app_dir(host) / "CorridorKey.ccx"]
+    if host == "photoshop":  # its own Scripts folder belongs to the administrator; Browse runs it from anywhere
+        return [_app_dir(host) / "CorridorKey.jsx"]
     base = (_appdata() / "Blackmagic Design/DaVinci Resolve/Support/Fusion" if IS_WIN else
             Path.home() / ("Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion" if IS_MAC
                            else ".local/share/DaVinciResolve/Fusion"))
@@ -116,7 +123,7 @@ def where(host: str) -> list[Path]:
 
 
 def _texts_js(src: Path) -> bytes:
-    """The plugins' words (shared/ck2_texts.json) for the two that run JavaScript. Only ASCII: After Effects
+    """The plugins' words (shared/ck2_texts.json) for the ones that run JavaScript. Only ASCII: After Effects
     reads a script without a byte order mark in the system's own encoding."""
     words = json.loads((src / "shared/ck2_texts.json").read_text(encoding="utf-8"))
     return (f"var ck2Texts = {json.dumps(words, sort_keys=True)};\n"
@@ -134,17 +141,17 @@ def _ccx(src: Path) -> bytes:
     return buf.getvalue()
 
 
-def _panel(src: Path) -> bytes:
-    """The After Effects panel as one file, so that it also works when it's copied by hand."""
+def _jsx(src: Path, host: str) -> bytes:
+    """The After Effects panel or the Photoshop script as one file, so that it also works when it's copied by hand."""
     return b"\n".join((_texts_js(src), (src / "shared/ck2_job.js").read_bytes(),
-                       (src / "aftereffects/CorridorKey.jsx").read_bytes()))
+                       (src / host / "CorridorKey.jsx").read_bytes()))
 
 
 def export(folder: Path) -> list[Path]:
-    """The two Adobe plugins as files, to install by hand or on another computer."""
+    """The After Effects and Premiere plugins as files, to install by hand or on another computer."""
     src, folder = tools.resource_root() / "plugins", Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    out = {folder / "CorridorKey.jsx": _panel(src), folder / "CorridorKey.ccx": _ccx(src)}
+    out = {folder / "CorridorKey.jsx": _jsx(src, "aftereffects"), folder / "CorridorKey.ccx": _ccx(src)}
     for f, data in out.items():
         f.write_bytes(data)
     return list(out)
@@ -174,7 +181,9 @@ def _files(host: str) -> dict[Path, bytes]:
     if host == "premiere":
         return {to[0]: _ccx(src), app / "run.command": (src / "premiere/run.command").read_bytes().replace(b"\r\n", b"\n")}
     if host == "aftereffects":
-        return {t: _panel(src) for t in to}
+        return {t: _jsx(src, host) for t in to}
+    if host == "photoshop":
+        return {to[0]: _jsx(src, host), app / "run.command": (src / "premiere/run.command").read_bytes().replace(b"\r\n", b"\n")}
     script = (src / host / to[0].name).read_bytes()
     out = {app / f.name: f.read_bytes() for f in (client, texts)}
     if host == "resolve":

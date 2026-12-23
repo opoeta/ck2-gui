@@ -1,6 +1,6 @@
 """CorridorKey for Autodesk Flame: Media Panel > right-click a clip > CorridorKey > Key.
 Exports the clip as EXR, opens it in the CorridorKey app and imports the foreground and matte that are
-sent back next to the clip. Flame 2022 or newer (Linux, macOS)."""
+sent back next to the clip. Flame 2023.1 or newer (Linux, macOS)."""
 import os
 import shutil
 import sys
@@ -34,7 +34,7 @@ def _preset():
                    if f.lower().endswith(".xml") and "openexr" in f.lower() and "16" in f)
     if not found:
         raise ck2.Failed(ck2.t("No 16-bit OpenEXR export preset in {folder}", folder=root))
-    return found[0]
+    return min(found, key=lambda f: any(w in f.lower() for w in ("dwa", "b44")))  # those two lose detail
 
 
 def _frames_folder(root):
@@ -46,8 +46,16 @@ def _frames_folder(root):
 
 
 def _is_linear(clip):
-    space = str(clip.get_colour_space()).lower()
-    return any(w in space for w in ("linear", "acescg", "aces2065"))
+    """True: scene-linear, False: video. The app reads nothing else: log would come back with wrong colours."""
+    name = str(clip.get_colour_space())
+    space = name.lower()
+    if any(w in space for w in ("linear", "acescg", "aces2065")):
+        return True
+    video = any(w in space for w in ("709", "srgb", "601", "video"))
+    if space not in ("", "none", "unknown") and ("log" in space or not video):
+        raise ck2.Failed(ck2.t("This clip's colour space is {space}. Convert it to scene-linear first, then key the "
+                               "converted clip.", space=name))
+    return False
 
 
 def _key(selection):
@@ -55,6 +63,12 @@ def _key(selection):
     QtCore, QtWidgets = _qt()
     clip = selection[0]
     name = str(clip.name).strip("'\"")
+    reel = clip.parent  # now: the clip may be moved or deleted while the app works
+    try:
+        ck2.command()  # say so before a long export
+        linear = _is_linear(clip)
+    except Exception as e:
+        return _message(str(e))
     parent = QtWidgets.QFileDialog.getExistingDirectory(None, ck2.t("Output folder"), os.path.expanduser("~"))
     if not parent:
         return
@@ -62,12 +76,11 @@ def _key(selection):
     source = os.path.join(out, "source")
     os.makedirs(source)
     try:
-        ck2.command()  # say so before a long export
         exporter = flame.PyExporter()
         exporter.foreground = True  # the frames must be there when it returns
         exporter.export(clip, _preset(), source)
         args = ["ui", "--host", "Flame", "--input", _frames_folder(source), "--output_dir", out,
-                "--outputs", "alpha", "fg", "--format", "exr"] + (["--linear"] if _is_linear(clip) else [])
+                "--outputs", "alpha", "fg", "--format", "exr"] + (["--linear"] if linear else [])
     except Exception as e:
         shutil.rmtree(out, ignore_errors=True)
         return _message(str(e))
@@ -112,7 +125,9 @@ def _key(selection):
         try:
             for which in ("fg", "alpha"):
                 pattern, first, last = ck2.sequence(state["outputs"][which])
-                flame.import_clips(pattern.replace("%06d", "[%06d-%06d]" % (first, last)), clip.parent)
+                frames = "%06d" % first if first == last else "[%06d-%06d]" % (first, last)
+                if not flame.import_clips(pattern.replace("%06d", frames), reel):
+                    raise ck2.Failed(pattern)
         except Exception as e:
             _message(ck2.t("The key is in {folder}, but Flame couldn't import it: {error}", folder=out, error=e))
     timer.timeout.connect(poll)
@@ -127,4 +142,4 @@ def _one_clip(selection):
 
 def get_media_panel_custom_ui_actions():
     return [{"name": "CorridorKey", "actions": [
-        {"name": ck2.t("Key"), "isVisible": _one_clip, "execute": _key, "minimumVersion": "2022"}]}]
+        {"name": ck2.t("Key"), "isVisible": _one_clip, "execute": _key, "minimumVersion": "2023.1"}]}]

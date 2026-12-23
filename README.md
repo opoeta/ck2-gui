@@ -92,7 +92,7 @@ the **Log**; Ctrl+L opens it.
 **Settings → Language** follows the system or fixes one of the nine languages (the app restarts to
 switch). The plugins speak the same language.
 
-### Nuke, Flame, After Effects, Premiere and Resolve
+### Nuke, Flame, After Effects, Premiere, Photoshop and Resolve
 
 The `plugins/` folder holds one script or panel per program. Each sends the selected clip to
 this app and brings the result back. Install them from **Settings → Plugins that open CorridorKey**; see
@@ -131,7 +131,7 @@ ck2-gui.bat          # Windows, needs uv
 bash packaging/build_mac.sh
 ```
 Builds the app on an Apple Silicon Mac (macOS 14+), puts it in Applications and installs the
-plugins of every Nuke, Flame, DaVinci Resolve, After Effects and Premiere it finds. It brings its
+plugins of every Nuke, Flame, DaVinci Resolve, After Effects, Premiere and Photoshop it finds. It brings its
 own Python and tools. `--plugins` repeats only the plugins, `--dmg` only makes the `.dmg`.
 
 ### Make a release (maintainer)

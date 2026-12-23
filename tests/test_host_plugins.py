@@ -197,6 +197,34 @@ def test_install(td):
         assert hp.installed(host) == "" and tree(home) == before, host
 
 
+def test_still(td):
+    """One picture goes to the window as a folder with one EXR and its hint, and comes back as PNG files."""
+    from types import SimpleNamespace as NS
+    from ck2 import cli
+    out, calls = td / "still", []
+    (td / "Foto.png").write_bytes(b"picture")
+    (td / "h.png").write_bytes(b"hint")
+
+    def window(a, run, clip, out):
+        assert (clip.name, a.format, (clip / "AlphaHint/frame.png").read_bytes()) == ("Foto", "exr", b"hint")
+        return {"cutout": str(out / "Foto_cutout_exr")}
+    real = cli._engine, cli._window
+    cli._engine, cli._window = lambda: NS(engine_dir=td), window
+    try:
+        run = NS(run=lambda args: calls.append([str(x) for x in args[2:]]))
+        a = NS(input=td / "Foto.png", output_dir=out, hint=td / "h.png", format="video")
+        assert cli.ui(a, run) == {"cutout": str(out / "Foto_cutout.png")}
+        assert [c[0] for c in calls] == ["in", "out"] and not list(out.iterdir()), calls  # nothing temporary is left
+        a.input = td
+        try:
+            cli.ui(a, run)
+        except cli.Failed:
+            return
+        raise AssertionError("a hint for a folder")
+    finally:
+        cli._engine, cli._window = real
+
+
 def test_resolve_raw(td):
     """A RAW clip is rendered by a stand-in for Resolve, keyed and placed; the project is left as it was."""
     import types
@@ -344,5 +372,6 @@ with tempfile.TemporaryDirectory() as td:
     test_client(fake)
     test_job_script(td, fake)
     test_install(td)
+    test_still(td)
     test_resolve_raw(td)
 print("ok")

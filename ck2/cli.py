@@ -17,9 +17,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -140,14 +142,37 @@ def _clip(path, s, run):
 
 
 def ui(a, run):
-    """Opens the app's window for one clip, and waits until the person sends the cutout back or closes it."""
+    """Opens the app's window for one clip, and waits until the person sends the cutout back or closes it.
+    One picture goes in as a sequence of one EXR frame and comes back as 16-bit PNG files."""
     out = a.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    clip = a.input.resolve()
+    if not (clip.is_file() and clip.suffix.lower() in jobs.FRAME_EXT):
+        if a.hint:
+            raise Failed("--hint is for one picture only")
+        return _window(a, run, clip, out)
+    convert = [jobs.venv_python(_engine().engine_dir), tools.resource_root() / "ck2" / "still.py"]
+    with tempfile.TemporaryDirectory(dir=out, ignore_cleanup_errors=True) as td:
+        shot = Path(td) / clip.stem  # jobs.py finds Input and AlphaHint in it
+        (shot / "Input").mkdir(parents=True)
+        run.run([*convert, "in", clip, shot / "Input" / "frame.exr"])
+        if a.hint:
+            (shot / "AlphaHint").mkdir()
+            shutil.copyfile(a.hint, shot / "AlphaHint" / "frame.png")
+        a.format = "exr"
+        made = _window(a, run, shot, out)
+    for k, folder in (made or {}).items():
+        made[k] = str(out / f"{clip.stem}_{k}.png")
+        run.run([*convert, "out", folder, made[k]])
+    return made
+
+
+def _window(a, run, clip, out):
     answer = out / "ck2_answer.json"
     say("log", text="Key the clip in the CorridorKey window, then send it back")
     run.run(tools.gui_cmd("--host", json.dumps({
         "name": a.host, "out": str(out), "frames": a.frames, "outputs": a.outputs, "format": a.format,
-        "fps": a.fps, "linear": a.linear}), str(a.input.resolve())))
+        "fps": a.fps, "linear": a.linear}), str(clip)))
     if not answer.exists():
         run.cancelled = True
         return None
@@ -321,7 +346,8 @@ def parser() -> argparse.ArgumentParser:
     k.set_defaults(fn=key)
 
     u = sub.add_parser("ui", help="open the app's window for one clip; ends when the cutout is sent back")
-    u.add_argument("--input", type=Path, required=True)
+    u.add_argument("--input", type=Path, required=True, help="video file, folder of frames or one picture")
+    u.add_argument("--hint", type=Path, help="for one picture: its matte (PNG), white = keep")
     u.add_argument("--output_dir", type=Path, required=True)
     u.add_argument("--outputs", nargs="+", choices=jobs.ALL_OUTPUTS, default=["cutout"],
                    help="what you need; the person can add others")
@@ -364,8 +390,8 @@ def parser() -> argparse.ArgumentParser:
     e.add_argument("--to", choices=("nuke", "flame"), required=True)
     e.set_defaults(fn=export)
 
-    g = sub.add_parser("plugins", help="install the plugins for Nuke, Flame, After Effects, Premiere and Resolve")
-    g.add_argument("--install", nargs="*", choices=("nuke", "flame", "aftereffects", "premiere", "resolve"),
+    g = sub.add_parser("plugins", help="install the plugins for Nuke, Flame, After Effects, Premiere, Photoshop and Resolve")
+    g.add_argument("--install", nargs="*", choices=("nuke", "flame", "aftereffects", "premiere", "photoshop", "resolve"),
                    default=[], help="default: every program found")
     g.add_argument("--export", type=Path, help="only write the two Adobe plugins as files into this folder")
     g.set_defaults(fn=plugins)

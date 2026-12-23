@@ -1071,5 +1071,8 @@
  "This deletes the Roto models and their environment (a few GB). The Mask screen keeps working, with solid edges.": "这会删除 Roto 模型及其环境（数 GB）。“遮罩”页面仍可使用，边缘为硬边。",
  "undo": "撤销",
  "zoom": "缩放",
- "Outside the range": "范围之外"
+ "Outside the range": "范围之外",
+ "File > Scripts > Browse…, then choose CorridorKey.jsx in the folder .ck2-gui/photoshop of your user folder": "文件 > 脚本 > 浏览…，然后选择用户文件夹下 .ck2-gui/photoshop 中的 CorridorKey.jsx",
+ "16-bit PNG with transparency": "带透明度的 16 位 PNG",
+ "New layer above the original, or a mask on a copy of it": "在原图层上方新建图层，或在其副本上添加蒙版"
 }

@@ -1,4 +1,4 @@
-"""Setup tab: "Plugins" – this app's own small plugins for Nuke, Flame, After Effects, Premiere and Resolve."""
+"""Setup tab: "Plugins" – this app's own small plugins for Nuke, Flame, After Effects, Premiere, Photoshop and Resolve."""
 from __future__ import annotations
 
 import html

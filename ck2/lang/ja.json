@@ -1071,5 +1071,8 @@
  "This deletes the Roto models and their environment (a few GB). The Mask screen keeps working, with solid edges.": "ロトモデルとその環境（数GB）を削除します。マスク画面は、硬いエッジで引き続き使用できます。",
  "undo": "元に戻す",
  "zoom": "ズーム",
- "Outside the range": "範囲外"
+ "Outside the range": "範囲外",
+ "File > Scripts > Browse…, then choose CorridorKey.jsx in the folder .ck2-gui/photoshop of your user folder": "ファイル > スクリプト > 参照… で、ユーザーフォルダーの .ck2-gui/photoshop にある CorridorKey.jsx を選択",
+ "16-bit PNG with transparency": "透明部分を含む16ビットPNG",
+ "New layer above the original, or a mask on a copy of it": "元のレイヤーの上に新しいレイヤー、またはコピーにマスク"
 }

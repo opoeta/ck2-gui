@@ -13,7 +13,8 @@ It makes a backup (`*.ck2-backup`) of any file of yours that it has to change or
 | After Effects | **Not in After Effects.** The panel ran against a stand-in, and its background script made a real cutout with the app on Windows |
 | Premiere Pro 25.6+ | Adobe's installer accepted it for Premiere 26.5 on Windows. **Not used in Premiere yet.** Ran against a stand-in written from Adobe's documentation |
 | DaVinci Resolve | On Resolve Studio 21.2 for Windows it opens from the menu and finds the clip. A whole key **not yet confirmed**; ran against a stand-in |
-| Flame 2022+ | **Not in Flame.** Ran against a stand-in |
+| Flame 2023.1+ | **Not in Flame.** Ran against a stand-in |
+| Photoshop | **Not in Photoshop.** The script ran against a stand-in, and made a real cutout with the app on Windows |
 
 Without the window: `ck2-task --cli plugins` installs the plugins of every program found, and
 `--cli plugins --export <folder>` writes `CorridorKey.jsx` (After Effects) and `CorridorKey.ccx` (Premiere).
@@ -76,9 +77,22 @@ the first free track above, and the original clip is disabled. Video files at no
 - Media Panel, right-click a clip, *CorridorKey > Key*. The clip is exported as EXR with Flame's own preset
   (Flame waits for that part) and opens in the CorridorKey app. Press **Key and send** there: foreground
   and matte are imported next to the clip.
+- The clip must be scene-linear or video (Rec.709, sRGB). A log clip is refused: convert it to scene-linear first.
+- The visible length is exported: the results have no handles and no timecode.
 - The results are scene-linear EXR. If the clip was video (Rec.709), check the colour space of the imported clips.
 - Before Flame 2026 the plugin goes into `/opt/Autodesk/shared/python`. If that folder is protected, the
   installer shows the `sudo` command to run.
+
+## Photoshop
+
+- *File > Scripts > Browse…*, `CorridorKey.jsx` in `~/.ck2-gui/photoshop` (on macOS press Cmd+Shift+G in the file
+  window and type that folder). To have it in the menu, copy the file to `Presets/Scripts` in Photoshop's own folder
+  (this may need an administrator) and restart Photoshop.
+- Choose the selected layer or the whole picture, and a new layer or a mask on a copy. A selection can be the
+  hint, but only a precise one: the engine follows it closely, and a rectangle comes back as a rectangle. It opens in the CorridorKey app; press **Key and send** there. The original is only hidden.
+- 8, 16 and 32 bits; RGB, CMYK, Lab and grayscale. In 32 bits the result is a mask, so that no brightness is lost.
+- Tested from 640 x 360 to 6000 x 4000 pixels. A picture of 301 x 169 came back wrong: enlarge small ones first.
+- Photoshop waits meanwhile; its progress bar has Cancel. A command window (Terminal on macOS) stays open during the key.
 
 ## Known limits
 

@@ -68,7 +68,19 @@
   "Key selected clip": "Recortar clipe selecionado",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "Abre a janela do CorridorKey. O Premiere pede permissão para abrir o arquivo de comando; uma janela de terminal fica aberta até o fim.",
   "Key the clip in the CorridorKey window, then send it back": "Recorte o clipe na janela do CorridorKey e depois envie de volta",
-  "Resolve is reading the clip": "O Resolve está lendo o clipe"
+  "Resolve is reading the clip": "O Resolve está lendo o clipe",
+  "Open a picture in Photoshop first.": "Abra uma imagem no Photoshop primeiro.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "Este modo de cor não tem camadas. Escolha Imagem > Modo > Cores RGB e tente de novo.",
+  "What to key": "O que recortar",
+  "The selected layer": "A camada selecionada",
+  "The whole picture, as you see it": "A imagem inteira, como aparece na tela",
+  "Use the selection as a hint (it must follow the outline of what stays)": "Usar a seleção como dica (ela deve seguir o contorno do que fica)",
+  "What comes back": "O que volta",
+  "A new layer with the cutout": "Uma camada nova com o recorte",
+  "A mask on a copy of the layer": "Uma máscara em uma cópia da camada",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "Em 32 bits o resultado é uma máscara, para não perder brilho.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "O recorte está em {folder}, mas o Photoshop não conseguiu colocá-lo: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "O espaço de cor deste clipe é {space}. Converta-o antes para linear de cena e recorte o clipe convertido."
  },
  "es": {
   "Output folder": "Carpeta de salida",
@@ -139,7 +151,19 @@
   "Key selected clip": "Recortar el clip seleccionado",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "Abre la ventana de CorridorKey. Premiere pide permiso para abrir el archivo de comandos; una ventana de terminal queda abierta hasta el final.",
   "Key the clip in the CorridorKey window, then send it back": "Recortar el clip en la ventana de CorridorKey y luego enviarlo de vuelta",
-  "Resolve is reading the clip": "Resolve está leyendo el clip"
+  "Resolve is reading the clip": "Resolve está leyendo el clip",
+  "Open a picture in Photoshop first.": "Abrir primero una imagen en Photoshop.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "Este modo de color no tiene capas. Elegir Imagen > Modo > Color RGB y volver a intentarlo.",
+  "What to key": "Qué recortar",
+  "The selected layer": "La capa seleccionada",
+  "The whole picture, as you see it": "La imagen entera, tal como se ve",
+  "Use the selection as a hint (it must follow the outline of what stays)": "Usar la selección como guía (debe seguir el contorno de lo que se queda)",
+  "What comes back": "Qué vuelve",
+  "A new layer with the cutout": "Una capa nueva con el recorte",
+  "A mask on a copy of the layer": "Una máscara en una copia de la capa",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "En 32 bits el resultado es una máscara, para no perder brillo.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "El recorte está en {folder}, pero Photoshop no pudo colocarlo: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "El espacio de color de este clip es {space}. Convertirlo antes a lineal de escena y recortar el clip convertido."
  },
  "fr": {
   "Output folder": "Dossier de sortie",
@@ -210,7 +234,19 @@
   "Key selected clip": "Détourer le clip sélectionné",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "Ouvre la fenêtre de CorridorKey. Premiere demande l'autorisation d'ouvrir le fichier de commande ; une fenêtre de terminal reste ouverte jusqu'à la fin.",
   "Key the clip in the CorridorKey window, then send it back": "Détourez le clip dans la fenêtre de CorridorKey, puis renvoyez-le",
-  "Resolve is reading the clip": "Resolve lit le clip"
+  "Resolve is reading the clip": "Resolve lit le clip",
+  "Open a picture in Photoshop first.": "Ouvrez d'abord une image dans Photoshop.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "Ce mode de couleur n'a pas de calques. Choisissez Image > Mode > Couleurs RVB, puis réessayez.",
+  "What to key": "Que détourer",
+  "The selected layer": "Le calque sélectionné",
+  "The whole picture, as you see it": "L'image entière, telle qu'elle s'affiche",
+  "Use the selection as a hint (it must follow the outline of what stays)": "Utiliser la sélection comme guide (elle doit suivre le contour de ce qui reste)",
+  "What comes back": "Ce qui revient",
+  "A new layer with the cutout": "Un nouveau calque avec le détourage",
+  "A mask on a copy of the layer": "Un masque sur une copie du calque",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "En 32 bits, le résultat est un masque, pour ne perdre aucune luminosité.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "Le détourage est dans {folder}, mais Photoshop n'a pas pu le placer : {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "L'espace colorimétrique de ce clip est {space}. Convertissez-le d'abord en linéaire de scène, puis détourez le clip converti."
  },
  "de": {
   "Output folder": "Ausgabeordner",
@@ -281,7 +317,19 @@
   "Key selected clip": "Ausgewählten Clip keyen",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "Öffnet das CorridorKey-Fenster. Premiere bittet um die Erlaubnis, die Befehlsdatei zu öffnen; ein Terminalfenster bleibt bis zum Ende offen.",
   "Key the clip in the CorridorKey window, then send it back": "Keyen Sie den Clip im CorridorKey-Fenster und senden Sie ihn dann zurück",
-  "Resolve is reading the clip": "Resolve liest den Clip"
+  "Resolve is reading the clip": "Resolve liest den Clip",
+  "Open a picture in Photoshop first.": "Öffnen Sie zuerst ein Bild in Photoshop.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "Dieser Farbmodus hat keine Ebenen. Wählen Sie Bild > Modus > RGB-Farbe und versuchen Sie es erneut.",
+  "What to key": "Was gekeyt wird",
+  "The selected layer": "Die ausgewählte Ebene",
+  "The whole picture, as you see it": "Das ganze Bild, wie es zu sehen ist",
+  "Use the selection as a hint (it must follow the outline of what stays)": "Auswahl als Hinweis verwenden (sie muss dem Umriss dessen folgen, was bleibt)",
+  "What comes back": "Was zurückkommt",
+  "A new layer with the cutout": "Eine neue Ebene mit dem Freisteller",
+  "A mask on a copy of the layer": "Eine Maske auf einer Kopie der Ebene",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "Bei 32 Bit ist das Ergebnis eine Maske, damit keine Helligkeit verloren geht.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "Der Freisteller liegt in {folder}, aber Photoshop konnte ihn nicht platzieren: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "Der Farbraum dieses Clips ist {space}. Wandeln Sie ihn zuerst in szenenlinear um und keyen Sie dann den umgewandelten Clip."
  },
  "it": {
   "Output folder": "Cartella di output",
@@ -352,7 +400,19 @@
   "Key selected clip": "Scontorna il clip selezionato",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "Apre la finestra di CorridorKey. Premiere chiede il permesso di aprire il file di comando; una finestra del terminale resta aperta fino alla fine.",
   "Key the clip in the CorridorKey window, then send it back": "Scontornare il clip nella finestra di CorridorKey, poi rimandarlo indietro",
-  "Resolve is reading the clip": "Resolve sta leggendo il clip"
+  "Resolve is reading the clip": "Resolve sta leggendo il clip",
+  "Open a picture in Photoshop first.": "Aprire prima un'immagine in Photoshop.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "Questo metodo di colore non ha livelli. Scegliere Immagine > Metodo > Colore RGB e riprovare.",
+  "What to key": "Cosa scontornare",
+  "The selected layer": "Il livello selezionato",
+  "The whole picture, as you see it": "L'immagine intera, così come si vede",
+  "Use the selection as a hint (it must follow the outline of what stays)": "Usare la selezione come suggerimento (deve seguire il contorno di ciò che resta)",
+  "What comes back": "Cosa torna",
+  "A new layer with the cutout": "Un nuovo livello con lo scontorno",
+  "A mask on a copy of the layer": "Una maschera su una copia del livello",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "A 32 bit il risultato è una maschera, per non perdere luminosità.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "Lo scontorno è in {folder}, ma Photoshop non è riuscito a inserirlo: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "Lo spazio colore di questo clip è {space}. Convertirlo prima in lineare di scena, poi scontornare il clip convertito."
  },
  "ja": {
   "Output folder": "出力フォルダー",
@@ -423,7 +483,19 @@
   "Key selected clip": "選択したクリップをキーイング",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "CorridorKeyのウィンドウを開きます。Premiereがコマンドファイルを開く許可を求めます。ターミナルのウィンドウが終了まで開いたままになります。",
   "Key the clip in the CorridorKey window, then send it back": "CorridorKeyのウィンドウでクリップをキーイングしてから、送り返してください",
-  "Resolve is reading the clip": "Resolveがクリップを読み込んでいます"
+  "Resolve is reading the clip": "Resolveがクリップを読み込んでいます",
+  "Open a picture in Photoshop first.": "先にPhotoshopで画像を開いてください。",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "このカラーモードではレイヤーを使えません。イメージ > モード > RGB カラーを選んで、もう一度お試しください。",
+  "What to key": "キーイングする対象",
+  "The selected layer": "選択したレイヤー",
+  "The whole picture, as you see it": "表示どおりの画像全体",
+  "Use the selection as a hint (it must follow the outline of what stays)": "選択範囲をヒントとして使う（残す部分の輪郭に沿っている必要があります）",
+  "What comes back": "戻ってくる結果",
+  "A new layer with the cutout": "切り抜きの新しいレイヤー",
+  "A mask on a copy of the layer": "レイヤーのコピーにマスク",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "32ビットでは、明るさを失わないように結果はマスクになります。",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "切り抜きは {folder} にありますが、Photoshopが配置できませんでした: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "このクリップのカラースペースは {space} です。先にシーンリニアに変換し、変換後のクリップをキーイングしてください。"
  },
  "zh_CN": {
   "Output folder": "输出文件夹",
@@ -494,7 +566,19 @@
   "Key selected clip": "对所选片段抠像",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "打开 CorridorKey 窗口。Premiere 会请求允许打开命令文件；终端窗口会一直开着，直到结束。",
   "Key the clip in the CorridorKey window, then send it back": "请在 CorridorKey 窗口中为片段抠像，然后发送回来",
-  "Resolve is reading the clip": "Resolve 正在读取片段"
+  "Resolve is reading the clip": "Resolve 正在读取片段",
+  "Open a picture in Photoshop first.": "请先在 Photoshop 中打开一张图像。",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "此颜色模式没有图层。请选择 图像 > 模式 > RGB 颜色，然后重试。",
+  "What to key": "抠像对象",
+  "The selected layer": "所选图层",
+  "The whole picture, as you see it": "整张图像（所见即所得）",
+  "Use the selection as a hint (it must follow the outline of what stays)": "将选区用作引导（选区必须贴合要保留部分的轮廓）",
+  "What comes back": "返回结果",
+  "A new layer with the cutout": "带抠出结果的新图层",
+  "A mask on a copy of the layer": "图层副本上的蒙版",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "在 32 位模式下，结果为蒙版，以免丢失亮度信息。",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "抠出结果位于 {folder}，但 Photoshop 无法置入：{error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "此片段的色彩空间为 {space}。请先将其转换为场景线性，再对转换后的片段抠像。"
  },
  "ko": {
   "Output folder": "출력 폴더",
@@ -565,6 +649,18 @@
   "Key selected clip": "선택한 클립 키잉",
   "Opens the CorridorKey window. Premiere asks for permission to open the command file; a terminal window stays open until the end.": "CorridorKey 창을 엽니다. Premiere가 명령 파일을 열 권한을 요청하며, 터미널 창이 끝날 때까지 열려 있습니다.",
   "Key the clip in the CorridorKey window, then send it back": "CorridorKey 창에서 클립을 키잉한 다음 다시 보내세요",
-  "Resolve is reading the clip": "Resolve가 클립을 읽는 중"
+  "Resolve is reading the clip": "Resolve가 클립을 읽는 중",
+  "Open a picture in Photoshop first.": "먼저 Photoshop에서 이미지를 여세요.",
+  "This colour mode has no layers. Choose Image > Mode > RGB Color, then try again.": "이 색상 모드에는 레이어가 없습니다. 이미지 > 모드 > RGB 색상을 선택한 뒤 다시 시도하세요.",
+  "What to key": "키잉할 대상",
+  "The selected layer": "선택한 레이어",
+  "The whole picture, as you see it": "보이는 그대로의 전체 이미지",
+  "Use the selection as a hint (it must follow the outline of what stays)": "선택 영역을 힌트로 사용 (남길 부분의 윤곽을 따라야 합니다)",
+  "What comes back": "돌아오는 결과",
+  "A new layer with the cutout": "컷아웃이 담긴 새 레이어",
+  "A mask on a copy of the layer": "레이어 사본에 적용한 마스크",
+  "In 32 bits the result is a mask, so that no brightness is lost.": "32비트에서는 밝기가 손실되지 않도록 결과가 마스크로 제공됩니다.",
+  "The cutout is in {folder}, but Photoshop couldn't place it: {error}": "컷아웃은 {folder}에 있지만 Photoshop이 배치하지 못했습니다: {error}",
+  "This clip's colour space is {space}. Convert it to scene-linear first, then key the converted clip.": "이 클립의 색 공간은 {space}입니다. 먼저 장면 선형으로 변환한 뒤 변환된 클립을 키잉하세요."
  }
 }

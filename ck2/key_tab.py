@@ -55,6 +55,7 @@ HOST_TEXT = {
     "Flame": (N_("EXR sequences, scene-linear"), N_("Two new clips next to the original: foreground and matte")),
     "DaVinci Resolve": (_PRORES, _TRACK),
     "Premiere": (_PRORES, _TRACK),
+    "Photoshop": (N_("16-bit PNG with transparency"), N_("New layer above the original, or a mask on a copy of it")),
     "After Effects": (_PRORES, N_("Keyed layer above the original, with the same trim, transform and effects; "
                                   "the original is hidden")),
 }
