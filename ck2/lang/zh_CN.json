@@ -746,5 +746,17 @@
  "Exported to {path}": "已导出到 {path}",
  "Restore the default ({value})": "恢复默认值（{value}）",
  "Open the log folder": "打开日志文件夹",
- "Close the log": "关闭日志"
+ "Close the log": "关闭日志",
+ "Camera RAW (R3D, BRAW)": "摄影机 RAW（R3D、BRAW）",
+ "For the clips you add from now on.": "适用于之后添加的片段。",
+ "Rec.709 movie": "Rec.709 视频",
+ "Scene-linear EXR frames": "场景线性 EXR 帧",
+ "Automatic (up to 4096 wide)": "自动（宽度最大 4096）",
+ "Full": "全分辨率",
+ "Color:": "颜色：",
+ "Reading {name}…": "正在读取 {name}…",
+ "The disk is full.": "磁盘已满。",
+ "Not enough disk space": "磁盘空间不足",
+ "ffmpeg couldn't write the file.": "ffmpeg 无法写入文件。",
+ "Frame {n} of this clip is damaged.": "此片段的第 {n} 帧已损坏。"
 }

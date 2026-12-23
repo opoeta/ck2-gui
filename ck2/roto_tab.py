@@ -1014,7 +1014,7 @@ class RotoTab(QWidget):
             self._frames_ready()
             return
         frames.mkdir(parents=True, exist_ok=True)
-        src = self._source(j)
+        src, linear = self._source(j), False
         if j.kind == "frames":  # a list: ffmpeg for Windows can't read "*.png"
             info = jobs.probe(src)
             ext = info.ext if info else ".png"
@@ -1024,14 +1024,14 @@ class RotoTab(QWidget):
             listing = self.dir / "frames.txt"
             listing.write_text("".join("file '{}'\n".format(p.as_posix().replace("'", "'\\''"))
                                        for p in names), encoding="utf-8")
-            args = ["-v", "error", "-y", *(["-apply_trc", "iec61966_2_1"] if linear else []),
-                    "-f", "concat", "-safe", "0", "-i", str(listing), "-fps_mode", "passthrough"]
+            args = ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-fps_mode", "passthrough"]
         else:
             args = ["-v", "error", "-y", "-i", str(src), "-fps_mode", "passthrough"]
+        curve = [jobs.LINEAR_TO_SRGB] if linear else []
         if self.matte:  # Roto: full resolution, best JPEG quality
-            args += ["-q:v", "1", "-qmin", "1", "-start_number", "0", str(frames / "%06d.jpg")]
+            args += [*(["-vf", *curve] if curve else []), "-q:v", "1", "-qmin", "1", "-start_number", "0", str(frames / "%06d.jpg")]
         else:
-            args += ["-vf", f"scale='min({DISPLAY_MAX},iw)':-2", "-q:v", "3", "-start_number", "0",
+            args += ["-vf", ",".join([*curve, f"scale='min({DISPLAY_MAX},iw)':-2"]), "-q:v", "3", "-start_number", "0",
                      str(frames / "%06d.jpg")]
         self.track_status.setText(tr("Reading the frames of the clip…"))
         self.view.set_message(tr("Reading the frames of the clip…"))

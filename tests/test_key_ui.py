@@ -3,6 +3,7 @@ the slider, the test of one frame, and what goes back to the program that opened
 Nothing of the user's is touched: settings and logs go to a temporary folder. Run: python tests/test_key_ui.py"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -16,17 +17,20 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import ck2.settings as S  # noqa: E402
 from ck2 import jobs, raw, tools, ui  # noqa: E402
-from ck2.preview import Info, frame_args, parse_probe  # noqa: E402
+from ck2.preview import Info, curve, frame_args, parse_probe  # noqa: E402
 
 
 def test_pure(td):
     v, info = td / "a.mp4", Info(24, 24.0, 1920, 1080)
-    assert frame_args(v, False, info, 0) == ["-ss", "0.0000", "-i", str(v)]
-    assert frame_args(v, False, info, 12) == ["-ss", f"{11.6 / 24:.4f}", "-i", str(v)]  # a little before frame 12
-    assert frame_args(v, False, info, 24) is None and frame_args(v, False, info, -1) is None
+    assert frame_args(v, info, 0) == ["-ss", "0.0000", "-i", str(v)]
+    assert frame_args(v, info, 12) == ["-ss", f"{11.6 / 24:.4f}", "-i", str(v)]  # a little before frame 12
+    assert frame_args(v, info, 24) is None and frame_args(v, info, -1) is None
     seq = Info(2, 24.0, frames=[td / "f0.exr", td / "f1.png"])
-    assert frame_args(td, True, seq, 0) == ["-apply_trc", "iec61966_2_1", "-i", str(td / "f0.exr")]
-    assert frame_args(td, True, seq, 1) == ["-i", str(td / "f1.png")] and frame_args(td, True, seq, 2) is None
+    assert frame_args(td, seq, 0) == ["-i", str(td / "f0.exr")]
+    assert frame_args(td, seq, 1) == ["-i", str(td / "f1.png")] and frame_args(td, seq, 2) is None
+    assert curve(True, seq) == [jobs.LINEAR_TO_SRGB] and curve(False, seq) == curve(True, info) == []
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=64x64,format=gbrpf32le", "-frames:v", "1",
+                    "-vf", jobs.LINEAR_TO_SRGB, "-f", "null", "-"], check=True)  # the filter exists in this ffmpeg
     p = parse_probe(json.dumps({"streams": [{"avg_frame_rate": "24000/1001", "width": 1920, "height": 1080,
                                              "duration": "2.0"}]}).encode())
     assert (p.n, p.w, p.h) == (48, 1920, 1080) and abs(p.fps - 23.976) < 0.001, p

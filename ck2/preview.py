@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import ui
 from .i18n import tr
-from .jobs import FRAME_EXT
+from .jobs import FRAME_EXT, LINEAR_TO_SRGB
 from .ui import C
 
 STRIP = 24  # frames in the strip
@@ -55,13 +55,17 @@ def is_still(p: Path) -> bool:
     return p.suffix.lower() in FRAME_EXT and p.is_file()
 
 
-def frame_args(path: Path, linear: bool, info: Info, i: int) -> list[str] | None:
+def curve(linear: bool, info: Info) -> list[str]:
+    """The ffmpeg filter, if any, that makes the frames fit for the screen."""
+    return [LINEAR_TO_SRGB] if linear and info.frames and info.frames[0].suffix.lower() == ".exr" else []
+
+
+def frame_args(path: Path, info: Info, i: int) -> list[str] | None:
     """ffmpeg input arguments that read frame i. None: the source has no such frame."""
     if info.frames is not None:
         if not 0 <= i < len(info.frames):
             return None
-        f = info.frames[i]
-        return [*(["-apply_trc", "iec61966_2_1"] if linear and f.suffix.lower() == ".exr" else []), "-i", str(f)]
+        return ["-i", str(info.frames[i])]
     if is_still(path):
         return ["-i", str(path)]
     if i < 0 or (info.n and i >= info.n):
@@ -141,9 +145,10 @@ class Media(QObject):
             return
 
         def known(inf):
-            args = frame_args(path, linear, inf, i) if inf else None
+            args = frame_args(path, inf, i) if inf else None
             if args:
-                self._ask(key, cb, "ffmpeg", ["-v", "error", *args, "-frames:v", "1", "-vf", f"scale=-2:{h}",
+                self._ask(key, cb, "ffmpeg", ["-v", "error", *args, "-frames:v", "1", "-vf",
+                                              ",".join([*curve(linear, inf), f"scale=-2:{h}"]),
                                               "-f", "image2pipe", "-c:v", "png", "-"], self._got_thumb)
         self.info(path, known)
 
@@ -878,7 +883,7 @@ class PreviewPane(QWidget):
         inf = self._infos.get(s.path)
         if inf is None:
             return  # asked again when ffprobe answers
-        args = frame_args(s.path, s.linear, inf, 0 if s.at is not None else self.frame)
+        args = frame_args(s.path, inf, 0 if s.at is not None else self.frame)
         if args is None:
             self.img[slot], self.msg[slot] = None, tr("This output has no frame here.")
             return
@@ -886,8 +891,8 @@ class PreviewPane(QWidget):
         self._procs[slot] = p
         p.finished.connect(lambda code, _s: self._grabbed(slot, s, p, code))
         p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._grabbed(slot, s, p, -1))
-        p.start("ffmpeg", ["-v", "error", *args, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png",
-                           "-compression_level", "1", "-"])
+        p.start("ffmpeg", ["-v", "error", *args, *(["-vf", *c] if (c := curve(s.linear, inf)) else []),
+                           "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-compression_level", "1", "-"])
 
     def _grabbed(self, slot: int, s: Src, p: QProcess, code: int):
         if self._procs[slot] is not p:
@@ -933,17 +938,16 @@ class PreviewPane(QWidget):
                 if self.frame >= len(inf.frames):
                     continue
                 src = ["-f", "concat", "-safe", "0", "-i", str(self._list(slot, inf.frames[self.frame:]))]
-                if s.linear and inf.frames[0].suffix.lower() == ".exr":
-                    src = ["-apply_trc", "iec61966_2_1", *src]
             else:
-                src = frame_args(s.path, s.linear, inf, self.frame)
+                src = frame_args(s.path, inf, self.frame)
                 if src is None:
                     continue
             p = QProcess(self)
             p.readyReadStandardOutput.connect(lambda slot=slot, p=p, w=w, h=h, s=s: self._played(slot, p, w, h, s))
             p.finished.connect(lambda *_a, slot=slot, p=p: self._play_ended(slot, p))
             self._play[slot] = p
-            p.start("ffmpeg", ["-v", "error", "-re", *src, "-an", "-vf", f"scale={w}:{h}", "-pix_fmt", "rgba",
+            p.start("ffmpeg", ["-v", "error", "-re", *src, "-an", "-vf",
+                               ",".join([*curve(s.linear, inf), f"scale={w}:{h}"]), "-pix_fmt", "rgba",
                                "-f", "rawvideo", "-"])
         if self._play:
             self._lead, self._first = min(self._play), True

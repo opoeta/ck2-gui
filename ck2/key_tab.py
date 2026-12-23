@@ -510,6 +510,20 @@ class KeyTab(QWidget):
         ui.Wrap(self.frame_linear)
         f.addRow(self.frame_linear)
 
+        g, f = section("raw", tr("Camera RAW (R3D, BRAW)"), False)
+        self.raw_scale = ui.Combo()
+        for text, scale in ((tr("Automatic (up to 4096 wide)"), 0), (tr("Full"), 1), ("1/2", 2), ("1/4", 4), ("1/8", 8)):
+            self.raw_scale.addItem(text, scale)
+        self.raw_scale.setToolTip(tr("For the clips you add from now on."))
+        f.addRow(lab(tr("Resolution:")), self.raw_scale)
+        self.raw_linear = ui.Combo()
+        self.raw_linear.addItem(tr("Rec.709 movie"), False)
+        self.raw_linear.addItem(tr("Scene-linear EXR frames"), True)
+        self.raw_linear.setToolTip(tr("For the clips you add from now on."))
+        f.addRow(lab(tr("Color:")), self.raw_linear)
+        for w in (self.raw_scale, self.raw_linear):
+            w.setEnabled(raw.reader(Path("x.r3d")) is not None)
+
         g, f = section("memory", tr("GPU memory"), False)
         self.mem_auto = QRadioButton(tr("Automatic (recommended)"))
         self.mem_auto.setToolTip(tr("Picks the settings from the free GPU memory."))
@@ -857,6 +871,8 @@ class KeyTab(QWidget):
         self.cutout_linear.setChecked(g("key/cutout_linear", False))
         self.fps.setValue(g("key/fps", 24.0))
         self.frame_linear.setChecked(g("key/frame_linear", False))
+        self.raw_scale.setCurrentIndex(max(0, self.raw_scale.findData(g("key/raw_scale", 0))))
+        self.raw_linear.setCurrentIndex(int(g("key/raw_linear", False)))
         auto = g("key/mem_auto", True)
         self.mem_auto.setChecked(auto)
         self.mem_manual.setChecked(not auto)
@@ -915,6 +931,8 @@ class KeyTab(QWidget):
         st("key/cutout_linear", self.cutout_linear.isChecked())
         st("key/fps", self.fps.value())
         st("key/frame_linear", self.frame_linear.isChecked())
+        st("key/raw_scale", self.raw_scale.currentData())
+        st("key/raw_linear", self.raw_linear.currentData())
         st("key/mem_auto", self.mem_auto.isChecked())
         st("key/window", self.window.currentIndex())
         st("key/low_vram", self.low_vram.isChecked())
@@ -1020,7 +1038,7 @@ class KeyTab(QWidget):
     def add_paths(self, paths: list[Path]):
         known = {j.input for j in self.jobs} | {j.source for j in self.jobs} | {j.source for j in self._raw}
         clips, found = list(raw.clips(paths)), jobs.jobs_from_paths(paths)
-        raws = [raw.job(c) for c in clips if c not in known]
+        raws = [raw.job(c, self.raw_scale.currentData(), self.raw_linear.currentData()) for c in clips if c not in known]
         new = [j for j in found if j.input not in known]
         new += [j for j in raws if j.input.exists()]  # converted earlier
         todo = [j for j in raws if not j.input.exists()]
@@ -1053,14 +1071,15 @@ class KeyTab(QWidget):
 
     # ---------------------------------------------------------------- camera RAW
 
-    def _raw_next(self):
+    def _raw_next(self, resolve: bool = False):
         self._actions()
         if self._raw:
             self._raw_error = ""
             j = self._raw[0]
-            self.status.setText(tr("DaVinci Resolve is reading {name}…", name=j.name))
+            self.status.setText(tr("Reading {name}…", name=j.name) if raw.reader(j.source) and not resolve else
+                                tr("DaVinci Resolve is reading {name}…", name=j.name))
             try:
-                self.raw_runner.run([Cmd(raw.command(j, self._raw_cancel))])
+                self.raw_runner.run([Cmd(raw.command(j, self._raw_cancel, resolve))])
                 self._actions()
             except OSError as e:  # a read-only camera card
                 self._raw_error = str(e)
@@ -1086,7 +1105,15 @@ class KeyTab(QWidget):
         if self._raw_cancel.exists():
             self._raw.clear()
         elif ok and j.input.exists():
+            if j.kind == "frames":  # a folder of frames doesn't tell the app either of these
+                self.frame_linear.setChecked(True)
+                self.fps.setValue(raw.fps(j.source))
             self._add_jobs([j])
+        elif raw.resolve_may_read(self._raw_error):  # a camera newer than ck2-raw's SDK
+            j.kind, j.input = "video", j.input.with_name(f"{j.name}.mov")
+            self._raw.insert(0, j)
+            self._raw_next(resolve=True)
+            return
         else:
             QMessageBox.warning(self, tr("Can't read {name}", name=j.name), raw.explain(self._raw_error))
         self._raw_next()
@@ -1600,7 +1627,7 @@ class KeyTab(QWidget):
                 return to
             if is_still(path):
                 return path if i == 0 else None
-            args = frame_args(path, False, Info(0, fps), i)
+            args = frame_args(path, Info(0, fps), i)
             cmds.append(Cmd(["ffmpeg", "-v", "error", "-y", *args, "-frames:v", "1", str(to)], quiet=True))
             return to
 

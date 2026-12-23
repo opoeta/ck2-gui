@@ -41,6 +41,8 @@ MLX_PROFILES = [(768, 1280), (1024, 1536)]
 
 VIDEO_EXT = {".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm"}
 FRAME_EXT = {".png", ".jpg", ".jpeg", ".exr"}
+# Scene-linear EXR to the sRGB curve (ffmpeg 8 and later have no -apply_trc).
+LINEAR_TO_SRGB = "zscale=tin=linear:pin=709:min=gbr:t=iec61966-2-1:p=709:m=gbr"
 
 # Files download_weights.py puts in place; the runtime refuses to start without them.
 WEIGHT_FILES = [
@@ -597,20 +599,20 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
             needs = True  # keep hint and input the same kind/length
         if not needs:
             return src
-        pre = ["-apply_trc", "iec61966_2_1"] if exr and s.frame_linear else []
+        curve = ["-vf", ",".join([LINEAR_TO_SRGB, *vf[1:]])] if exr and s.frame_linear else vf
         base = ["ffmpeg", "-v", "error", "-stats", "-y"]
         if si.is_dir:
-            inp = ["-framerate", f"{fps:g}", *pre, *_glob_input(src, si.ext)]
+            inp = ["-framerate", f"{fps:g}", *_glob_input(src, si.ext)]
         else:
             inp = ["-i", str(src)]
         if to_video:
             out = plan.prep_dir / f"{name}.mov"
-            plan.prep.append([*base, *inp, *limit, *vf, "-an", "-c:v", "prores_ks",
+            plan.prep.append([*base, *inp, *limit, *curve, "-an", "-c:v", "prores_ks",
                               "-profile:v", "4", "-pix_fmt", "yuv444p10le", str(out)])
             return out
         out = plan.prep_dir / name
         out.mkdir(parents=True, exist_ok=True)
-        plan.prep.append([*base, *inp, *limit, *vf, "-pix_fmt", "rgb48be",
+        plan.prep.append([*base, *inp, *limit, *curve, "-pix_fmt", "rgb48be",
                           "-start_number", "0", str(out / "%06d.png")])
         return out
 

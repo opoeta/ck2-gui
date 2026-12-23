@@ -320,7 +320,7 @@ def test_resolve_raw(td):
     assert [c.name for c in raw.clips([clips, clips / "dng"])] == ["A001.R3D", "A001_001.R3D", "dng"]
     assert raw.clips([clips / "dng" / "f1.dng"]) == [clips / "dng"] and not jobs.jobs_from_paths([clips / "A001.R3D"])
     j, stop = raw.job(clips / "A001.R3D"), td / "stop"
-    argv = raw.command(j, stop)
+    argv = raw.command(j, stop, resolve=True)
     assert Path(argv[2]).is_file() and j.input == clips / "out_A001" / "A001.mov"
     p = Project(0)
     plugin.ck2_resolve.connect = lambda: (p, p)

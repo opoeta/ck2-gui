@@ -112,7 +112,7 @@ def info(a, run):
 
 
 def _clip(path, s, run):
-    """The one clip at path; camera RAW is first made into a movie by Resolve Studio."""
+    """The one clip at path; camera RAW is first made into a movie (raw.py)."""
     from . import raw
     found = [raw.job(c) for c in raw.clips([path])] or jobs.jobs_from_paths([path])
     if len(found) != 1:

@@ -746,5 +746,17 @@
  "Exported to {path}": "Exportado a {path}",
  "Restore the default ({value})": "Restaurar el valor por defecto ({value})",
  "Open the log folder": "Abrir la carpeta de registros",
- "Close the log": "Cerrar el registro"
+ "Close the log": "Cerrar el registro",
+ "Camera RAW (R3D, BRAW)": "RAW de cámara (R3D, BRAW)",
+ "For the clips you add from now on.": "Para los clips que añadas a partir de ahora.",
+ "Rec.709 movie": "Vídeo Rec.709",
+ "Scene-linear EXR frames": "Fotogramas EXR lineales de escena",
+ "Automatic (up to 4096 wide)": "Automática (hasta 4096 de ancho)",
+ "Full": "Completa",
+ "Color:": "Color:",
+ "Reading {name}…": "Leyendo {name}…",
+ "The disk is full.": "El disco está lleno.",
+ "Not enough disk space": "No hay suficiente espacio en el disco",
+ "ffmpeg couldn't write the file.": "ffmpeg no pudo escribir el archivo.",
+ "Frame {n} of this clip is damaged.": "El fotograma {n} de este clip está dañado."
 }

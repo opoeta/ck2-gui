@@ -746,5 +746,17 @@
  "Exported to {path}": "Exporté vers {path}",
  "Restore the default ({value})": "Rétablir la valeur par défaut ({value})",
  "Open the log folder": "Ouvrir le dossier des journaux",
- "Close the log": "Fermer le journal"
+ "Close the log": "Fermer le journal",
+ "Camera RAW (R3D, BRAW)": "RAW caméra (R3D, BRAW)",
+ "For the clips you add from now on.": "Pour les plans ajoutés à partir de maintenant.",
+ "Rec.709 movie": "Vidéo Rec.709",
+ "Scene-linear EXR frames": "Images EXR en linéaire scène",
+ "Automatic (up to 4096 wide)": "Automatique (jusqu'à 4096 de large)",
+ "Full": "Pleine",
+ "Color:": "Couleur :",
+ "Reading {name}…": "Lecture de {name}…",
+ "The disk is full.": "Le disque est plein.",
+ "Not enough disk space": "Espace disque insuffisant",
+ "ffmpeg couldn't write the file.": "ffmpeg n'a pas pu écrire le fichier.",
+ "Frame {n} of this clip is damaged.": "L'image {n} de ce plan est endommagée."
 }

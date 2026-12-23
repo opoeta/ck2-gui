@@ -746,5 +746,17 @@
  "Exported to {path}": "{path}に書き出しました",
  "Restore the default ({value})": "既定値に戻す（{value}）",
  "Open the log folder": "ログフォルダーを開く",
- "Close the log": "ログを閉じる"
+ "Close the log": "ログを閉じる",
+ "Camera RAW (R3D, BRAW)": "カメラRAW（R3D、BRAW）",
+ "For the clips you add from now on.": "これから追加するクリップに適用されます。",
+ "Rec.709 movie": "Rec.709 ムービー",
+ "Scene-linear EXR frames": "シーンリニアの EXR フレーム",
+ "Automatic (up to 4096 wide)": "自動（幅 4096 まで）",
+ "Full": "フル",
+ "Color:": "カラー:",
+ "Reading {name}…": "{name} を読み込み中…",
+ "The disk is full.": "ディスクがいっぱいです。",
+ "Not enough disk space": "ディスクの空き容量が足りません",
+ "ffmpeg couldn't write the file.": "ffmpeg がファイルを書き込めませんでした。",
+ "Frame {n} of this clip is damaged.": "このクリップのフレーム {n} は破損しています。"
 }
