@@ -229,20 +229,28 @@ SAM 3 needs a newer `transformers` than the engine can use. **Install** creates 
 
 Dropping a folder of clips adds all of them.
 
-## Remove screen: paint an object out of the clip
+## Remove screen: take an object out of the clip
 
-1. Open **Remove**, pick the object to erase and track it (above, but here the click marks what
-   goes away). The first time, press **Install object removal…** (about 480 MB).
-2. Set **Grow** (raise it when an outline or shadow stays visible) and **Detail**: 480 lines
-   needs about 7 GB of GPU memory, 720 about 16 GB, 1080 more than that.
-3. **Erase from the whole clip** writes `<clip>_clean.mov` (ProRes 4444, no sound), or a
-   `<clip>_clean/` folder for a frame sequence, next to the clip and adds it to the Key queue.
-   The original isn't changed. Only the erased area is repainted.
+1. Open **Remove**, pick the object and track it (above, but here the click marks what goes away).
+2. **Correct the mask** with the brush (N) and the eraser (E): a shadow, for example. The painting is
+   kept apart from the tracked mask, so tracking again doesn't erase it. A stroke can go on several
+   frames and follow the object.
+3. **Remove**, with one of three methods:
+   - **Clean plate**, no AI and no GPU: every pixel comes from the frames where the object isn't in
+     front of it (or from a frame or a picture that you choose). The camera has to stand still. The
+     screen says when the camera moves, and how much of the background never appears.
+   - **ProPainter** reuses the background of other frames, and **MiniMax-Remover** generates a new
+     one, both from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Roto-2). The first time, press
+     **Install object removal…** (about 480 MB). 480p needs about 7 GB of GPU memory, 720p about 16 GB,
+     1080p more than that. **Test this stretch** removes the object on 24 frames only and measures the time.
+4. **Finish**: soften the seam, add grain. This is live, without the AI, and the saved file is what the
+   viewer shows.
+5. **Save clean clip** writes `<clip>_clean.mov` (ProRes 4444, no sound), or a folder of EXR or 16-bit PNG
+   frames, and adds it to the Key queue. A file that exists is never replaced: the next is `_clean_v2`.
 
-There are two methods from [Sammie-Roto 2](https://github.com/Zarxrax/Sammie-Roto-2):
-**ProPainter** reuses the background of other frames, and **MiniMax-Remover** generates a new
-one. Both run in the engine's own Python environment, so there is only one PyTorch. The whole
-clip is held in RAM while it runs, so cut very long clips into shots.
+With the AI, a **range** can be removed again without touching the other frames, and a run that was stopped
+goes on where it was. What the AI paints is 8-bit: in an EXR clip, highlights above 1.0 are cut inside the
+removed area. The clean plate keeps them.
 
 ## Train screen: teach it a look (TuNet)
 
@@ -268,6 +276,8 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 - `ck2/apple_gpu.py` – runs the official engine on the Apple GPU (MPS) without modifying it
 - `ck2/fine.py`, `ck2/refine.py` – the fine adjust: its controls, and the maths, which the engine's Python runs
   on the processor (one process for the viewer, one that writes the files); `tests/test_refine.py` needs that Python
+- `ck2/remove_tab.py`, `ck2/clean.py` – the Remove screen, and what puts the clean clip together (plate, painted
+  masks, seam, grain) in the engine's Python; `tests/test_clean.py` needs it too
 - `ck2/check.py` – the frames to check, measured by the engine's Python; `tests/test_check.py` needs it too
 - `ck2/licenses.py`, `ck2/licenses/` – the models' licences: one table, the seal, and their texts
 - `ck2/roto_tab.py`, `ck2/roto_worker.py` – the Hint and Roto screens: point / box / lasso

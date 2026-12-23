@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from . import jobs, raw, ui
 from .check import SENSITIVITY, judge
-from .fine import FinePanel, Refiner, check_text
+from .fine import FinePanel, Refiner, check_text, picture
 from .i18n import N_, tr
 from .jobs import Job, RunSettings
 from .licenses import LicenseRow
@@ -812,6 +812,8 @@ class KeyTab(QWidget):
         self.stop_btn.clicked.connect(self.stop)
         self.open_btn = QPushButton(tr("Open folder"))
         self.open_btn.setIcon(ui.icon("folder", C["t1"]))
+        self.open_btn.setToolTip(tr("Open folder"))
+        self.open_btn.setAccessibleName(tr("Open folder"))
         self.open_btn.clicked.connect(self._open_out)
         self.open_btn.hide()
         acts = QHBoxLayout()
@@ -855,6 +857,7 @@ class KeyTab(QWidget):
         small = self.width() + 52 < 1400
         self.queue_pane.setFixedWidth(232 if small else 264)
         self.insp_pane.setFixedWidth(304 if small else 320)
+        self.open_btn.setText("" if small else tr("Open folder"))  # room for the button beside it
         self.preview.set_small(small)
 
     def resizeEvent(self, e):
@@ -1729,10 +1732,7 @@ class KeyTab(QWidget):
                 answer(None, tr("This output has no frame here.") if m["error"] == "no frame" else
                        tr("This frame could not be read.") + "\n" + m["error"][-200:])
                 return
-            w, h = m["w"], m["h"]
-            im = QImage(out.read_bytes(), w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
-            im.setDevicePixelRatio(m["scale"])
-            answer(im, "")
+            answer(picture(out, m), "")
         self.refiner.ask(jobs.venv_python(self.s.engine_dir), slot, dict(
             src.fine, cmd="frame", frame=frame, settings={} if before else self.fine.settings(), out=str(out),
             linear=self.run_settings().cutout_linear, max=960 if quick or self.fine.moving else 0), drawn)

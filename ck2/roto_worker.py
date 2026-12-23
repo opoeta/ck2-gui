@@ -26,6 +26,10 @@ Commands
   remove {masks_dir, src, kind, out, grow, lines, code_dir, linear}
                                            -> progress..., {ok, out, frames}
                                            (ProPainterX paints the masked area out, see removal.py)
+  fill {take, first, last, method, lines, code_dir}
+                                           -> progress..., {ok, frames, seconds, each}
+                                           (the same, but only the pictures for the hole: clean.py puts them into
+                                           the clip. Goes on where an earlier run stopped)
   quit
 
 `objects` = {"<obj id>": {"<frame>": {"points": [[x, y], ...], "labels": [1|0, ...],
@@ -40,6 +44,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -52,6 +57,7 @@ import torch  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ck2_masks as M  # noqa: E402
+import clean as C  # noqa: E402
 
 EXR_HALF = [cv2.IMWRITE_EXR_TYPE, cv2.IMWRITE_EXR_TYPE_HALF]
 
@@ -285,62 +291,11 @@ class Roto:
             sel = outside
         return np.median(sel, axis=0).astype(np.float32), screen
 
-    @staticmethod
-    def _clip_writer(srcp: Path, kind: str, outp: Path, w: int, h: int):
-        """(write(i, float32 RGB), close()): ProRes 4444 for a video, else one frame per source
-        frame (EXR stays EXR, the rest becomes 16-bit PNG)."""
-        if kind == "video":
-            st = json.loads(subprocess.run(
-                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                 "stream=r_frame_rate,color_space,color_primaries,color_transfer", "-of", "json", str(srcp)],
-                capture_output=True, text=True).stdout)["streams"][0]
-            # Keep the source's colour tags: untagged HD would be read back with the wrong matrix.
-            tags = []
-            matrix = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601",
-                      "bt2020nc": "bt2020"}.get(st.get("color_space"))
-            if matrix:
-                keep = "".join(f":{opt}={st[key]}" for opt, key in (("color_primaries", "color_primaries"),
-                                                                    ("color_trc", "color_transfer"))
-                               if st.get(key, "unknown") != "unknown")
-                tags = ["-vf", f"scale=out_color_matrix={matrix}:out_range=tv,format=yuv444p10le,"
-                               f"setparams=colorspace={st['color_space']}{keep}"]
-            outp.parent.mkdir(parents=True, exist_ok=True)
-            enc = subprocess.Popen(
-                ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
-                 "-s", f"{w}x{h}", "-framerate", st.get("r_frame_rate", "24/1"), "-i", "pipe:0", *tags,
-                 "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuv444p10le",
-                 str(outp)], stdin=subprocess.PIPE)
-
-            def write(i, img):
-                enc.stdin.write((np.clip(img, 0, 1) * 65535).round().astype(np.uint16).tobytes())
-
-            def close():
-                enc.stdin.close()
-                if enc.wait() != 0:
-                    raise RuntimeError(f"ffmpeg failed writing {outp.name}")
-            return write, close
-        exts = {".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}  # as _source_frames reads them
-        srcs = sorted(p for p in srcp.iterdir() if p.suffix.lower() in exts)
-        if outp.exists():
-            for old in outp.iterdir():
-                old.unlink()
-        outp.mkdir(parents=True, exist_ok=True)
-
-        def write(i, img):
-            p = srcs[i]
-            bgr = np.ascontiguousarray(img[..., ::-1])
-            if p.suffix.lower() == ".exr":
-                cv2.imwrite(str(outp / p.name), bgr.astype(np.float32))
-            else:
-                cv2.imwrite(str(outp / (p.stem + ".png")),
-                            (np.clip(bgr, 0, 1) * 65535).round().astype(np.uint16))
-        return write, lambda: None
-
     def garbage(self, masks_dir, src, kind, out, margin, feather, screen, fps, linear):
         files = self._mask_files(masks_dir)
         srcp, outp = Path(src), Path(out)
         w, h, frames = self._source_frames(srcp, kind)
-        write, close = self._clip_writer(srcp, kind, outp, w, h)
+        write, close = C.clip_writer(srcp, kind, outp, w, h)
 
         used = screen
         count = 0
@@ -394,7 +349,7 @@ class Roto:
         # The model also repaints 4 of its own pixels around the mask: fade out inside that rim.
         rim = max(2, round(4 * h / small[1]))
         _, _, frames = self._source_frames(srcp, kind)
-        write, close = self._clip_writer(srcp, kind, outp, w, h)
+        write, close = C.clip_writer(srcp, kind, outp, w, h)
 
         def frame_done(i, painted):  # called once per frame, in order
             img = next(frames)
@@ -404,30 +359,121 @@ class Roto:
             a = self._shape(prob(i), (w, h), grow + rim, rim * 2 / 3)[..., None]
             write(i, np.where(a > 0, img * (1 - a) + new * a, img))
 
-        stage = [""]
-
-        def progress(n, count, label, done, total):
-            if label != stage[0]:
-                stage[0] = label
-                print(f"[remove] {n + 1}/{count} {label}", flush=True)
-            reply(progress=done, total=total)
-
-        if method == "minimax":
-            import extra_models as X
-            for i, painted in enumerate(X.minimax(clip, masks, code, self.device,
-                                                  lambda d, t: reply(progress=d, total=t))):
-                frame_done(i, painted)
-        else:
-            sys.path.insert(0, str(code / "propainterx"))
-            from propainterx_pipeline import ProPainterXPipeline
-            weights = code / "weights"
-            pipe = ProPainterXPipeline(torch.device(self.device), _new_format(weights / "ProPainter.pth"),
-                                       _new_format(weights / "recurrent_flow_completion.pth"), str(weights / "memfof"))
-            pipe.load()
-            pipe.run(clip, masks, on_progress=progress, on_frame_done=frame_done)
+        self._paint_out(method, clip, masks, code, frame_done)
         frames.close()
         close()
         return {"out": str(outp), "frames": len(clip)}
+
+    def _paint_out(self, method: str, clip, masks, code: Path, frame_done, progress=lambda done, total: reply(
+            progress=done, total=total)):
+        """The model itself, on 8-bit pictures at its own size. frame_done(i, picture): once per frame, in order."""
+        stage = [""]
+
+        def staged(n, count, label, done, total):
+            if label != stage[0]:
+                stage[0] = label
+                print(f"[remove] {n + 1}/{count} {label}", flush=True)
+            progress(n * total + done, count * total)
+
+        if method == "minimax":
+            import extra_models as X
+            for i, painted in enumerate(X.minimax(clip, masks, code, self.device, progress)):
+                frame_done(i, painted)
+            return
+        if getattr(self, "pipe", None) is None:
+            sys.path.insert(0, str(code / "propainterx"))
+            from propainterx_pipeline import ProPainterXPipeline
+            weights = code / "weights"
+            self.pipe = ProPainterXPipeline(
+                torch.device(self.device), _new_format(weights / "ProPainter.pth"),
+                _new_format(weights / "recurrent_flow_completion.pth"), str(weights / "memfof"))
+            self.pipe.load()
+        self.pipe.run(clip, masks, on_progress=staged, on_frame_done=frame_done)
+
+    BLOCK, CONTEXT = 144, 8  # frames painted at a time, and the ones beside them that the model only looks at
+
+    def fill(self, take: dict, first: int, last: int, method: str, lines: int, code_dir: str):
+        """The pictures for the hole, frames first..last, into take["fill"]. Each block is written before the next
+        starts, so a stop loses one block at most; frames that have a picture made with these settings are left alone.
+        fill.json is what counts: a file it doesn't name is left over."""
+        t = C.Take(take)
+        out, code = Path(take["fill"]), Path(code_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        fill = C.load_fill(out)
+        frames, k = fill["frames"], min(1.0, lines / min(t.w, t.h))
+        step = 16 if method == "minimax" else 8  # what each model needs
+        small = tuple(max(int(v * k) // step * step, step) for v in (t.w, t.h))
+        todo = C.to_fill(fill, take, method, lines, first, last)
+        # A run that goes on after a stop is the same run: no seam is mixed there.
+        mine = [method, take["grow"], lines]
+        run = max((x["r"] for e in frames.values() for x in (e, e.get("old")) if x), default=0) + 1
+        run = fill["open"][1] if fill.get("open", [None])[0] == mine else run
+        fill["open"] = [mine, run]
+        if todo and "sigma" not in fill:
+            fill["sigma"], fill["coarse"] = t.own_grain()
+        mw, mh = (round(v * min(1.0, 1280 / t.w)) for v in (t.w, t.h))
+        blocks = [(a, min(a + self.BLOCK - 1, b), a0, b) for a0, b in C.spans(todo) for a in range(a0, b + 1, self.BLOCK)]
+        total, done, spent, each = sum(b - a + 1 for a, b, _, _ in blocks), 0, 0.0, 0.0
+        print(f"[remove] {total} frames in {len(blocks)} blocks at {small[0]}x{small[1]}", flush=True)
+        for a, b, start, end in blocks:
+            t0 = time.perf_counter()
+            lo, hi = max(0, a - self.CONTEXT), min(t.n - 1, b + self.CONTEXT)
+            reader = t.clip.each(None, lo) if t.clip.files is None else map(t.clip.read, range(lo, hi + 1))
+            clip, masks, own = [], [], {}
+            for i in range(lo, hi + 1):
+                img = next(reader, None)
+                if img is None:
+                    raise ValueError(f"the clip has {i} frames but {t.n} were tracked: press Reload clip and track again")
+                img = np.clip(t.rgb(img), 0, 1)
+                if t.linear:
+                    img = _to_srgb(img)
+                clip.append((cv2.resize(img, small, interpolation=cv2.INTER_AREA) * 255).round().astype(np.uint8))
+                m = t.mask(i)
+                hole = (C.cover(m, take["grow"]) > 0).astype(np.uint8) * 255
+                masks.append((cv2.resize(hole, small, interpolation=cv2.INTER_AREA) > 0).astype(np.uint8) * 255)
+                own[i] = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_AREA)
+            if t.clip.files is None:
+                reader.close()
+            if a == blocks[0][0]:
+                count = t.clip.n if t.clip.files is not None else t.n
+                if count != t.n:
+                    raise ValueError(f"the clip has {count} frames but {t.n} were tracked: "
+                                     "press Reload clip and track again")
+            made = {}
+            if any(m.any() for m in masks):
+                self._paint_out(method, clip, masks, code, lambda j, im: made.__setitem__(lo + j, im),
+                                lambda d, n: reply(progress=int((done + (b - a + 1) * d / max(n, 1)) * 100), total=total * 100))
+            else:
+                made = dict(zip(range(lo, hi + 1), clip))
+            # The frames after a block were painted with it too: the next one starts mixed with them.
+            for i in range(a, min(b, a + self.CONTEXT - 1) + 1):
+                f = out / f"next_{i:06d}.png"
+                if f.is_file() and str(a - 1) in frames and frames[str(a - 1)]["r"] == run:
+                    w = (i - a + 1) / (self.CONTEXT + 1)
+                    made[i] = (cv2.imread(str(f))[..., ::-1] * (1 - w) + made[i] * w).round().astype(np.uint8)
+            for f in out.glob("next_*.png"):
+                f.unlink()
+            for i in range(b + 1, min(hi, end) + 1):
+                cv2.imwrite(str(out / f"next_{i:06d}.png"), made[i][..., ::-1])
+            new = {}
+            for i in range(a, b + 1):
+                name = f"{i:06d}.{run}"
+                if str(i) in frames and frames[str(i)]["f"] == name:  # its mask changed since: keep that one until the end
+                    name += "b"
+                if not (cv2.imwrite(str(out / f"{name}.png"), made[i][..., ::-1])
+                        and cv2.imwrite(str(out / f"{name}.mask.png"), (own[i] * 255).round().astype(np.uint8))):
+                    raise RuntimeError(f"can't write into {out}")
+                new[str(i)] = dict(f=name, m=method, g=take["grow"], l=lines, r=run,
+                                   k=C.mask_key(take["track"], take["strokes"], i))
+            C.join(frames, new, start, end)
+            each = (time.perf_counter() - t0) / (hi - lo + 1)
+            done, spent = done + b - a + 1, spent + time.perf_counter() - t0
+            if b == blocks[-1][1]:
+                del fill["open"]
+            C.save_fill(out, fill)
+        for f in out.glob("next_*.png"):
+            f.unlink()
+        return {"frames": total, "seconds": round(spent, 1), "each": round(each, 3)}
 
     # ------------------------------------------------------------ Roto: soft edges / export
 

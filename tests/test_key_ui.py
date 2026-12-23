@@ -589,6 +589,9 @@ def test_licenses(td, K, s):
     r = RemoveTab(s, k)
     for i in range(r.method.count()):
         r.method.setCurrentIndex(i)
+        if r.method.itemData(i) == "plate":  # no model in it
+            assert r.license.isHidden() and r.uses.isHidden()
+            continue
         name = L.LICENSES[r.method.itemData(i)].name
         assert r.license.key == r.method.itemData(i) and name in r.uses.text.text() and not r.uses.isHidden()
     t = roto_tab.RotoTab(s, k, matte=True)
@@ -906,6 +909,90 @@ def test_visit(td, K, s):
     k.shutdown()
 
 
+def test_remove(td, K, s):
+    """The Remove screen's bookkeeping: old projects, the painting, the range, and the names of the clips it saves."""
+    from ck2 import roto_tab
+    from ck2.remove_tab import RemoveTab
+    clip = frames(td / "take", 40)
+    k = K.KeyTab(s)
+    k.add_paths([clip])
+    work = td / "take_remove"
+    for sub, ext in (("frames", "jpg"), ("masks", "png")):
+        (work / sub).mkdir(parents=True)
+        for i in range(40):
+            im = QImage(64, 48, QImage.Format.Format_RGB32)
+            im.fill(QColor("white" if sub == "masks" else "green"))
+            im.save(str(work / sub / f"{i:06d}.{ext}"))
+    old = {"prompts": {"1": {"3": {"points": [[5, 5]], "labels": [1], "box": None, "regions": []}}}, "obj": "1", "tracked": True}
+    (work / "roto.json").write_text(json.dumps(old))  # written before there was a brush, or options
+
+    r = RemoveTab(s, k)
+    for w in (r.painter, r.masker):
+        w.ask = lambda *a: None  # no engine here: nothing is drawn
+    r.clip_combo.setCurrentIndex(r.clip_combo.count() - 1)
+    r.open_clip()
+    wait(lambda: r.nframes == 40, "the old project")
+    assert r.tracked and r.prompts == old["prompts"] and r.strokes == [] and r._can_remove()
+    assert r.method.currentData() == "plate" and r.range.value() == (0, 39)
+    assert r.pages.currentIndex() == 1  # tracked: the result is what comes next
+
+    # A stroke is kept in pixels of the clip, apart from the masks, and each one can be undone.
+    r.span.set(10, 20)
+    r.goto(15)
+    r._painted([[1, 1], [9, 9]], 1)
+    r._painted([[2, 2]], 0)
+    assert [(x["op"], x["first"], x["last"]) for x in r.strokes] == [("add", 10, 20), ("erase", 10, 20)]
+    r._undo()
+    assert len(r.strokes) == 1 and r._painted_frames() == list(range(10, 21))
+    r.goto(21)
+    r._copy_paint()
+    assert r._painted_frames() == list(range(10, 22))
+    r.goto(12)
+    r._clear_paint()
+    assert 12 not in r._painted_frames() and 13 in r._painted_frames()
+    r.goto(30)
+    r._painted([[1, 1]], 1)  # outside the frames it applies to: only where it was painted
+    assert 30 in r._painted_frames() and 29 not in r._painted_frames()
+    painted = r._painted_frames()
+
+    # Tracking again changes the masks, never the painting; the next opening finds both, and the range.
+    os.utime(work / "masks" / "000000.png", ns=(1, 10 ** 18))
+    r._update_track_status()
+    assert r._track_id == str(10 ** 18) and r._painted_frames() == painted
+    r.range.set(4, 9)
+    r._changed()
+    r._save_state()
+    r2 = RemoveTab(s, k)
+    for w in (r2.painter, r2.masker):
+        w.ask = lambda *a: None
+    r2.clip_combo.setCurrentIndex(r2.clip_combo.count() - 1)
+    r2.open_clip()
+    wait(lambda: r2.nframes == 40, "the project again")
+    assert r2.strokes == r.strokes and r2.range.value() == (4, 9)
+
+    # With the AI only the frames of the range that lack a result are asked for.
+    r2.method.setCurrentIndex(r2.method.findData("propainter"))
+    assert r2._todo() == list(range(4, 10))
+    from ck2 import clean
+    for i in range(40):
+        r2._fill["frames"][str(i)] = dict(f="x", r=1, m="propainter", g=r2.grow.value() / 2, l=r2.lines.currentData(),
+                                          k=clean.mask_key(r2._track_id, r2.strokes, i))
+    assert r2._todo() == []
+    r2.grow.setValue(r2.grow.value() + 4)
+    assert r2._todo() == list(range(4, 10))
+
+    # What exists is never replaced, whatever its kind.
+    names = []
+    for made in ("take_clean", "take_clean_v2.mov", None):
+        names.append(r2._next_out().stem)
+        if made:
+            (td / made).mkdir() if "." not in made else (td / made).write_bytes(b"x")
+    assert names == ["take_clean", "take_clean_v2", "take_clean_v3"], names
+    for x in (r, r2, k):
+        x.shutdown()
+    roto_tab.RotoTab._tabs.clear()
+
+
 with tempfile.TemporaryDirectory() as td:
     td = Path(td).resolve()
     ini = QSettings.Format.IniFormat
@@ -936,5 +1023,6 @@ with tempfile.TemporaryDirectory() as td:
     test_outputs(td, K)
     test_raw(td, K, s)
     test_visit(td, K, s)
+    test_remove(td, K, s)
     del s  # QSettings writes its file when it goes: before the folder does
 print("ok")

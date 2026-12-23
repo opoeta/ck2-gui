@@ -9,7 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget,
@@ -44,6 +44,7 @@ class Src:
     at: tuple[int, ...] | None = None  # a test result: these frames of the clip, one after the other
     fine: dict | None = None  # drawn by refine.py with the clip's fine adjust: what it needs to know of the files
     done: Path | None = None  # the adjusted file, if it has the settings of now
+    tag: str = ""          # text on the picture, for a screen that isn't about an engine: it is compared with the clip
 
 
 @dataclass
@@ -261,6 +262,12 @@ class _WipeHandle(QWidget):
         p.setBrush(QColor("#FFFFFF"))
         p.drawEllipse(QRectF(2, 2, 28, 28))
         p.drawPixmap(8, 8, 16, 16, ui.pixmap("swap", "#111111", 48))
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            e.accept()  # the divider's, not the screen's shortcut
+            return True
+        return super().event(e)
 
     def keyPressEvent(self, e):
         step = {Qt.Key.Key_Left: -0.02, Qt.Key.Key_Right: 0.02}.get(e.key())
@@ -620,6 +627,7 @@ class PreviewPane(QWidget):
     test_frame = Signal()
     test_marks = Signal()  # the three chosen frames
     moved = Signal(int)  # the playhead is on this frame
+    played = Signal()  # playing went on, started or stopped
     seen = Signal(int)  # this frame to check was looked at (or not, after all)
 
     def __init__(self, media: Media | None = None, parent=None):
@@ -632,7 +640,7 @@ class PreviewPane(QWidget):
         self.msg = [""] * 3
         self._procs: list[QProcess | None] = [None] * 3
         self._again = [False] * 3
-        self._small = False
+        self._small = self._bare = False
         self.refine = None  # set by the screen: (slot, Src, its frame, before, small, answer(QImage | None, text))
         self._asked: list[object | None] = [None] * 3  # the newest request to it, for each slot
         self._walk: set[int] | None = None  # playing frames that refine.py draws: the slots still to come
@@ -648,7 +656,7 @@ class PreviewPane(QWidget):
         self._lead, self._first = 1, False
         self._lists: list[Path] = []
         self._gen = 0
-        self._fresh = False
+        self._fresh, self._start = False, None
         self.frame, self.count, self.fps = 0, 0, 0.0
         self.mode, self.wipe, self.zoom, self.pan = "single", 0.5, 0, QPointF()
         self.bg, self.bg_color, self.bg_image = "checker", QColor("#1E7A46"), None
@@ -715,7 +723,8 @@ class PreviewPane(QWidget):
         self.stack.addWidget(self._empty_page())
         self.stack.addWidget(self.canvas)
         lay.addWidget(self.stack, 1)
-        lay.addWidget(ui.line())
+        self._foot = [ui.line()]
+        lay.addWidget(self._foot[0])
 
         bar = QFrame()
         bar.setObjectName("bar")
@@ -766,6 +775,7 @@ class PreviewPane(QWidget):
         self.check_nav.hide()
         h.addWidget(self.check_nav)
         lay.addWidget(bar)
+        self._foot.append(bar)
 
         self.strip = Strip(self)
         self.strip.sought.connect(self.goto)
@@ -831,6 +841,12 @@ class PreviewPane(QWidget):
             w.setEnabled(on)
         self.stack.setCurrentIndex(1 if on else 0)
 
+    def only_picture(self):
+        """For a screen with a transport of its own, whose pictures have no transparency."""
+        self._bare = True
+        for w in (*self._foot, self.strip, self._labels.pop(), self.bg_combo):
+            w.hide()
+
     def set_small(self, small: bool):
         """A narrow window has no room for the two labels of the toolbar."""
         for lbl in self._labels:
@@ -869,6 +885,8 @@ class PreviewPane(QWidget):
         return self._sources[i] if 0 <= i < len(self._sources) else None
 
     def tag_of(self, s: Src) -> str:
+        if s.tag:
+            return tr("Original") if self.before else tr(s.tag)
         if self.before and s.fine:
             return tr("Engine")
         if s.fine and s.at is None:
@@ -877,8 +895,9 @@ class PreviewPane(QWidget):
             return tr("Test · frame {n}", n=self.frame + 1)
         return ui.after_colon(tr(s.label))
 
-    def set_sources(self, sources, prefer: str | None = None):
-        """sources: Src, or (label, path, linear) as before. The first one is the clip itself."""
+    def set_sources(self, sources, prefer: str | None = None, at: int | None = None):
+        """sources: Src, or (label, path, linear) as before. The first one is the clip itself.
+        at: the frame a new clip starts on; the middle one if not given."""
         new = [s if isinstance(s, Src) else Src(*s) for s in sources]
         new = [s for s in new if s.path.exists()]
         other = not new or not self._sources or new[0].path != self._sources[0].path
@@ -903,7 +922,7 @@ class PreviewPane(QWidget):
             self.strip.update()
             return
         if other:
-            self.img, self.count, self._fresh = [None] * 3, 0, True
+            self.img, self.count, self._fresh, self._start = [None] * 3, 0, True, at
             self.strip.thumbs = [None] * STRIP
             self.zoom, self.pan = 0, QPointF()
             self.zoom_combo.setCurrentIndex(0)
@@ -920,8 +939,8 @@ class PreviewPane(QWidget):
             self.count, self.fps = inf.n, inf.fps
             if self._fresh:
                 self._fresh = False
-                self.frame = inf.n // 2
-                for i in range(STRIP):
+                self.frame = inf.n // 2 if self._start is None else self._start
+                for i in range(0 if self._bare else STRIP):
                     f = min(inf.n - 1, int((i + 0.5) * inf.n / STRIP))
                     self.media.thumb(s.path, s.linear, f, 84, lambda im, i=i: self._strip_thumb(gen, i, im))
             self.frame = max(0, min(self.frame, self.count - 1))
@@ -1034,7 +1053,7 @@ class PreviewPane(QWidget):
     def pair(self) -> bool:
         """A comparison is with the engine's result, not with the clip."""
         cur = self.current()
-        return bool(cur and cur.fine and cur.at is None)
+        return bool(cur and cur.fine and cur.at is None and not cur.tag)
 
     def hold_before(self, on: bool):
         cur = self.current()
@@ -1173,6 +1192,8 @@ class PreviewPane(QWidget):
         if self.mode == "three":
             return {k: (cur, k, self.before) for k in range(len(cur.at))}
         now = (cur, cur.at.index(self.frame) if cur.at and self.frame in cur.at else self.frame, self.before)
+        if self.before and cur.tag:
+            now = (self._sources[0], self.frame, False)
         if self.mode == "single":
             return {1: now}
         return {0: (cur, self.frame, True) if self.pair() else (self._sources[0], self.frame, False), 1: now}
@@ -1279,6 +1300,7 @@ class PreviewPane(QWidget):
     def _play_icon(self, on: bool):
         self.play_btn.set_icon("pause" if on else "play", 20)
         self.play_btn.setToolTip(tr("Pause (Space)") if on else tr("Play (Space)"))
+        self.played.emit()
 
     def play(self):
         """Start or pause. Each picture comes from one ffmpeg that reads at the clip's own speed (-re).
@@ -1353,6 +1375,7 @@ class PreviewPane(QWidget):
         self.counter.setText(f"{self.frame + 1} / {self.count}")
         self.strip.update()
         self.canvas.update()
+        self.played.emit()
 
     def _play_ended(self, slot: int, p: QProcess):
         if self._play.get(slot) is p and slot == self._lead:

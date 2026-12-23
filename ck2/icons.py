@@ -1,6 +1,7 @@
 """Icons of the interface: own drawings on a 20 px grid, 1.5 px stroke (see ui.icon)."""
 
 ICONS = {
+    'brush': '<path d="M16.5 3.5 9.8 10.2M8.3 10.7c-1.9 0-2.9 1.2-2.9 2.9 0 1.1-.6 1.9-1.5 2.4 2.8.6 5.9-.4 5.9-3.1 0-1.2-.6-2.2-1.5-2.2Z"/>',
     'key': '<rect x="2.75" y="3.75" width="14.5" height="12.5" rx="1.5"/><circle cx="10" cy="8.4" r="2"/><path d="M6.2 16.2c0-2.4 1.7-3.9 3.8-3.9s3.8 1.5 3.8 3.9"/>',
     'hint': '<circle cx="10" cy="10" r="6.75" stroke-dasharray="2.6 2.7"/><circle cx="10" cy="10" r="1.7" fill="currentColor" stroke="none"/>',
     'roto': '<path d="M4 14.5C4 8.5 8.5 5.5 14.5 5.5"/><rect x="2.5" y="13" width="3" height="3"/><rect x="13" y="4" width="3" height="3"/><path d="M5.5 14.5H11M14.5 7v5.5" stroke-dasharray="1.4 2"/>',

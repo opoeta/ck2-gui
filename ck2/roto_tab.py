@@ -58,7 +58,7 @@ def roto_env_python(engine: Path) -> Path:
     return env / ("Scripts/python.exe" if IS_WIN else "bin/python")
 
 
-LONG = {"track", "matte", "videomama", "export_hint", "garbage", "export_matte", "shapes", "remove"}
+LONG = {"track", "matte", "videomama", "export_hint", "garbage", "export_matte", "shapes", "remove", "fill", "write"}
 SOFT = {"matanyone": "MatAnyone 2", "videomama": "VideoMaMa"}  # edges made after tracking
 
 
@@ -115,8 +115,10 @@ class RotoWorker(QProcess):
 
     def working(self) -> bool:
         """A long job whose result would be lost (not loading a model or a quick preview)."""
-        cmds = [c for c, _ in ([self._pending] if self._pending else []) + self._queue]
-        return any(c.get("cmd") in LONG for c in cmds)
+        return self.doing(LONG)
+
+    def doing(self, cmds) -> bool:
+        return any(c.get("cmd") in cmds for c, _ in ([self._pending] if self._pending else []) + self._queue)
 
     def send(self, cb=None, **cmd):
         self._queue.append((cmd, cb))
@@ -183,6 +185,9 @@ class RotoView(QGraphicsView):
     clicked = Signal(float, float, int)        # x, y, label (1 include / 0 exclude)
     boxed = Signal(float, float, float, float)
     lassoed = Signal(list, int)                # polygon [[x, y], ...], op (1 add / 0 cut away)
+    painted = Signal(list, int)                # a stroke of the brush [[x, y], ...], op (1 paint / 0 erase)
+    sized = Signal(float)                      # the brush, in pixels of the picture
+    zoomed = Signal(float)                     # screen pixels for one of the picture; 0: fitted
     wanted = Signal()                          # a click while no clip is loaded
 
     def __init__(self, parent=None):
@@ -207,10 +212,40 @@ class RotoView(QGraphicsView):
         self._lasso_item = None
         self._lasso_op = 1
         self._fit = True
-        self.tool = "point"  # point / box / lasso
+        self.tool = "point"  # point / box / lasso / brush / eraser
+        self.brush, self.soft = 40.0, 0.5  # its width in pixels of the picture, and the soft part of it
+        self._stroke = None  # (points, op, item) while painting
+        self._sizing = None  # Shift+drag: where it started and the width then
+        self._rings = [QGraphicsEllipseItem(), QGraphicsEllipseItem()]  # the brush, and where it starts to fade
+        for it, style in zip(self._rings, (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine)):
+            it.setPen(QPen(QColor("#FFFFFF"), 0, style))
+            it.setZValue(9)
+            it.hide()
+            self.scene().addItem(it)
+        self.viewport().setMouseTracking(True)
+
+    @property
+    def paints(self) -> bool:
+        return self.tool in ("brush", "eraser")
+
+    def set_brush(self, width: float, soft: float):
+        self.brush, self.soft = width, soft
+        self._ring(self._rings[0].rect().center())
+
+    def _ring(self, at: QPointF | None):
+        for it, k in zip(self._rings, (1.0, 1 - self.soft)):
+            r = self.brush / 2 * k
+            if at is not None:
+                it.setRect(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
+            it.setVisible(at is not None and self.paints and self.underMouse() and not self.frame_item.pixmap().isNull())
+
+    def leaveEvent(self, e):
+        self._ring(None)
+        super().leaveEvent(e)
 
     def set_tool(self, tool: str):
         self.tool = tool
+        self._ring(None)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor if tool != "point"
                                   else Qt.CursorShape.ArrowCursor)
 
@@ -304,6 +339,18 @@ class RotoView(QGraphicsView):
         p = self.mapToScene(e.position().toPoint())
         mods = e.modifiers()
         left = e.button() == Qt.MouseButton.LeftButton
+        if self.paints and e.button() != Qt.MouseButton.MiddleButton:
+            if left and mods & Qt.KeyboardModifier.ShiftModifier:
+                self._sizing = p, self.brush
+                return
+            op = int(left and not mods & Qt.KeyboardModifier.AltModifier and self.tool == "brush")
+            it = QGraphicsPathItem()
+            it.setPen(QPen(QColor(79, 163, 255, 120) if op else QColor(255, 82, 82, 120), self.brush,
+                           Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            self.scene().addItem(it)
+            self._stroke = [], op, it
+            self._paint_to(p)
+            return
         if left and (mods & Qt.KeyboardModifier.ShiftModifier or self.tool == "box"):
             self._drag = p
             self._band = QGraphicsRectItem(QRectF(p, p))
@@ -332,8 +379,27 @@ class RotoView(QGraphicsView):
         elif e.button() == Qt.MouseButton.RightButton:
             self.clicked.emit(p.x(), p.y(), 0)
 
+    def _paint_to(self, p: QPointF):
+        pts, _, it = self._stroke
+        if pts and (p - pts[-1]).manhattanLength() * self.transform().m11() < 2:
+            return
+        pts.append(p)
+        path = QPainterPath(pts[0])
+        for q in pts[1:] or [pts[0] + QPointF(.01, 0)]:  # one click is a dot
+            path.lineTo(q)
+        it.setPath(path)
+
     def mouseMoveEvent(self, e):
         p = self.mapToScene(e.position().toPoint())
+        if self._sizing is not None:
+            at, was = self._sizing
+            self.sized.emit(max(1.0, was + 2 * (p.x() - at.x())))
+            return
+        if self.paints:
+            self._ring(p)
+        if self._stroke is not None:
+            self._paint_to(p)
+            return
         if self._drag is not None and self._band is not None:
             self._band.setRect(QRectF(self._drag, p).normalized())
             return
@@ -348,6 +414,13 @@ class RotoView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        self._sizing = None
+        if self._stroke is not None:
+            pts, op, it = self._stroke
+            self._stroke = None
+            self.scene().removeItem(it)
+            self.painted.emit([[q.x(), q.y()] for q in pts], op)
+            return
         if self._drag is not None:
             start = self._drag
             rect = self._band.rect().intersected(self.frame_item.boundingRect())
@@ -380,13 +453,22 @@ class RotoView(QGraphicsView):
         f = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
         self._fit = False
         self.scale(f, f)
+        self.zoomed.emit(self.transform().m11() * self.devicePixelRatioF())
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.MouseButton.MiddleButton:
             self.fit()
 
+    def set_zoom(self, z: float):
+        """z screen pixels for one of the picture."""
+        self._fit = False
+        self.resetTransform()
+        self.scale(z / self.devicePixelRatioF(), z / self.devicePixelRatioF())
+        self.zoomed.emit(z)
+
     def fit(self):
         self._fit = True
+        self.zoomed.emit(0)
         self.fitInView(self.frame_item, Qt.AspectRatioMode.KeepAspectRatio)
 
     def resizeEvent(self, e):
@@ -410,6 +492,10 @@ class RotoTab(QWidget):
     ADD_TIP = N_("Add another person or prop. All objects are combined into one matte.")
     EMPTY_TEXT = N_("Select what to keep with a point, a box or a lasso.")
     FIRST_TEXT = N_("Select what to keep first.")
+    RESET_TEXT = N_("This deletes the selection and the tracked masks for {name}. You cannot undo this.")
+    WORK = ("live", "masks", "objects", "matte")  # what goes with it, in the working folder
+    SCRUB = QSlider
+    STAYS = False     # True: the clip stays open while SAM isn't running
 
     def __init__(self, settings: AppSettings, key_tab, matte: bool = False, parent=None):
         super().__init__(parent)
@@ -467,10 +553,10 @@ class RotoTab(QWidget):
         bar = QFrame()
         bar.setObjectName("bar")
         bar.setFixedHeight(36)
-        tools = QHBoxLayout(bar)
+        tools = self.tools = QHBoxLayout(bar)
         tools.setContentsMargins(10, 0, 10, 0)
         tools.setSpacing(12)
-        seg = ui.Seg()
+        seg = self.tool_seg = ui.Seg()
         self.tool_btns: dict[str, QToolButton] = {}
         alt = "⌥" if IS_MAC else "Alt"
         for key, text, tip in (
@@ -502,7 +588,7 @@ class RotoTab(QWidget):
         bar = QFrame()
         bar.setObjectName("bar")
         bar.setFixedHeight(36)
-        nav = QHBoxLayout(bar)
+        nav = self.nav = QHBoxLayout(bar)
         nav.setContentsMargins(10, 0, 10, 0)
         nav.setSpacing(6)
         self.frame_lbl = QLabel(tr("No clip loaded"))
@@ -511,7 +597,7 @@ class RotoTab(QWidget):
         self.prev_btn.clicked.connect(lambda: self.goto(self.frame - 1))
         self.next_btn = ui.IconButton("next", tr("Next frame") + " (→)", px=20)
         self.next_btn.clicked.connect(lambda: self.goto(self.frame + 1))
-        self.scrub = QSlider(Qt.Orientation.Horizontal)
+        self.scrub = self.SCRUB(Qt.Orientation.Horizontal)
         self.scrub.valueChanged.connect(self.goto)
         self.scrub.setAccessibleName(tr("Frame"))
         self.fit_btn = QPushButton(tr("Fit view"))
@@ -561,6 +647,7 @@ class RotoTab(QWidget):
         pl.setSpacing(0)
 
         f = ui.step(pl, tr("1 · Clip"))
+        self.steps = [f.section]
         self.clip_combo = ui.Combo()
         self._narrow(self.clip_combo)
         self.clip_combo.setAccessibleName(tr("Clip"))
@@ -586,6 +673,7 @@ class RotoTab(QWidget):
         f.addRow(self.clip_info)
 
         f = ui.step(pl, tr(self.GROUP_TEXT))
+        self.steps.append(f.section)
         self.obj_combo = ui.Combo()
         self._narrow(self.obj_combo)
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
@@ -609,6 +697,7 @@ class RotoTab(QWidget):
         f.addRow(self.reset_btn)
 
         f = ui.step(pl, tr("3 · Track"))
+        self.steps.append(f.section)
         self.hold = QCheckBox(tr("Animation: hold repeated drawings"))
         self.hold.setToolTip(tr("Animation often shows one drawing for 2 or 3 frames. This gives those "
                                 "frames the same mask, so the edges don't shimmer."))
@@ -855,7 +944,7 @@ class RotoTab(QWidget):
         idx = self.clip_combo.currentData()
         if idx is None or idx >= len(self.key.jobs):
             return
-        if self.job is self.key.jobs[idx] and self.nframes and self.worker.running():
+        if self.job is self.key.jobs[idx] and self.nframes and (self.STAYS or self.worker.running()):
             return
         if self.asked is self.key.jobs[idx]:
             self.load_clip()
@@ -890,6 +979,10 @@ class RotoTab(QWidget):
                           name=tr(other.name), clip=other.job.name)
         return None
 
+    def working(self) -> bool:
+        """A long job that quitting would cut short."""
+        return self.worker.working()
+
     def _others_settled(self):
         """Another tab's long job ended: this one may have been waiting for the GPU."""
         for t in RotoTab._tabs:
@@ -913,7 +1006,7 @@ class RotoTab(QWidget):
         has = self.nframes > 0
         for w in (self.track_btn, self.apply_btn, self.undo_btn, self.clear_btn, self.reset_btn):
             w.setEnabled(has and not why and not self.worker.busy())
-        working = self.worker.working()
+        working = self.working()
         for w in (self.b_add, self.b_del):
             w.setEnabled(has and not working)
         for w in (self.clip_combo, self.model_combo):  # the running job belongs to this clip
@@ -990,7 +1083,7 @@ class RotoTab(QWidget):
     def _on_worker_died(self):
         self._prompt_busy = False
         self.log.line("[worker] stopped.")
-        if self.nframes:
+        if self.nframes and not self.STAYS:
             self._save_state()
             self.nframes = 0  # nothing works without it: the clip opens again when the tab is shown
             self.track_status.setText(tr("SAM was closed. Press Load clip to go on."))
@@ -1037,7 +1130,7 @@ class RotoTab(QWidget):
             return
         j = self.key.jobs[idx]
         if (not force and self.job is j and self.nframes
-                and self.worker.session_dir == str(self._roto_dir(j) / "frames")):
+                and (self.STAYS or self.worker.session_dir == str(self._roto_dir(j) / "frames"))):
             return  # already loaded and open in SAM
         if self.job is not None and self.job is not j:
             self._save_state()
@@ -1050,6 +1143,7 @@ class RotoTab(QWidget):
         self.clip_info.show()
         self.clip_info.setText(f"<b>{html.escape(j.name)}</b><br>{html.escape(str(self._source(j)))}<br>"
                                f"<span style='color:#9a9a9a'>{folder}</span>")
+        self.clip_info.setMinimumHeight(self.clip_info.heightForWidth(270))  # a pane that scrolls gives it too little
         self._load_state()
         if force and frames.is_dir():
             shutil.rmtree(frames, ignore_errors=True)
@@ -1120,6 +1214,13 @@ class RotoTab(QWidget):
         n_masks = len(list((self.dir / "masks").glob("*.png"))) if (self.dir / "masks").is_dir() else 0
         self.tracked = n_masks == self.nframes and self.nframes > 0
         self._update_track_status()
+        self._refresh_objects()
+        if not (self.STAYS and self.tracked):
+            self._open_sam()
+        self._update_enabled()
+
+    def _open_sam(self, then=None):
+        """SAM on the frames of this clip."""
         self.track_status.setText(self.track_status.text() + "  " + tr("Loading SAM…"))
 
         def opened(r):
@@ -1130,11 +1231,11 @@ class RotoTab(QWidget):
                 self._update_track_status()
                 if self._has_prompts(self.frame):
                     self._request_prompt_mask()
+                if then:
+                    then()
             self._update_enabled()
         self._ensure_model(lambda: self.worker.send(opened, cmd="open",
                                                     frames_dir=str(self.dir / "frames")))
-        self._refresh_objects()
-        self._update_enabled()
 
     # ================================================================ frames / overlay
 
@@ -1160,21 +1261,22 @@ class RotoTab(QWidget):
         self.frame_lbl.setText(tr("Frame {i} of {n} · has selection", i=i, n=n) if self._has_prompts(self.frame)
                                else tr("Frame {i} of {n}", i=i, n=n))
 
-    def _show_overlay(self):
-        color = OBJ_COLORS[(int(self.obj) - 1) % len(OBJ_COLORS)]
+    def _mask_file(self) -> Path | None:
+        """The mask of this frame: the selection's own while that is newer than the tracked one."""
         live = self.dir / "live" / f"{self.frame:06d}.png"
         tracked = self.dir / "masks" / f"{self.frame:06d}.png"
         soft = self.dir / "matte" / f"{self.frame:06d}.png"
         if self.edges_used in SOFT and soft.exists():
             tracked = soft  # show the soft matte (hair) once it's made
-        path = None
         if self._has_prompts(self.frame) and live.exists() and (self.stale or not self.tracked):
-            path = live
-        elif self.tracked and tracked.exists():
-            path = tracked
-        elif live.exists() and self._has_prompts(self.frame):
-            path = live
-        self.view.set_mask(QImage(str(path)) if path else None, color)
+            return live
+        if self.tracked and tracked.exists():
+            return tracked
+        return live if live.exists() and self._has_prompts(self.frame) else None
+
+    def _show_overlay(self):
+        path = self._mask_file()
+        self.view.set_mask(QImage(str(path)) if path else None, OBJ_COLORS[(int(self.obj) - 1) % len(OBJ_COLORS)])
 
     def _show_marks(self):
         cur = self.prompts.get(self.obj, {}).get(str(self.frame), {})
@@ -1266,16 +1368,16 @@ class RotoTab(QWidget):
 
     def _reset_all(self):
         if not ask(self, tr("Reset this clip?"),
-                   tr("This deletes the selection and the tracked masks for {name}. You cannot undo this.",
-                      name=self.job.name), tr("Reset clip"), tr("Cancel")):
+                   tr(self.RESET_TEXT, name=self.job.name), tr("Reset clip"), tr("Cancel")):
             return
         self.prompts, self.undo = {}, []
         self.obj = "1"
-        for sub in ("live", "masks", "objects", "matte"):
+        for sub in self.WORK:
             shutil.rmtree(self.dir / sub, ignore_errors=True)
         self.tracked = self.stale = False
         self._refresh_objects()
         self._prompts_changed()
+        return True
 
     def _prompts_changed(self):
         if self.tracked:
@@ -1629,16 +1731,19 @@ class RotoTab(QWidget):
         f = self._state_file()
         if not f:
             return
-        f.write_text(json.dumps({"prompts": self._clean_prompts(), "obj": self.obj,
-                                 "tracked": self.tracked, "stale": self.stale,
-                                 "edges": self.edges_used,
-                                 "model": self.model_combo.currentData()}, indent=1))
+        part = f.with_suffix(".part")  # a crash while writing must not cost the work of a clip
+        part.write_text(json.dumps(self._state(), indent=1))
+        part.replace(f)
 
-    def _load_state(self):
+    def _state(self) -> dict:
+        return {"prompts": self._clean_prompts(), "obj": self.obj, "tracked": self.tracked, "stale": self.stale,
+                "edges": self.edges_used, "model": self.model_combo.currentData()}
+
+    def _load_state(self) -> dict:
         self.prompts, self.undo, self.obj, self.frame = {}, [], "1", 0
         self.tracked = self.stale = False
         self.edges_used = ""
-        f = self._state_file()
+        f, st = self._state_file(), {}
         if f and f.exists():
             try:
                 st = json.loads(f.read_text())
@@ -1651,6 +1756,7 @@ class RotoTab(QWidget):
                 self.log.line(f"Restored the selection from {f.name}.")
             except (OSError, ValueError):
                 pass
+        return st
 
     def shutdown(self):
         self._save_state()

@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-    QSpinBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QSizePolicy, QSpinBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from . import tools, ui
@@ -91,11 +91,12 @@ def load_presets() -> dict[str, dict]:
 
 
 class Refiner(RotoWorker):
-    """refine.py as a process that stays open. One frame at a time; of those that wait, only the newest for each
-    place in the viewer is drawn."""
+    """refine.py (or clean.py) as a process that stays open. One frame at a time; of those that wait, only the newest
+    for each place in the viewer is drawn."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, script: Path = SCRIPT):
         super().__init__(parent)
+        self._script = script
         self._want: dict[int, tuple[dict, object]] = {}
         self._cb = None
         self.died.connect(lambda: self._answer({"ok": False, "error": "stopped"}))
@@ -109,7 +110,7 @@ class Refiner(RotoWorker):
     def ask(self, python: Path, slot: int, cmd: dict, cb):
         self._want[slot] = cmd, cb
         if not self.running():
-            self.start_worker(python, Path(cmd["out"]).parent, args=[str(SCRIPT), "worker"])
+            self.start_worker(python, Path(cmd["out"]).parent, args=[str(self._script), "worker"])
         self._feed()
 
     def _feed(self):
@@ -122,6 +123,14 @@ class Refiner(RotoWorker):
         if cb:
             cb(msg)
         self._feed()
+
+
+def picture(raw: Path, m: dict) -> QImage:
+    """What the process drew: m is its answer, `raw` the file it wrote the pixels to."""
+    w, h = m["w"], m["h"]
+    im = QImage(raw.read_bytes(), w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
+    im.setDevicePixelRatio(m["scale"])
+    return im
 
 
 class CheckList(QListWidget):
@@ -288,6 +297,7 @@ class FinePanel(QWidget):
                 w.addItem(tr(text), value)
             w.setToolTip(tr(tip))
             w.setAccessibleName(tr(name))
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)  # a long item must not widen the pane
             w.currentIndexChanged.connect(self._moved)
             f.addRow(ui.label(tr(name)), w)
         self.keep = QCheckBox(tr("Keep the brightness"))

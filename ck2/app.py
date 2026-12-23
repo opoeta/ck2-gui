@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
         self.engine_ic.setPixmap(ui.pixmap("warn" if bad else "ok", ui.C["warn" if bad else "ok"], 42))
 
     def _busy_sam(self) -> str:
-        return next((t.name for t in (self.hint, self.roto, self.remove) if t.worker.working()),
+        return next((t.name for t in (self.hint, self.roto, self.remove) if t.working()),
                     "Train" if self.train.busy else "")
 
     def _tab_changed(self, i):
