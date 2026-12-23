@@ -167,6 +167,8 @@ def _files(host: str) -> dict[Path, bytes]:
         return {t: _panel(src) for t in to}
     script = (src / host / to[0].name).read_bytes()
     out = {app / client.name: client.read_bytes()}
+    if host == "resolve":
+        out[app / "ck2_resolve.py"] = (src / "shared/ck2_resolve.py").read_bytes()
     if host == "flame":
         out[app / to[0].name] = script  # for the sudo command: root can't read inside an AppImage
     return {**out, to[0]: script}

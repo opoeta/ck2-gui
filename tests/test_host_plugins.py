@@ -170,7 +170,7 @@ def test_resolve_raw(td):
 
     class Media:
         def __init__(self, path):
-            self.props = {"File Path": str(path), "Resolution": "7680x4320"}
+            self.props = {"File Path": str(path), "Resolution": "7680x4320", "FPS": 23.976}
         GetClipProperty = lambda self, k: self.props[k]
         SetClipProperty = lambda self, k, v: self.props.update({k: v})
 
@@ -189,6 +189,7 @@ def test_resolve_raw(td):
         """inclusive: whether endFrame counts, which the documentation doesn't say."""
         def __init__(self, inclusive):
             self.current, self.inclusive, self.temps, self.presets, self.jobs = Timeline(), inclusive, [], [], []
+            self.folders = []
         GetCurrentTimeline = lambda self: self.current
         SetCurrentTimeline = lambda self, t: setattr(self, "current", t) or True
         GetMediaPool = lambda self: self
@@ -210,11 +211,21 @@ def test_resolve_raw(td):
             return self.temps[-1]
 
         def AppendToTimeline(self, clips):
-            c = clips[0]
+            c = {"startFrame": 0, "endFrame": 55 - self.inclusive, **clips[0]}
             start = c.get("recordFrame", 0)
             item = Item(start, start + c["endFrame"] - c["startFrame"] + self.inclusive, c["mediaPoolItem"])
             self.current.tracks[c.get("trackIndex", 1) - 1].append(item)
             return [item]
+
+        def AddSubFolder(self, parent, name):
+            self.folders.append(name)
+            return name
+
+        GetRootFolder = GetCurrentFolder = lambda self: "root"
+        SetCurrentFolder = lambda self, f: True
+        DeleteFolders = lambda self, fs: [self.folders.remove(f) for f in fs]
+        GetMediaStorage = lambda self: self
+        AddItemListToMediaPool = lambda self, items: [Media(i["media"]) for i in items]
 
         def StartRendering(self, jobs):
             self.length = self.current.tracks[0][0].e
@@ -231,7 +242,7 @@ def test_resolve_raw(td):
 
     def app(args, tick):
         source, out = Path(args[args.index("--input") + 1]), Path(args[args.index("--output_dir") + 1])
-        assert source.read_bytes() == b"movie" and source.parent == out
+        assert args[0] == "ui" and source.read_bytes() == b"movie" and source.parent == out
         (out / "cutout.mov").write_bytes(b"keyed")
         return {"cutout": str(out / "cutout.mov")}
     plugin.ck2.run = app
@@ -239,7 +250,7 @@ def test_resolve_raw(td):
         p = Project(inclusive)
         timeline, item = p.current, Item(100, 155, Media(clips / "A001.R3D"))
         timeline.tracks[0].append(item)
-        plugin.key(p, types.SimpleNamespace(tick=lambda *a: False))
+        plugin.key(p, types.SimpleNamespace(tick=lambda *a: False, hide=lambda: None))
         new, = timeline.tracks[1]
         assert (new.s, new.e, p.length, p.size) == (100, 155, 55, ["4096", "2304"]), (new.s, new.e, p.length, p.size)
         assert p.current is timeline and not (p.temps or p.presets or p.jobs or item.enabled)
@@ -253,6 +264,25 @@ def test_resolve_raw(td):
         raise AssertionError("not cancelled")
     except plugin.ck2.Cancelled:
         assert tree(clips) == before and not (p.temps or p.presets or p.jobs)
+
+    # The app itself: the whole clip, from outside Resolve.
+    from ck2 import jobs, raw
+    (clips / "A001_001.R3D").touch(), (clips / "A001_002.R3D").touch(), (clips / "dng").mkdir()
+    for n in range(3):
+        (clips / "dng" / f"f{n}.dng").touch()
+    assert [c.name for c in raw.clips([clips, clips / "dng"])] == ["A001.R3D", "A001_001.R3D", "dng"]
+    assert raw.clips([clips / "dng" / "f1.dng"]) == [clips / "dng"] and not jobs.jobs_from_paths([clips / "A001.R3D"])
+    j, stop = raw.job(clips / "A001.R3D"), td / "stop"
+    argv = raw.command(j, stop)
+    assert Path(argv[2]).is_file() and j.input == clips / "out_A001" / "A001.mov"
+    p = Project(0)
+    plugin.ck2_resolve.connect = lambda: (p, p)
+    stop.touch()
+    assert plugin.ck2_resolve.main(*argv[3:]) == 3 and not list(j.input.parent.iterdir())
+    stop.unlink()
+    assert plugin.ck2_resolve.main(*argv[3:]) == 0 and j.input.read_bytes() == b"movie" and p.length == 55
+    assert [f.name for f in j.input.parent.iterdir()] == ["A001.mov"]
+    assert not (p.temps or p.presets or p.jobs or p.folders)
 
 
 for f in (ROOT / "plugins").rglob("*.py"):

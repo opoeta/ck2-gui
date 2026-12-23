@@ -1,6 +1,7 @@
 """Main window: Setup + Key tabs, dark theme, live GPU readout."""
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -119,7 +120,7 @@ class GpuMonitor(QLabel):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, initial_paths: list[Path]):
+    def __init__(self, initial_paths: list[Path], host: dict | None = None):
         super().__init__()
         from . import __version__
         self.setWindowTitle(f"CorridorKey 2.0  ·  {__version__}")
@@ -131,7 +132,8 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.setup = SetupTab(self.s)
-        self.key = KeyTab(self.s)
+        self.key = KeyTab(self.s, host=host)
+        self.key.sent.connect(self.close)
         self.hint = RotoTab(self.s, self.key)              # helper matte for CorridorKey's Hint input
         self.roto = RotoTab(self.s, self.key, matte=True)  # real roto: soft matte + editable shapes
         self.remove = RemoveTab(self.s, self.key)          # paints tracked objects out of the clip
@@ -223,6 +225,7 @@ class MainWindow(QMainWindow):
             # Give Python a moment to delete its temp feature files.
             self.key.runner.wait(10000)
             self.setup.runner.wait(3000)
+        self.key.stop_raw(8000)
         self.key.save_settings()
         self.key.preview.cleanup()
         self.hint.shutdown()
@@ -266,7 +269,13 @@ def main() -> int:
     app = QApplication(sys.argv)
     apply_dark_theme(app)
     load_language(app, AppSettings())
-    paths = [Path(a) for a in sys.argv[1:] if Path(a).exists()]
-    w = MainWindow(paths)
+    args, host = sys.argv[1:], None
+    if args[:1] == ["--host"]:  # opened by a plugin, see cli.ui
+        host, args = json.loads(args[1]), args[2:]
+    paths = [Path(a) for a in args if Path(a).exists()]
+    w = MainWindow(paths, host)
     w.show()
+    if host:
+        w.raise_()
+        w.activateWindow()
     return app.exec()

@@ -111,12 +111,51 @@ def info(a, run):
         kits={k: removal.installed(s.engine_dir, k) for k in removal.KITS})
 
 
+def _clip(path, s, run):
+    """The one clip at path; camera RAW is first made into a movie by Resolve Studio."""
+    from . import raw
+    found = [raw.job(c) for c in raw.clips([path])] or jobs.jobs_from_paths([path])
+    if len(found) != 1:
+        raise Failed(f"{path} isn't one clip (a video file or a folder of frames)")
+    job = found[0]
+    if not job.input.exists():
+        cancel = s.temp_dir / f"raw_cancel_{os.getpid()}"
+        argv = raw.command(job, cancel)
+        run.on_cancel = cancel.touch  # so that Resolve is left as it was
+
+        def line(t):
+            m = raw.LINE_RE.match(t)
+            if m:
+                say("progress", done=int(m[1]), total=int(m[2]))
+                return True
+        try:
+            run.run(argv, on_line=line)
+        finally:
+            run.on_cancel = run._kill
+            cancel.unlink(missing_ok=True)
+    return job
+
+
+def ui(a, run):
+    """Opens the app's window for one clip, and waits until the person sends the cutout back or closes it."""
+    out = a.output_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    answer = out / "ck2_answer.json"
+    run.run(tools.gui_cmd("--host", json.dumps({"name": a.host, "out": str(out), "frames": a.frames}),
+                          str(a.input.resolve())))
+    if not answer.exists():
+        run.cancelled = True
+        return None
+    outputs = json.loads(answer.read_text(encoding="utf-8"))
+    answer.unlink()
+    return outputs
+
+
 def key(a, run):
     s = _engine()
-    found = jobs.jobs_from_paths([a.input])
-    if len(found) != 1:
-        raise Failed(f"{a.input} isn't one clip (a video file or a folder of frames)")
-    job = found[0]
+    job = _clip(a.input, s, run)
+    if run.cancelled:
+        return None
     if a.hint_first or a.hint_video:
         job.hint_mode, job.hint_path = ("first", a.hint_first) if a.hint_first else ("video", a.hint_video)
     job.out_dir = a.output_dir.resolve()
@@ -124,15 +163,31 @@ def key(a, run):
     s.temp_dir.mkdir(parents=True, exist_ok=True)
     rs = jobs.RunSettings(temp_dir=s.temp_dir, outputs=a.outputs, output_format=a.format,
                           despill=a.despill, frame_fps=a.fps, frame_linear=a.linear, low_vram=a.low_vram,
-                          auto_memory=not a.low_vram, num_frames=a.frames)
-    argv, env = jobs.key_cmd(job, rs, s.engine_dir)
+                          auto_memory=not a.low_vram, num_frames=a.frames,
+                          shared_vram=False)  # the host is using the card too: spilling takes hours
+    state = {}
 
     def line(t):
+        m = jobs.CHUNK_RE.search(t)
+        if m:
+            state["chunk"] = int(m[1])
+        if any(w in t.lower() for w in jobs.OOM_WORDS):
+            state["full"] = True
         m = jobs.WINDOW_RE.search(t)
         if m:
             say("progress", done=int(m[1]), total=int(m[2]))
             return True
-    run.run(argv, s.engine_dir, env, line)
+    while True:
+        state.pop("full", None)
+        argv, env = jobs.key_cmd(job, rs, s.engine_dir)
+        try:
+            run.run(argv, s.engine_dir, env, line)
+            break
+        except Failed:
+            if not state.get("full") or state.get("chunk") == 1:
+                raise
+            rs = jobs.with_less_memory(rs, state.get("chunk"))
+            say("log", text=f"Out of GPU memory: again with a temporal window of {rs.hann_chunk} frames")
     made = jobs.expected_outputs(job, rs)
     return {k: str(made[k]) for k in a.outputs if made[k].exists()}
 
@@ -258,6 +313,13 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument("--low_vram", action="store_true")
     k.add_argument("--frames", type=int, default=-1, help="only the first N frames")
     k.set_defaults(fn=key)
+
+    u = sub.add_parser("ui", help="open the app's window for one clip; ends when the cutout is sent back")
+    u.add_argument("--input", type=Path, required=True)
+    u.add_argument("--output_dir", type=Path, required=True)
+    u.add_argument("--host", default="", help="name of the program that asks")
+    u.add_argument("--frames", type=int, default=-1, help="only the first N frames")
+    u.set_defaults(fn=ui)
 
     r = sub.add_parser("remove", help="paint an object out")
     r.add_argument("--input", type=Path, required=True, help="video file or folder of frames")

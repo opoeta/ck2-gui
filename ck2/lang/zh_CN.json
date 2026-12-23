@@ -189,7 +189,6 @@
  "Memory (Apple GPU, unified)": "内存（Apple GPU，统一内存）",
  "Picks the settings from the available unified memory.": "根据可用的统一内存选择设置。",
  "Engine (Apple Silicon)": "引擎（Apple Silicon）",
- "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg).": "添加的内容中没有可用项（视频：mp4/mov/mkv/avi/webm；图像序列：exr/png/jpg）。",
  "Added to the queue. Press Key all clips again when this run ends.": "已加入队列。本次运行结束后，请再次点按“全部片段抠像”。",
  "Matte image": "遮罩图像",
  "Input": "输入",
@@ -652,5 +651,11 @@
  "Stopped. The model is saved: resume any time, or use it below.": "已停止。模型已保存：可随时继续训练，或在下方使用。",
  "Stopped before the first step: nothing was saved.": "在第一步之前就停止了：未保存任何内容。",
  "Saved {path}": "已保存 {path}",
- "Exported to {path}": "已导出到 {path}"
+ "Exported to {path}": "已导出到 {path}",
+ "This clip came from {name}. Adjust it and key it, then send the cutout back.": "此片段来自 {name}。请调整并抠像,然后将结果发送回去。",
+ "Send to {name}": "发送到 {name}",
+ "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg).": "添加的内容中没有可用的文件(视频:mp4/mov/mkv/avi/webm;摄影机 RAW:r3d/braw/arriraw/dng/mxf;图像序列:exr/png/jpg)。",
+ "DaVinci Resolve is reading {name}…": "DaVinci Resolve 正在读取 {name}…",
+ "Can't read {name}": "无法读取 {name}",
+ "The app reads camera RAW through DaVinci Resolve Studio. Open Resolve with a project, then add the clip again.": "本应用通过 DaVinci Resolve Studio 读取摄影机 RAW。请在 Resolve 中打开一个项目,然后重新添加片段。"
 }

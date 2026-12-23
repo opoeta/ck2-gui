@@ -168,6 +168,14 @@ def ffmpeg() -> str:
     return find_tool("ffmpeg") or "ffmpeg"
 
 
+def gui_cmd(*args: str) -> list[str]:
+    """Command line that opens this app's window, also from the console helper."""
+    if FROZEN:
+        appimage = os.environ.get("APPIMAGE")
+        return [appimage or str(Path(sys.executable).with_name(exe("ck2-gui"))), *args]
+    return [sys.executable, str(resource_root() / "ck2_gui.py"), *args]
+
+
 def self_cmd(*args: str) -> list[str]:
     """Command line that runs this app's background task mode. The packaged app
     has a separate console helper (ck2-task), because a windowed .exe has no

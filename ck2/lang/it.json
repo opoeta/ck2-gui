@@ -189,7 +189,6 @@
  "Memory (Apple GPU, unified)": "Memoria (GPU Apple, unificata)",
  "Picks the settings from the available unified memory.": "Sceglie le impostazioni in base alla memoria unificata disponibile.",
  "Engine (Apple Silicon)": "Motore (Apple Silicon)",
- "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg).": "Nessun file utilizzabile tra quelli aggiunti (video: mp4/mov/mkv/avi/webm; sequenze di immagini: exr/png/jpg).",
  "Added to the queue. Press Key all clips again when this run ends.": "Aggiunto alla coda. Al termine di questa esecuzione, premere di nuovo Key di tutti i clip.",
  "Matte image": "Immagine mascherino",
  "Input": "Ingresso",
@@ -652,5 +651,11 @@
  "Stopped. The model is saved: resume any time, or use it below.": "Interrotto. Il modello è salvato: si può riprendere in qualsiasi momento o usarlo qui sotto.",
  "Stopped before the first step: nothing was saved.": "Interrotto prima del primo passo: non è stato salvato nulla.",
  "Saved {path}": "{path} salvato",
- "Exported to {path}": "Esportato in {path}"
+ "Exported to {path}": "Esportato in {path}",
+ "This clip came from {name}. Adjust it and key it, then send the cutout back.": "Questa clip arriva da {name}. Regolala, scontornala e poi rimanda il risultato.",
+ "Send to {name}": "Invia a {name}",
+ "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg).": "Niente di utilizzabile in ciò che è stato aggiunto (video: mp4/mov/mkv/avi/webm; RAW di camera: r3d/braw/arriraw/dng/mxf; sequenze di immagini: exr/png/jpg).",
+ "DaVinci Resolve is reading {name}…": "DaVinci Resolve sta leggendo {name}…",
+ "Can't read {name}": "Impossibile leggere {name}",
+ "The app reads camera RAW through DaVinci Resolve Studio. Open Resolve with a project, then add the clip again.": "L'app legge il RAW di camera tramite DaVinci Resolve Studio. Apri Resolve con un progetto e aggiungi di nuovo la clip."
 }

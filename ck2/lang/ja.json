@@ -189,7 +189,6 @@
  "Memory (Apple GPU, unified)": "メモリ（Apple GPU、ユニファイド）",
  "Picks the settings from the available unified memory.": "使用可能なユニファイドメモリから設定を選びます。",
  "Engine (Apple Silicon)": "エンジン（Apple Silicon）",
- "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg).": "追加した中に使用できるものがありません（動画: mp4/mov/mkv/avi/webm、連番画像: exr/png/jpg）。",
  "Added to the queue. Press Key all clips again when this run ends.": "キューに追加しました。この処理が終わったら、もう一度「すべてのクリップをキーイング」を押してください。",
  "Matte image": "マット画像",
  "Input": "入力",
@@ -652,5 +651,11 @@
  "Stopped. The model is saved: resume any time, or use it below.": "停止しました。モデルは保存されています。いつでも再開するか、下で使用できます。",
  "Stopped before the first step: nothing was saved.": "最初のステップの前に停止しました。何も保存されていません。",
  "Saved {path}": "{path}を保存しました",
- "Exported to {path}": "{path}に書き出しました"
+ "Exported to {path}": "{path}に書き出しました",
+ "This clip came from {name}. Adjust it and key it, then send the cutout back.": "このクリップは {name} から送られました。調整してキーイングし、結果を送り返してください。",
+ "Send to {name}": "{name} に送る",
+ "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg).": "追加された中に使えるものがありません(動画: mp4/mov/mkv/avi/webm、カメラ RAW: r3d/braw/arriraw/dng/mxf、連番画像: exr/png/jpg)。",
+ "DaVinci Resolve is reading {name}…": "DaVinci Resolve が {name} を読み込んでいます…",
+ "Can't read {name}": "{name} を読み込めません",
+ "The app reads camera RAW through DaVinci Resolve Studio. Open Resolve with a project, then add the clip again.": "カメラ RAW は DaVinci Resolve Studio を使って読み込みます。Resolve でプロジェクトを開いてから、クリップをもう一度追加してください。"
 }

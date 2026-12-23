@@ -189,7 +189,6 @@
  "Memory (Apple GPU, unified)": "메모리(Apple GPU, 통합)",
  "Picks the settings from the available unified memory.": "사용 가능한 통합 메모리에 따라 설정을 선택합니다.",
  "Engine (Apple Silicon)": "엔진(Apple Silicon)",
- "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg).": "추가한 항목에서 사용할 수 있는 것이 없습니다(비디오: mp4/mov/mkv/avi/webm, 이미지 시퀀스: exr/png/jpg).",
  "Added to the queue. Press Key all clips again when this run ends.": "대기열에 추가했습니다. 이번 실행이 끝나면 '모든 클립 키잉'을 다시 누르십시오.",
  "Matte image": "매트 이미지",
  "Input": "입력",
@@ -652,5 +651,11 @@
  "Stopped. The model is saved: resume any time, or use it below.": "중지되었습니다. 모델이 저장되었습니다. 언제든 재개하거나 아래에서 사용하십시오.",
  "Stopped before the first step: nothing was saved.": "첫 단계 전에 중지되어 아무것도 저장되지 않았습니다.",
  "Saved {path}": "{path} 저장됨",
- "Exported to {path}": "{path}에 내보냄"
+ "Exported to {path}": "{path}에 내보냄",
+ "This clip came from {name}. Adjust it and key it, then send the cutout back.": "이 클립은 {name}에서 왔습니다. 조정하고 키잉한 다음 결과를 돌려보내세요.",
+ "Send to {name}": "{name}(으)로 보내기",
+ "Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg).": "추가한 항목 중 사용할 수 있는 것이 없습니다(비디오: mp4/mov/mkv/avi/webm, 카메라 RAW: r3d/braw/arriraw/dng/mxf, 이미지 시퀀스: exr/png/jpg).",
+ "DaVinci Resolve is reading {name}…": "DaVinci Resolve가 {name}을(를) 읽는 중…",
+ "Can't read {name}": "{name}을(를) 읽을 수 없습니다",
+ "The app reads camera RAW through DaVinci Resolve Studio. Open Resolve with a project, then add the clip again.": "카메라 RAW는 DaVinci Resolve Studio를 통해 읽습니다. Resolve에서 프로젝트를 연 다음 클립을 다시 추가하세요."
 }

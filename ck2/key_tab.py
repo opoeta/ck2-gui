@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 import shutil
 from dataclasses import replace
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import jobs
+from . import jobs, raw
 from .i18n import N_, tr
 from .jobs import Job, RunSettings
 from .preview import PreviewPane
@@ -38,7 +39,7 @@ OUTPUT_VIEW = {"alpha": N_("Output: Alpha"), "fg": N_("Output: Foreground"),
 WINDOW_PRESETS = [(80, 40), (48, 24), (24, 12), (8, 4), (1, 1)]
 
 WINDOW_RE = jobs.WINDOW_RE
-CHUNK_RE = re.compile(r"hann_chunk=(\d+)")
+CHUNK_RE = jobs.CHUNK_RE
 MLX_RE = re.compile(r"^(Features|Export) (\d+)/(\d+)")
 FFMPEG_RE = re.compile(r"frame=\s*(\d+)")
 MLX = BACKEND == "mlx"   # MLX port UI (fixed sizes, no EXR)
@@ -102,10 +103,18 @@ class KeyTab(QWidget):
     request_setup = Signal()
     jobs_changed = Signal()
     run_started = Signal()
+    sent = Signal()  # the cutout went back to the program that opened this window
 
-    def __init__(self, settings: AppSettings, parent=None):
+    def __init__(self, settings: AppSettings, parent=None, host: dict | None = None):
+        """host: {"name", "out", "frames"} when a plugin opened this window for one clip (cli.ui)."""
         super().__init__(parent)
-        self.s = settings
+        self.s, self.host = settings, host
+        self._raw: list[Job] = []  # camera RAW that Resolve still has to turn into a movie, the first one now
+        self._raw_error = ""
+        self._raw_cancel = settings.temp_dir / f"raw_cancel_{os.getpid()}"
+        self.raw_runner = CommandRunner(self)
+        self.raw_runner.output.connect(self._raw_output)
+        self.raw_runner.finished.connect(self._raw_done)
         self.jobs: list[Job] = []
         self.runner = CommandRunner(self)
         self.runner.output.connect(self._on_output)
@@ -125,7 +134,8 @@ class KeyTab(QWidget):
 
         self._build_ui()
         self._load_settings()
-        self._load_queue()
+        if not host:  # the queue belongs to the normal window
+            self._load_queue()
         self.jobs_changed.connect(self._save_queue)
         self.setAcceptDrops(True)
         self.refresh_engine()
@@ -144,6 +154,18 @@ class KeyTab(QWidget):
                                             | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
         self.banner.linkActivated.connect(lambda _: self.request_setup.emit())
         root.addWidget(self.banner)
+        if self.host:
+            row = QHBoxLayout()
+            text = QLabel(tr("This clip came from {name}. Adjust it and key it, then send the cutout back.",
+                             name=self.host["name"]))
+            text.setWordWrap(True)
+            self.send_btn = QPushButton(tr("Send to {name}", name=self.host["name"]))
+            self.send_btn.setObjectName("primary")
+            self.send_btn.setEnabled(False)
+            self.send_btn.clicked.connect(self._send)
+            row.addWidget(text, 1)
+            row.addWidget(self.send_btn)
+            root.addLayout(row)
 
         main = QSplitter(Qt.Orientation.Horizontal)
 
@@ -537,6 +559,8 @@ class KeyTab(QWidget):
     _QUEUE = ("source", "input", "hint_path", "out_dir", "original_input", "roto_dir")
 
     def _save_queue(self):
+        if self.host:
+            return
         self.s.set("key/queue", json.dumps([
             {"kind": j.kind, "hint_mode": j.hint_mode, "status": j.status, "note": j.note,
              **{k: str(getattr(j, k)) for k in self._QUEUE if getattr(j, k)}} for j in self.jobs]))
@@ -575,7 +599,7 @@ class KeyTab(QWidget):
     def run_settings(self) -> RunSettings:
         chunk, stride = self.window.currentData()
         parent = self.out_parent.text().strip()
-        return RunSettings(
+        s = RunSettings(
             temp_dir=self.s.temp_dir,
             outputs=[k for k, cb in self.out_checks.items() if cb.isChecked()],
             output_format=self.fmt.currentData(),
@@ -600,6 +624,10 @@ class KeyTab(QWidget):
             mlx_window=self.mlx_window.currentData(),
             mlx_fit=self.mlx_fit.isChecked(),
         )
+        if self.host:  # what the plugin can use; the host needs the card's memory too
+            s = replace(s, outputs=[*{*s.outputs, "cutout"}], output_format="video", cutout_linear=False,
+                        num_frames=self.host["frames"], start_mode="begin", shared_vram=MLX or WRAPPED)
+        return s
 
     # ================================================================ engine state
 
@@ -621,12 +649,24 @@ class KeyTab(QWidget):
     # ================================================================ queue
 
     def add_paths(self, paths: list[Path]):
-        known = {j.input for j in self.jobs} | {j.source for j in self.jobs}
+        known = {j.input for j in self.jobs} | {j.source for j in self.jobs} | {j.source for j in self._raw}
+        raws = [raw.job(c) for c in raw.clips(paths) if c not in known]
         new = [j for j in jobs.jobs_from_paths(paths) if j.input not in known]
-        if not new:
-            self.log.line(tr("Nothing usable found in what was added "
-                             "(videos: mp4/mov/mkv/avi/webm; image sequences: exr/png/jpg)."))
+        new += [j for j in raws if j.input.exists()]  # converted earlier
+        todo = [j for j in raws if not j.input.exists()]
+        if not new and not todo:
+            self.log.line(tr("Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; "
+                             "camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg)."))
             return
+        self._raw += todo
+        if todo and not self.raw_runner.running:
+            self._raw_next()
+        if new:
+            self._add_jobs(new)
+
+    def _add_jobs(self, new: list[Job]):
+        if self.host:
+            new[0].out_dir = Path(self.host["out"])
         self.jobs.extend(new)
         for j in new:
             item = QListWidgetItem()
@@ -639,6 +679,62 @@ class KeyTab(QWidget):
         else:
             self.list.setCurrentRow(self.list.count() - len(new))
         self.jobs_changed.emit()
+
+    # ---------------------------------------------------------------- camera RAW
+
+    def _raw_next(self):
+        self.stop_btn.setEnabled(bool(self._raw) or self.runner.running)
+        if self._raw:
+            self._raw_error = ""
+            j = self._raw[0]
+            self.status.setText(tr("DaVinci Resolve is reading {name}…", name=j.name))
+            try:
+                self.raw_runner.run([Cmd(raw.command(j, self._raw_cancel))])
+            except OSError as e:  # a read-only camera card
+                self._raw_error = str(e)
+                self._raw_done(False)
+
+    def _raw_output(self, text: str):
+        for line in text.splitlines():
+            m = raw.LINE_RE.match(line.strip())
+            if m and not self.runner.running:
+                self.progress.setRange(0, int(m[2]))
+                self.progress.setValue(int(m[1]))
+            elif not m:
+                self.log.line(line)
+                if line.startswith("[error] "):
+                    self._raw_error = line[8:]
+
+    def _raw_done(self, ok: bool):
+        j = self._raw.pop(0)
+        if not self.runner.running:
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
+            self.status.setText(tr("Ready"))
+        if self._raw_cancel.exists():
+            self._raw.clear()
+        elif ok and j.input.exists():
+            self._add_jobs([j])
+        else:
+            QMessageBox.warning(self, tr("Can't read {name}", name=j.name),
+                                tr("The app reads camera RAW through DaVinci Resolve Studio. Open Resolve with a "
+                                   "project, then add the clip again.") + "\n\n" + self._raw_error)
+        self._raw_next()
+
+    def stop_raw(self, wait_ms: int = 0):
+        """Resolve deletes its temporary timeline itself, so it is asked instead of killed."""
+        if self.raw_runner.running:
+            self._raw_cancel.touch()
+            if wait_ms:
+                self.raw_runner.wait(wait_ms)
+
+    # ---------------------------------------------------------------- back to the plugin
+
+    def _send(self):
+        j = self.jobs[0]
+        made = {k: str(p) for k, p in jobs.expected_outputs(j, self.run_settings()).items() if p.exists()}
+        Path(self.host["out"], "ck2_answer.json").write_text(json.dumps(made), encoding="utf-8")
+        self.sent.emit()
 
     def _paint_item(self, row: int):
         j = self.jobs[row]
@@ -661,7 +757,8 @@ class KeyTab(QWidget):
     def _add_files(self):
         files, _ = QFileDialog.getOpenFileNames(
             self, tr("Add clips"), self.s.get("key/last_dir", str(Path.home())),
-            tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.webm);;" + tr("All files") + " (*)")
+            tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.webm "
+            + " ".join(f"*{e}" for e in sorted(raw.RAW_EXT)) + ");;" + tr("All files") + " (*)")
         if files:
             self.s.set("key/last_dir", str(Path(files[0]).parent))
             self.add_paths([Path(f) for f in files])
@@ -814,8 +911,10 @@ class KeyTab(QWidget):
     # ================================================================ running
 
     def _set_running(self, on: bool):
+        if self.host:
+            self.send_btn.setEnabled(not on and bool(self.jobs) and self.jobs[0].status == "done")
         self.start_btn.setEnabled(not on and self.s.problem() is None)
-        self.stop_btn.setEnabled(on)
+        self.stop_btn.setEnabled(on or self.raw_runner.running)
         self.settings_panel.setEnabled(not on)
         self.clip_box.setEnabled(not on and self._sel() is not None)
         for b in self._idle_btns:
@@ -1012,12 +1111,10 @@ class KeyTab(QWidget):
         used = self._used_chunk or (None if s.auto_memory else s.hann_chunk)
         if used == 1:
             return False  # already as small as it gets
-        chunk = jobs.smaller_chunk(used)
         self._retried.add(id(j))
-        self._retry = replace(s, auto_memory=False, hann_chunk=chunk,
-                              hann_stride=max(1, chunk // 2), low_vram=True)
+        self._retry = jobs.with_less_memory(s, used)
         self.log.line(tr("Out of GPU memory: trying {name} again with Low-memory mode and a temporal "
-                         "window of {n} frames.", name=j.name, n=chunk))
+                         "window of {n} frames.", name=j.name, n=self._retry.hann_chunk))
         self._cur = None
         self._run_list.insert(0, j)
         self._run_next()
@@ -1040,12 +1137,13 @@ class KeyTab(QWidget):
         self.log.line(msg)
         self._save_queue()
         notify("CorridorKey 2.0", msg)
-        QApplication.alert(self.window())  # taskbar flash / dock bounce if the window is in the back
+        QApplication.alert(QWidget.window(self))  # self.window is a menu here; taskbar flash / dock bounce if the window is in the back
         j = self._sel()
         if j:
             self._update_preview(j, prefer=OUTPUT_VIEW["alpha"])
 
     def stop(self):
+        self.stop_raw()
         self._stop_all = True
         self._run_list = []
         self.status.setText(tr("Stopping… (cleaning up temp files)"))

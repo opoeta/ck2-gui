@@ -55,7 +55,8 @@ the first free track above, and the original clip is disabled. Video files at no
 ## DaVinci Resolve
 
 - Needs Python 3 on the computer. On the Edit page: *Workspace > Scripts > CorridorKey*.
-- Keys the selected clip (older versions: the one under the playhead), puts the cutout on the first free track
+- Opens the selected clip (older versions: the one under the playhead) in the CorridorKey app. Key it there and press
+  **Send to DaVinci Resolve**; closing the window cancels. The plugin puts the cutout on the first free track
   above and disables the original. Normal speed and the timeline's frame rate only.
 - Camera RAW (R3D, BRAW, ARRIRAW, DNG) and frame sequences: Resolve first renders the used part in a temporary
   timeline, without grade or sizing, at most 4096 wide. The timeline and that movie are deleted afterwards.

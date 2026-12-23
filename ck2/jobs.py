@@ -19,7 +19,7 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .i18n import N_, tr
@@ -184,6 +184,12 @@ def job_for_file(p: Path) -> Job | None:
     if p.suffix.lower() not in VIDEO_EXT or is_hint_name(p.name):
         return None
     job = Job(source=p, input=p, kind="video")
+    find_hints(job, p)
+    return job
+
+
+def find_hints(job: Job, p: Path):
+    """The matte that lies next to clip p, if any."""
     hv = find_hint_video(p)
     if hv:
         job.hint_mode, job.hint_path = "video", hv
@@ -191,7 +197,6 @@ def job_for_file(p: Path) -> Job | None:
         fh = find_frame_hint(p)
         if fh:
             job.hint_mode, job.hint_path = "first", fh
-    return job
 
 
 def _shot_job(d: Path) -> Job | None:
@@ -306,6 +311,7 @@ if os.environ.get("CK2_NO_SHARED_VRAM") == "1":
 """
 
 WINDOW_RE = re.compile(r"window (\d+)/(\d+)")  # the engine's progress lines
+CHUNK_RE = re.compile(r"(?:hann_|stage1: )chunk=(\d+)")
 OOM_WORDS = ("out of memory", "outofmemoryerror", "insufficient memory")
 CHUNKS = [80, 48, 24, 8, 1]
 
@@ -331,6 +337,12 @@ def smaller_chunk(used: int | None) -> int:
         if c < used:
             return c
     return 1
+
+
+def with_less_memory(s: RunSettings, used: int | None) -> RunSettings:
+    """The settings to try again with after running out of GPU memory. used: the window it ran with, if known."""
+    chunk = smaller_chunk(used or (None if s.auto_memory else s.hann_chunk))
+    return replace(s, auto_memory=False, hann_chunk=chunk, hann_stride=max(1, chunk // 2), low_vram=True)
 
 
 def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
