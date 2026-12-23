@@ -4,6 +4,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; /DLite leaves the offline packages out; /DAppDir=... takes the app from another folder of dist
+#ifndef AppDir
+  #define AppDir "ck2-gui"
+#endif
 
 [Setup]
 AppId={{BCD6C321-A6A7-473C-AE18-757BD0C23425}
@@ -20,7 +24,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-#if FileExists("offline\pack.json")
+#if FileExists("offline\pack.json") && !defined(Lite)
 ; The full installer: the Python packages come along, next to the app (tools.offline_pack finds them).
 OutputBaseFilename=CK2-Setup-{#AppVersion}-full
 DiskSpanning=yes
@@ -40,8 +44,8 @@ WizardStyle=modern
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\dist\ck2-gui\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-#if FileExists("offline\pack.json")
+Source: "..\dist\{#AppDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+#if FileExists("offline\pack.json") && !defined(Lite)
 Source: "offline\*"; DestDir: "{app}\offline"; Flags: ignoreversion nocompression
 #endif
 
