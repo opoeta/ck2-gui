@@ -280,6 +280,7 @@ class MainWindow(QMainWindow):
         i = self.hint.clip_combo.findData(self.key.jobs.index(job)) if job in self.key.jobs else -1
         if i >= 0:
             self.hint.clip_combo.setCurrentIndex(i)
+            self.hint.open_clip()
 
     def _update_engine_lbl(self):
         prob = self.s.problem()

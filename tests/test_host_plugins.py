@@ -340,6 +340,7 @@ with tempfile.TemporaryDirectory() as td:
     fake = [sys.executable, str(td / "fake.py")]
     test_texts()
     test_language(td)
+    ck2_client._texts = {}  # English, whatever language the app on this machine is set to
     test_client(fake)
     test_job_script(td, fake)
     test_install(td)

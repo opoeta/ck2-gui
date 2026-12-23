@@ -75,9 +75,6 @@ class RemoveTab(RotoTab):
 
     # ------------------------------------------------------------ what differs from Hint
 
-    def _roto_dir(self, j: Job) -> Path:
-        return j.source.parent / f"{j.name}_remove"
-
     def _mark(self, j: Job) -> str:
         return "  ✓ " + tr("tracked") if (self._roto_dir(j) / "masks").is_dir() else ""
 
@@ -103,12 +100,12 @@ class RemoveTab(RotoTab):
                                                            "selection, press Track clip again."))
             return
         j, src = self.job, self._source(self.job)
-        out = j.source.parent / (f"{j.name}_clean.mov" if j.kind == "video" else f"{j.name}_clean")
+        out = j.source.parent / (f"{j.work_name}_clean.mov" if j.kind == "video" else f"{j.work_name}_clean")
         if out.exists() and not ask(
                 self, tr("Replace the existing clean clip?"),
                 tr("{out} already exists. The new result will replace it.", out=out), tr("Replace"), tr("Cancel")):
             return
-        part = out.with_name(f"{j.name}_clean.part{out.suffix}")
+        part = out.with_name(f"{j.work_name}_clean.part{out.suffix}")
         self._save_state()
         self.worker.stop_worker()  # a fresh worker: SAM's GPU memory goes to ProPainterX
         if not self._ensure_worker():

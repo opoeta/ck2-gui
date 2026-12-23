@@ -55,6 +55,8 @@ WEIGHT_FILES = [
 ]
 
 ALL_OUTPUTS = ["alpha", "fg", "checker", "cutout"]
+# What was chosen when a camera RAW was converted, at the end of the file's name (raw.job writes it).
+RAW_CHOICE = re.compile(r"(?:_1-([1248]))?(?:_f(\d+)-(\d+))?(_linear)?")
 
 
 # ---------------------------------------------------------------- engine state
@@ -126,10 +128,29 @@ class Job:
     note: str = ""
     original_input: Path | None = None  # set when Roto swapped in a garbage-matted copy
     roto_dir: Path | None = None
+    made: list[str] | None = None  # the recipe() its outputs were made with
+    replaces: Job | None = field(default=None, repr=False, compare=False)  # another part of the RAW, still in the queue
 
     @property
     def name(self) -> str:
         return self.source.stem if self.source.is_file() else self.source.name
+
+    @property
+    def raw_choice(self) -> tuple[int, tuple[int, int] | None, bool]:
+        """(scale, (first, last) frame or None for the whole clip, linear) of a converted camera RAW."""
+        made = self.original_input or self.input
+        name = made.name.removesuffix(".mov")
+        m = RAW_CHOICE.fullmatch(name[len(self.name):]) if made != self.source and name.startswith(self.name) else None
+        if not m:
+            return 0, None, False
+        return int(m[1] or 0), (int(m[2]), int(m[3])) if m[2] else None, bool(m[4])
+
+    @property
+    def work_name(self) -> str:
+        """The name for what is made from the clip. A part of a camera RAW has its own: masks and outputs
+        of other frames never mix with it."""
+        span = self.raw_choice[1]
+        return self.name + (f"_f{span[0]}-{span[1]}" if span else "")
 
 
 def is_hint_name(name: str) -> bool:
@@ -358,9 +379,9 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
     elif job.hint_mode == "video" and job.hint_path:
         a += ["--hint_video", str(job.hint_path)]
     if job.hint_mode in ("first", "video") and job.hint_path:
-        a += ["--hint_quality", f"{s.hint_quality:.2f}"]
+        a += ["--hint_quality", f"{s.hint_quality:.3f}"]
         if s.carry_hint:
-            a += ["--carry_hint_quality", f"{s.carry_hint_quality:.2f}"]
+            a += ["--carry_hint_quality", f"{s.carry_hint_quality:.3f}"]
         else:
             a.append("--no_carry_hint")
 
@@ -369,7 +390,7 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
     a += ["--output_format", s.output_format]
     if s.output_format == "exr":
         a += ["--exr_dtype", s.exr_dtype]
-    a += ["--despill_strength", f"{s.despill:.2f}"]
+    a += ["--despill_strength", f"{s.despill:.3f}"]
     if s.cutout_linear and s.output_format == "video" and "cutout" in outputs:
         a.append("--cutout_linear")
 
@@ -387,6 +408,14 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
     if s.num_frames and s.num_frames > 0:
         a += ["--num_frames", str(s.num_frames), "--start_mode", s.start_mode]
     return a
+
+
+def recipe(job: Job, s: RunSettings) -> list[str]:
+    """What the clip's outputs depend on. A clip keyed with another recipe is out of date."""
+    from .plat import BACKEND
+    same = replace(s, temp_dir=Path(), low_vram=False)  # these change how it runs, not the picture
+    return [*build_args(replace(job, out_dir=Path()), same, Path()),
+            *([s.screen, str(s.mlx_window), str(s.mlx_fit), s.precision] if BACKEND == "mlx" else [])]
 
 
 def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str, str]]:
@@ -446,24 +475,26 @@ def _output_key(stem: str) -> str | None:
     return None
 
 
-def find_existing_outputs(out_dir: Path) -> dict[str, Path]:
-    """Scan an output folder for outputs from either engine:
-    cuda: <clip>_alpha.mp4 / <clip>_alpha_exr/   mlx: alpha.mp4 / alpha/*.png"""
-    found: dict[str, Path] = {}
-    if not out_dir.is_dir():
-        return found
-    for item in sorted(out_dir.iterdir()):
+def find_existing_outputs(out_dir: Path, clip: str) -> dict[str, Path]:
+    """Scan an output folder for what either engine made from the input called `clip` (raw_clip_name):
+    cuda: <clip>_alpha.mp4 / <clip>_alpha_exr/   mlx: alpha.mp4 / alpha/*.png
+    Other frames or sizes of one camera RAW share the folder: their outputs aren't this clip's.
+    Of two of a kind (another despill, another format) the newer one."""
+    found: dict[str, tuple[float, Path]] = {}
+    for item in sorted(out_dir.iterdir()) if out_dir.is_dir() else ():
         if item.name.startswith("."):
             continue  # MLX scratch dirs
-        if item.is_dir() and _frames_in(item):
-            key = _output_key(item.name)
-        elif item.is_file() and item.suffix.lower() in VIDEO_EXT:
-            key = _output_key(item.stem)
+        if item.is_dir():
+            name, files = item.name, _frames_in(item)[:1]
         else:
-            key = None
-        if key:
-            found.setdefault(key, item)
-    return found
+            name, files = item.stem, [item] if item.suffix.lower() in VIDEO_EXT else []
+        key = _output_key(name)
+        if not key or not files or not re.fullmatch(rf"({re.escape(clip)}_)?{key}(_comp.*)?(_exr)?", name, re.I):
+            continue
+        made = files[0].stat().st_mtime
+        if key not in found or made > found[key][0]:
+            found[key] = made, item
+    return {k: item for k, (_, item) in found.items()}
 
 
 # ================================================================ MLX (Mac)
@@ -673,7 +704,7 @@ def build_args_mlx(plan: MlxPlan, job: Job, s: RunSettings, engine: Path) -> lis
          "--precision", s.precision,
          "--height", str(ph), "--width", str(pw),
          "--hann-chunk", str(plan.window[0]), "--hann-stride", str(plan.window[1]),
-         "--despill-strength", f"{s.despill:.2f}",
+         "--despill-strength", f"{s.despill:.3f}",
          "--screen", s.screen,
          "--outputs", *outputs,
          "--compile"]

@@ -15,6 +15,7 @@ from .i18n import N_, tr
 STILLS = {".dng", ".ari", ".arx"}  # one file per frame: the folder is the clip
 RAW_EXT = {".r3d", ".braw", ".crm", ".mxf", *STILLS}
 READER_EXT = {".r3d", ".braw"}
+FULL_PART = 4_000_000_000  # bytes; the camera starts the next part at 3.88 GiB (4.16e9)
 LINE_RE = re.compile(r"^raw (\d+)/(\d+)$")
 # What ck2_resolve.py says when it fails. It runs outside the app and writes English: the log keeps its
 # line, the window shows it with tr().
@@ -51,8 +52,75 @@ def resolve_may_read(error: str) -> bool:
 def fps(clip: Path) -> float:
     p = subprocess.run([reader(clip), "info", str(clip)], capture_output=True, encoding="utf-8", check=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    n, d = json.loads(p.stdout)["fps"].split("/")
+    return rate(json.loads(p.stdout))
+
+
+def rate(info: dict) -> float:
+    """Frames a second, from what `ck2-raw info` says."""
+    n, d = info["fps"].split("/")
     return int(n) / int(d)
+
+
+def auto_scale(info: dict) -> int:
+    """What ck2-raw takes when no size is asked for: the largest up to 4096 wide."""
+    return next((s for s in info["sizes"] if s["width"] <= 4096), info["sizes"][-1])["scale"]
+
+
+def _tc_base(info: dict) -> tuple[int, int]:
+    """(frames a second the timecode counts, numbers it skips each minute: only drop frame, written with ";")."""
+    base = round(rate(info))
+    return base, base // 15 if ";" in info.get("timecode", "") else 0
+
+
+def _tc_count(text: str, base: int, drop: int) -> int | None:
+    digits = re.findall(r"\d+", text)
+    if len(digits) == 1:  # typed without separators: 23134016
+        digits = re.findall(r"..", digits[0].zfill(8)[-8:])
+    if not 1 <= len(digits) <= 4:
+        return None
+    h, m, s, f = [0] * (4 - len(digits)) + [int(x) for x in digits]
+    return ((h * 60 + m) * 60 + s) * base + f - drop * (h * 60 + m - (h * 60 + m) // 10)
+
+
+def timecode(info: dict, frame: int) -> str:
+    """The clip's timecode at a frame counted from 0."""
+    base, drop = _tc_base(info)
+    n = (_tc_count(info.get("timecode", ""), base, drop) or 0) + frame
+    if drop:
+        tens, rest = divmod(n, base * 600 - 9 * drop)
+        n += 9 * drop * tens + drop * max(0, (rest - drop) // (base * 60 - drop))
+    s, f = divmod(n, base)
+    return f"{s // 3600 % 24:02}:{s // 60 % 60:02}:{s % 60:02}{';' if drop else ':'}{f:02}"
+
+
+def frame_at(info: dict, text: str) -> int | None:
+    """The frame of a typed timecode, the nearest one the clip has. None: not a timecode."""
+    base, drop = _tc_base(info)
+    n = _tc_count(text, base, drop)
+    if n is None:
+        return None
+    n -= _tc_count(info.get("timecode", ""), base, drop) or 0
+    day = _tc_count("24:00:00:00", base, drop)
+    return n + day if 0 <= n + day < info["frames"] else min(max(n, 0), info["frames"] - 1)  # past midnight
+
+
+def missing_part(clip: Path) -> str:
+    """A long R3D comes in parts of about 4 GB (_001, _002…). The name of the part that should follow the last one
+    here, or "" when nothing seems to be missing."""
+    m = re.fullmatch(r"(.+_)(\d{3})", clip.stem) if clip.suffix.lower() == ".r3d" else None
+    if not m:
+        return ""
+    n = int(m[2])
+    while (following := clip.with_name(f"{m[1]}{n + 1:03d}{clip.suffix}")).exists():
+        n += 1
+    last = clip.with_name(f"{m[1]}{n:03d}{clip.suffix}")
+    return following.name if last.stat().st_size > FULL_PART else ""
+
+
+def missing_text(clip: Path, part: str) -> str:
+    return tr("{name} may be incomplete: its last part is full (about 4 GB), and {part} isn't next to it. Only the "
+              "frames in this folder can be read. If there are more parts on the camera card, copy them here.",
+              name=clip.name, part=part)
 
 
 def explain(error: str) -> str:
@@ -82,17 +150,18 @@ def clips(paths: list[Path]) -> list[Path]:
     return out
 
 
-def job(clip: Path, scale: int = 0, linear: bool = False) -> jobs.Job:
+def job(clip: Path, scale: int = 0, linear: bool = False, span: tuple[int, int] | None = None) -> jobs.Job:
     """The clip in the queue. Its movie may still have to be made. scale: 1, 2, 4, 8, or 0 for the largest up to 4096
-    wide. linear: EXR frames instead of a movie. Both only with ck2-raw, and in the name: another choice, another file."""
+    wide. linear: EXR frames instead of a movie. span: only these frames, (first, last) from 0. All only with ck2-raw,
+    and in the name: another choice, another file."""
     j = jobs.Job(source=clip, input=clip, kind="video")
     name, ext = j.name, ".mov"
     if reader(clip):
-        name += f"_1-{scale}" if scale else ""
+        name += (f"_1-{scale}" if scale else "") + (f"_f{span[0]}-{span[1]}" if span else "")
         if linear:
             j.kind, name, ext = "frames", name + "_linear", ""
     j.input = jobs.default_out_dir(j, None) / f"{name}{ext}"
-    if clip.is_file():
+    if clip.is_file() and not (span and span[0]):  # a hint starts at the clip's frame 0: later frames don't match it
         jobs.find_hints(j, clip)
     return j
 
@@ -104,9 +173,10 @@ def command(j: jobs.Job, cancel: Path, resolve: bool = False) -> list[str]:
     j.input.parent.mkdir(parents=True, exist_ok=True)
     exe = None if resolve else reader(j.source)
     if exe:
-        scale = re.search(r"_1-([1248])(_linear)?$", j.input.stem[len(j.name):])
+        scale, span, linear = j.raw_choice
         return [exe, "convert", str(j.source), str(j.input), "--cancel", str(cancel), "--ffmpeg", tools.ffmpeg(),
-                *(["--scale", scale[1]] if scale else []), *(["--color", "linear"] if j.kind == "frames" else [])]
+                *(["--scale", str(scale)] if scale else []), *(["--color", "linear"] if linear else []),
+                *(["--start", str(span[0]), "--count", str(span[1] - span[0] + 1)] if span else [])]
     py = tools.bundled_python(tools.bundled_dir())
     return [str(py) if py.is_file() else sys.executable, "-u",
             str(tools.resource_root() / "plugins" / "shared" / "ck2_resolve.py"), str(j.source), str(j.input), str(cancel)]

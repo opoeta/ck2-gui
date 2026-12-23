@@ -183,6 +183,7 @@ class RotoView(QGraphicsView):
     clicked = Signal(float, float, int)        # x, y, label (1 include / 0 exclude)
     boxed = Signal(float, float, float, float)
     lassoed = Signal(list, int)                # polygon [[x, y], ...], op (1 add / 0 cut away)
+    wanted = Signal()                          # a click while no clip is loaded
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -297,6 +298,8 @@ class RotoView(QGraphicsView):
     # ---- interaction
     def mousePressEvent(self, e):
         if self.frame_item.pixmap().isNull():
+            if e.button() == Qt.MouseButton.LeftButton:
+                self.wanted.emit()
             return
         p = self.mapToScene(e.position().toPoint())
         mods = e.modifiers()
@@ -421,6 +424,7 @@ class RotoTab(QWidget):
         self.worker.progress.connect(self._on_progress)
         self.worker.died.connect(self._on_worker_died)
         self.job: Job | None = None
+        self.asked: Job | None = None  # the clip the user asked for: only this one opens by itself
         self.dir: Path | None = None
         self.nframes = 0
         self.frame = 0
@@ -492,6 +496,7 @@ class RotoTab(QWidget):
         self.view.clicked.connect(self._on_click)
         self.view.boxed.connect(self._on_box)
         self.view.lassoed.connect(self._on_lasso)
+        self.view.wanted.connect(lambda: self._extract or self.nframes or self.available() or self.open_clip())
         ll.addWidget(self.view, 1)
         ll.addWidget(ui.line())
         bar = QFrame()
@@ -516,11 +521,12 @@ class RotoTab(QWidget):
             nav.addWidget(w, 1 if w is self.scrub else 0)
         ll.addWidget(bar)
         ll.addWidget(ui.line())
-        self.help_lbl = QLabel()  # one line, cut at the pane's edge; the whole text is its tooltip
+        self.help_lbl = QLabel()  # two lines, whatever the width; the whole text is its tooltip
         self.help_lbl.setObjectName("note")
         self.help_lbl.setTextFormat(Qt.TextFormat.RichText)
         self.help_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.help_lbl.setFixedHeight(26)
+        self.help_lbl.setWordWrap(True)
+        self.help_lbl.setFixedHeight(40)
         self.help_lbl.setContentsMargins(10, 0, 10, 0)
         ll.addWidget(self.help_lbl)
         self.log = LogView()
@@ -558,11 +564,10 @@ class RotoTab(QWidget):
         self.clip_combo = ui.Combo()
         self._narrow(self.clip_combo)
         self.clip_combo.setAccessibleName(tr("Clip"))
-        self.clip_combo.currentIndexChanged.connect(lambda _: self._auto_load())
+        self.clip_combo.activated.connect(lambda _: self.open_clip())
         f.addRow(self.clip_combo)
-        self.load_btn = QPushButton(tr("Reload clip"))
-        self.load_btn.setToolTip(tr("Clips load automatically; use this after replacing the file"))
-        self.load_btn.clicked.connect(lambda: self.load_clip(force=True))
+        self.load_btn = QPushButton(tr("Load clip"))
+        self.load_btn.clicked.connect(lambda: self.open_clip(force=self.nframes > 0))
         self.model_combo = ui.Combo()
         self._narrow(self.model_combo)
         for mid, text in MODELS + ([SAM3] if self.matte else []):
@@ -646,7 +651,6 @@ class RotoTab(QWidget):
         rl.addWidget(foot)
         body.addWidget(right)
         ui.align_labels(panel)
-        self.view.set_message(tr("Choose a clip on the right. It loads automatically."))
 
         QShortcut(QKeySequence(UNDO_KEY), self).activated.connect(self._undo)
         # On the viewer side only: a focused slider or combo on the right keeps its own keys.
@@ -812,8 +816,23 @@ class RotoTab(QWidget):
         super().showEvent(e)
         QTimer.singleShot(0, self._auto_load)
 
+    def open_clip(self, force: bool = False):
+        """The user asked for the clip in the list: with a click in the viewer, the button or the list."""
+        idx = self.clip_combo.currentData()
+        if idx is not None and idx < len(self.key.jobs):
+            self.asked = self.key.jobs[idx]
+            self.load_clip(force)
+
+    def _invite(self) -> str:
+        """What the viewer says while the clip in the list isn't loaded."""
+        idx = self.clip_combo.currentData()
+        if idx is None or idx >= len(self.key.jobs):
+            return tr("Add clips in the Key screen first.")
+        return tr("Click here to load {name}. SAM then uses GPU memory.", name=self.key.jobs[idx].name)
+
     def _auto_load(self):
-        """Load the selected clip as soon as the tab is visible."""
+        """Opens the clip again after a stop, or when the tab comes back. Never the first time: SAM takes GPU
+        memory and a folder on disk, so a look at the tab doesn't start it."""
         if not self.isVisible() or self.available() or self.clip_combo.count() == 0:
             return
         if self._extract is not None:
@@ -823,7 +842,14 @@ class RotoTab(QWidget):
             return
         if self.job is self.key.jobs[idx] and self.nframes and self.worker.running():
             return
-        self.load_clip()
+        if self.asked is self.key.jobs[idx]:
+            self.load_clip()
+            return
+        if self.nframes:
+            self._save_state()
+            self.nframes = 0
+        self.view.clear_frame(self._invite())
+        self._update_enabled()
 
     # ================================================================ availability
 
@@ -878,6 +904,8 @@ class RotoTab(QWidget):
         for w in (self.clip_combo, self.model_combo):  # the running job belongs to this clip
             w.setEnabled(not working)
         self.stop_btn.setVisible(working)
+        self.load_btn.setText(tr("Reload clip") if has else tr("Load clip"))
+        self.load_btn.setToolTip(tr("Reads the frames again, for when the file was replaced") if has else "")
         self.load_btn.setEnabled(not why and not working and self.clip_combo.count() > 0)
 
     def refresh_clips(self):
@@ -889,10 +917,11 @@ class RotoTab(QWidget):
         if cur is not None and cur < self.clip_combo.count():
             self.clip_combo.setCurrentIndex(cur)
         self.clip_combo.blockSignals(False)
+        if self.job is None:
+            self.clip_info.setVisible(not self.key.jobs)  # "Add clips…": the viewer says how to load the one chosen
         if not self.nframes:
             why = self.available()
-            self.view.set_message(why or (tr("Choose a clip on the right. It loads automatically.")
-                                          if self.key.jobs else tr("Add clips in the Key screen first.")))
+            self.view.set_message(why or self._invite())
         self._update_enabled()
 
     def _mark(self, j: Job) -> str:
@@ -949,7 +978,7 @@ class RotoTab(QWidget):
         if self.nframes:
             self._save_state()
             self.nframes = 0  # nothing works without it: the clip opens again when the tab is shown
-            self.track_status.setText(tr("SAM was closed. Press Reload clip to go on."))
+            self.track_status.setText(tr("SAM was closed. Press Load clip to go on."))
         self._update_enabled()
 
     def _stop_work(self):
@@ -965,14 +994,22 @@ class RotoTab(QWidget):
 
     def release(self):
         """Free GPU memory (called before CorridorKey keying starts)."""
+        self.asked = None
         if self.worker.running():
             self.log.line("Releasing SAM to free the GPU memory.")
             self.worker.stop_worker()
 
     # ================================================================ clip loading
 
-    def _roto_dir(self, j: Job) -> Path:  # Hint keeps the old "_roto" folders of existing projects
-        return j.source.parent / f"{j.name}_{'rotomatte' if self.matte else 'roto'}"
+    def _roto_dir(self, j: Job) -> Path:
+        """Where the frames, the selection and the masks are: in the clip's output folder. Earlier versions put
+        it next to the clip, and those projects stay where they are.
+        shortcut: with another output folder chosen in between, the work of a clip isn't found again; keep the
+        folder in the queue if that ever bites."""
+        name = "_remove" if self.NS == "remove" else "_rotomatte" if self.matte else "_roto"
+        new = jobs.job_out_dir(j, self.key.run_settings()) / (j.work_name + name)
+        old = [j.source.parent / (j.name + name)] if j.work_name == j.name else []
+        return next((d for d in (*old, new, jobs.default_out_dir(j, None) / new.name) if d.is_dir()), new)
 
     def _source(self, j: Job) -> Path:
         return getattr(j, "original_input", None) or j.input
@@ -995,6 +1032,7 @@ class RotoTab(QWidget):
         self.dir.mkdir(parents=True, exist_ok=True)
         frames = self.dir / "frames"
         folder = tr("Working folder: {folder}", folder=html.escape(str(self.dir)))
+        self.clip_info.show()
         self.clip_info.setText(f"<b>{html.escape(j.name)}</b><br>{html.escape(str(self._source(j)))}<br>"
                                f"<span style='color:#9a9a9a'>{folder}</span>")
         self._load_state()
@@ -1446,7 +1484,7 @@ class RotoTab(QWidget):
                 finish(tr("✓ {name}: hint saved. Open the Key screen and press Key all clips.", name=j.name))
                 return
             self.apply_status.setText(tr("Writing garbage-matted clip (full resolution)…"))
-            out = (self.dir / f"{j.name}.mov") if j.kind == "video" else (self.dir / j.name)
+            out = (self.dir / f"{j.work_name}.mov") if j.kind == "video" else (self.dir / j.work_name)
             self.worker.send(garbage_done, cmd="garbage", masks_dir=str(self.dir / "masks"),
                              src=str(src), kind=j.kind, out=str(out),
                              margin=self.margin.value(), feather=self.feather.value(),
@@ -1498,7 +1536,7 @@ class RotoTab(QWidget):
             QMessageBox.information(self, tr("Export"), tr("Select at least one item to export."))
             return
         out = Path(self.out_edit.text().strip()) if self.out_edit.text().strip() \
-            else j.source.parent / f"{j.name}_roto_export"
+            else j.source.parent / f"{j.work_name}_roto_export"
         alpha_dir = self.dir / ("matte" if self.edges_used in SOFT else "masks")
         self._save_state()
         self.prog.setRange(0, self.nframes)
@@ -1513,7 +1551,7 @@ class RotoTab(QWidget):
             if not self.exp_shapes.isChecked():
                 return finish()
             self.apply_status.setText(tr("Writing shapes for Fusion…"))
-            dest = out / f"{j.name}_shapes.setting"
+            dest = out / f"{j.work_name}_shapes.setting"
 
             def done(r):
                 if not r.get("ok"):
@@ -1548,7 +1586,7 @@ class RotoTab(QWidget):
         if want_img:
             self.apply_status.setText(tr("Writing EXRs at full resolution…"))
             self.worker.send(images_done, cmd="export_matte", alpha_dir=str(alpha_dir), src=str(src),
-                             kind=j.kind, out_dir=str(out), name=j.name,
+                             kind=j.kind, out_dir=str(out), name=j.work_name,
                              alpha=self.exp_alpha.isChecked(), cutout=self.exp_cutout.isChecked())
         else:
             shapes()

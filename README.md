@@ -59,6 +59,12 @@ the **Log**; Ctrl+L opens it.
 - The viewer shows the input, the hint and every output as **Single**, **Curtain** (drag the line) or
   **Side by side** (keys 1, 2, 3), over a checkerboard, black, white, a colour or an image. Space plays,
   ← and → step, Home and End jump, F fits the picture.
+- A camera RAW clip (R3D, BRAW, when `ck2-raw` is installed) first asks which part to convert, in which size
+  and color. Each choice gets its own file, so a conversion made before is used again. **Choose the part…** in
+  the inspector picks another one.
+- A keyed clip whose settings changed afterwards says **Settings changed** until it is keyed again.
+- Sliders: ← and → step, Shift goes in big steps, Ctrl in fine ones, a double-click restores the default. The
+  wheel only changes the control you clicked. Numbers take a comma or a point.
 - **Test this frame** (T) keys only the frame shown, in a temporary folder. The clip's outputs and its
   state in the queue stay as they are. The frame is keyed alone, without its neighbours, so edges can
   flicker less in the real run than the test suggests.
@@ -139,21 +145,21 @@ frame where it drifts and track again. Your picks are saved with the clip.
 
 A quick, tracked helper matte (SAM 2.1). It isn't final roto: see the Roto screen for that.
 
-1. Add the clip in **Key**, open **Hint** (the clip loads by itself). The first time,
+1. Add the clip in **Key**, open **Hint** and click the viewer to load it. The first time,
    SAM 2.1 downloads from Hugging Face (Large ≈ 0.9 GB).
 2. Pick what to keep and track it (above).
 3. **Hint:** shrink/grow and soften settings for CorridorKey's hint.
    **Garbage matte:** everything farther than the margin from what you picked (crew, stands,
    other actors) is painted with the clip's own screen colour, so it can't appear in any
    output.
-4. Click **Use for this clip in the Key queue**. This writes `<clip>_roto/hint/` (PNG
+4. Click **Use for this clip in the Key queue**. This writes `<clip>_roto/hint/` in the clip's output folder (PNG
    hints) and `<clip>_roto/<clip>.mov` (the garbage-matted clip, ProRes 4444), and points
    the Key job at them. Outputs still go to `out_<clip>/`.
 
 The Hint screen runs in the official engine's Python environment, using the same GPU (NVIDIA
 or the Apple GPU). It isn't available with the MLX engine. SAM is unloaded automatically
 when keying starts, so CorridorKey gets the GPU memory. (The folder keeps its old
-`_roto` name, so earlier projects open as they were.)
+`_roto` name; one next to the clip, from an earlier version, is still used.)
 
 ## Roto screen: real roto without a green screen
 

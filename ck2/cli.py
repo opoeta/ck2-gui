@@ -118,6 +118,9 @@ def _clip(path, s, run):
     if len(found) != 1:
         raise Failed(f"{path} isn't one clip (a video file or a folder of frames)")
     job = found[0]
+    part = raw.missing_part(job.source)
+    if part:
+        say("log", text=raw.missing_text(job.source, part))
     if not job.input.exists():
         cancel = s.temp_dir / f"raw_cancel_{os.getpid()}"
         argv = raw.command(job, cancel)

@@ -5,15 +5,16 @@ import re
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QByteArray, QEvent, QLocale, QObject, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap,
     QSyntaxHighlighter, QTextCharFormat,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
-    QProgressBar, QSizePolicy, QSlider, QStyle, QStyleOptionComboBox, QStylePainter, QToolButton, QVBoxLayout, QWidget,
+    QAbstractButton, QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QProgressBar, QSizePolicy, QSlider, QStyle, QStyleOptionComboBox, QStyleOptionSlider,
+    QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .i18n import tr
@@ -66,7 +67,7 @@ QPushButton#quiet { border-color:transparent; background:transparent; color:@acc
 QPushButton#quiet:hover { background:@bg2; }
 QPushButton#quiet:focus { border:2px solid @acc; padding:0 3px; }
 QPushButton#quiet:disabled { color:@t3; background:transparent; }
-QPushButton#logt { border:0; background:transparent; min-height:22px; padding:0 8px 0 4px; }
+QPushButton#logt { border:0; background:transparent; min-height:24px; padding:0 8px 0 4px; }
 QPushButton#logt:hover { background:@bg2; }
 QPushButton#logt:focus { border:2px solid @acc; padding:0 6px 0 2px; }
 
@@ -81,7 +82,7 @@ QToolButton#ibtn:hover, QToolButton#ibtn:checked { background:@bg3; }
 QToolButton#ibtn:focus { border:2px solid @acc; }
 QFrame#seg { border:1px solid @edge; border-radius:4px; background:@bg2; }
 QToolButton#segb { border:0; border-right:1px solid @edge; border-radius:0; background:transparent; color:@t2;
-                   min-height:22px; max-height:22px; padding:0 10px; }
+                   min-height:24px; max-height:24px; padding:0 10px; }
 QToolButton#segb[last="true"] { border-right:0; }
 QToolButton#segb:hover { background:@bg3; color:@t1; }
 QToolButton#segb:checked { background:@bg3; color:#FFFFFF; border-bottom:2px solid @acc; }
@@ -201,7 +202,24 @@ def mono(px: float = 0) -> QFont:
     return f
 
 
+class WheelGuard(QObject):
+    """The wheel scrolls the pane. It changes a slider, a list or a number only after a click or Tab went there."""
+
+    def eventFilter(self, obj, e) -> bool:
+        kind = e.type()
+        if kind == QEvent.Type.Wheel:
+            w = obj.parent() if isinstance(obj, QLineEdit) else obj
+            if isinstance(w, (QSlider, QComboBox, QAbstractSpinBox)) and not w.hasFocus():
+                e.ignore()  # Qt then offers it to the parent: the scroll area
+                return True
+        elif kind == QEvent.Type.Polish and isinstance(obj, (QSlider, QComboBox, QAbstractSpinBox)) \
+                and obj.focusPolicy() == Qt.FocusPolicy.WheelFocus:
+            obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # else the wheel itself gives the focus
+        return False
+
+
 def apply_theme(app: QApplication):
+    app.installEventFilter(WheelGuard(app))
     app.setStyle("Fusion")
     p = QPalette()
     for role, col in (
@@ -403,62 +421,182 @@ class IconButton(QToolButton):
         self.setIconSize(QSize(px, px))
 
 
+class Number(QDoubleSpinBox):
+    """Takes a comma or a point, whatever the language. Extra decimals show only when the value has them."""
+
+    def __init__(self, decimals: int = 2, more: int = 0, parent=None):
+        super().__init__(parent)
+        self._least = decimals
+        self.setDecimals(decimals + more)
+        self.nudge = None  # (direction, modifiers) of one arrow click, in place of Qt's own step
+        self.setKeyboardTracking(False)  # "0.5" typed over "0.95" must not pass through 0
+
+    def _point(self, text: str) -> str:
+        return text.replace("," if self.locale().decimalPoint() == "." else ".", self.locale().decimalPoint())
+
+    def validate(self, text: str, pos: int):
+        state, _, pos = super().validate(self._point(text), pos)
+        return state, text, pos
+
+    def valueFromText(self, text: str) -> float:
+        return super().valueFromText(self._point(text))
+
+    def fixup(self, text: str) -> str:
+        return super().fixup(self._point(text))
+
+    def textFromValue(self, v: float) -> str:
+        for n in range(self._least, self.decimals()):
+            if abs(v - round(v, n)) < 10 ** -self.decimals() / 2:
+                break
+        else:
+            n = self.decimals()
+        loc = QLocale(self.locale())
+        loc.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
+        return loc.toString(float(v), "f", n)
+
+    def stepBy(self, steps: int):
+        if self.nudge:
+            self.nudge(1 if steps > 0 else -1, QApplication.keyboardModifiers())
+        else:
+            super().stepBy(steps)
+
+
 class Slider(QWidget):
     """The app's one slider: the bar, a field to type the value in (with arrows), and a button that puts
-    the default back. value() counts in steps of 1/scale, like the bar (scale 100: 95 is shown as 0.95)."""
-    valueChanged = Signal(int)
+    the default back. value() counts in steps of 1/scale (scale 100: 95 is shown as 0.95). Arrows and wheel move
+    one step, with Shift ten; with Ctrl a tenth of one, where the value has decimals. Double click: the default."""
+    valueChanged = Signal(float)
 
     def __init__(self, lo: int, hi: int, value: int, default: int | None = None, scale: int = 1,
                  suffix: str = "", parent=None):
         super().__init__(parent)
         self.default, self._scale = value if default is None else default, scale
+        self._sub = 10 if scale > 1 else 1  # the bar counts in these parts of a step
+        self._grab = None  # while dragging: the mouse's last x and the exact place on the bar
+        self._wheel = 0
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.bar = QSlider(Qt.Orientation.Horizontal)
-        self.bar.setRange(lo, hi)
-        self.field = QDoubleSpinBox()
-        self.field.setDecimals(len(str(scale)) - 1)
+        self.bar.setRange(lo * self._sub, hi * self._sub)
+        self.field = Number(len(str(scale)) - 1, len(str(self._sub)) - 1)
         self.field.setRange(lo / scale, hi / scale)
-        self.field.setSingleStep(1 / scale)
         self.field.setSuffix(suffix)
-        self.field.setKeyboardTracking(False)  # "0.5" typed over "0.95" must not pass through 0
+        self.field.nudge = self._nudge
         # as narrow as its longest value, the arrows and the frame: in a 320 px pane the bar needs the rest
-        self.field.setFixedWidth(self.field.fontMetrics().horizontalAdvance(max(self._show(lo), self._show(hi), key=len)) + 36)
+        longest = max(self._show(lo), self._show(hi), self._show(hi - (self._sub > 1) / self._sub), key=len)
+        self.field.setFixedWidth(self.field.fontMetrics().horizontalAdvance(longest) + 36)
+        for w in (self.bar, self.field):
+            w.installEventFilter(self)
         self.reset = IconButton("undo", "")
         self.reset.clicked.connect(lambda: self.setValue(self.default))
         self.set_default(self.default)
         self.bar.valueChanged.connect(self._moved)
-        self.field.valueChanged.connect(lambda v: self.bar.setValue(round(v * scale)))
+        self.field.valueChanged.connect(lambda v: self.setValue(v * scale))
         lay.addWidget(self.bar, 1)
         lay.addWidget(self.field)
         lay.addWidget(self.reset)
         self.setFocusProxy(self.bar)
-        self.bar.setValue(int(value))
-        self._moved(self.bar.value())
+        self.setValue(value)
 
-    def _show(self, v: int) -> str:
-        return f"{v / self._scale:.{self.field.decimals()}f}{self.field.suffix()}"
+    def _show(self, v: float) -> str:
+        return self.field.textFromValue(v / self._scale) + self.field.suffix()
 
-    def _moved(self, v: int):
+    def text(self) -> str:
+        return self._show(self.value())
+
+    def _show_value(self):
         self.field.blockSignals(True)
-        self.field.setValue(v / self._scale)
+        self.field.setValue(self.value() / self._scale)
         self.field.blockSignals(False)
-        self.reset.setEnabled(v != self.default)
-        self.valueChanged.emit(v)
+        self.reset.setEnabled(self.value() != self.default)
 
-    def set_default(self, v: int):
+    def _moved(self):
+        self._show_value()
+        self.valueChanged.emit(self.value())
+
+    def _nudge(self, direction: int, mods, coarse: bool = False):
+        self.field.interpretText()  # what is typed but not entered yet counts
+        step = 10 * self._sub if coarse or mods & Qt.KeyboardModifier.ShiftModifier else \
+            1 if mods & Qt.KeyboardModifier.ControlModifier else self._sub
+        self.bar.setValue(self.bar.value() + direction * step)
+
+    def _drag(self, e, start: bool = False):
+        """The handle follows the mouse: at a tenth of its speed with Ctrl, from ten to ten steps with Shift."""
+        opt, bar, st = QStyleOptionSlider(), self.bar, self.bar.style()
+        bar.initStyleOption(opt)
+        part = lambda sc: st.subControlRect(QStyle.ComplexControl.CC_Slider, opt, sc, bar)  # noqa: E731
+        groove, handle = part(QStyle.SubControl.SC_SliderGroove), part(QStyle.SubControl.SC_SliderHandle)
+        per_px = (bar.maximum() - bar.minimum()) / max(1, groove.width() - handle.width())
+        x = e.position().x()
+        if start:
+            on = handle.contains(e.position().toPoint())
+            at = bar.value() if on else bar.minimum() + (x - groove.x() - handle.width() / 2) * per_px
+        else:
+            slow = 0.1 if e.modifiers() & Qt.KeyboardModifier.ControlModifier else 1
+            at = self._grab[1] + (x - self._grab[0]) * per_px * slow
+        at = min(max(at, bar.minimum()), bar.maximum())
+        self._grab = x, at
+        step = 10 * self._sub if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else \
+            1 if e.modifiers() & Qt.KeyboardModifier.ControlModifier else self._sub
+        if not (start and on):
+            bar.setValue(round(at / step) * step)
+
+    def eventFilter(self, obj, e) -> bool:
+        kind, bar = e.type(), obj is self.bar
+        if kind == QEvent.Type.Wheel and obj.hasFocus():
+            self._wheel += e.angleDelta().y() or e.angleDelta().x()  # some systems turn it sideways with Shift
+            n = int(self._wheel / 120)
+            self._wheel -= n * 120
+            for _ in range(abs(n)):
+                self._nudge(1 if n > 0 else -1, e.modifiers())
+            return True
+        if kind in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            key, typed = e.key(), not bar and self.field.lineEdit().isModified()
+            up = {Qt.Key.Key_Up: 1, Qt.Key.Key_Down: -1, Qt.Key.Key_PageUp: 1, Qt.Key.Key_PageDown: -1,
+                  **({Qt.Key.Key_Right: 1, Qt.Key.Key_Left: -1} if bar else {})}.get(key)
+            if not up and not (bar and key == Qt.Key.Key_Delete) and not (typed and key == Qt.Key.Key_Escape):
+                return False
+            if kind == QEvent.Type.ShortcutOverride:
+                e.accept()  # ours, not the window's shortcut
+            elif up:
+                self._nudge(up, e.modifiers(), key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown))
+            elif bar:
+                self.setValue(self.default)
+            else:
+                self.field.lineEdit().setText(self.text())  # Esc: not what was typed
+            return True
+        if bar and self.bar.isEnabled():
+            if kind == QEvent.Type.MouseButtonDblClick:
+                self._grab = None
+                self.setValue(self.default)
+                return True
+            if kind == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
+                self._drag(e, start=True)
+                return True
+            if kind == QEvent.Type.MouseMove and self._grab:
+                self._drag(e)
+                return True
+            if kind == QEvent.Type.MouseButtonRelease:
+                self._grab = None
+                return True
+        return False
+
+    def set_default(self, v: float):
         self.default = v
         tip = tr("Restore the default ({value})", value=self._show(v))
         self.reset.setToolTip(tip)
         self.reset.setAccessibleName(tip)
-        self.reset.setEnabled(self.bar.value() != v)
+        self.reset.setEnabled(self.value() != v)
 
-    def value(self) -> int:
-        return self.bar.value()
+    def value(self) -> float:
+        """In steps: a whole number, unless Ctrl or typing went between two."""
+        n, part = divmod(self.bar.value(), self._sub)
+        return n + part / self._sub if part else n
 
-    def setValue(self, v: int):
-        self.bar.setValue(int(v))
+    def setValue(self, v: float):
+        self.bar.setValue(round(v * self._sub))
+        self._show_value()  # also when the bar was there already
 
     def setAccessibleName(self, name: str):
         self.bar.setAccessibleName(name)

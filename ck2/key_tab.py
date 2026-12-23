@@ -10,11 +10,11 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QShortcut
+from PySide6.QtCore import QItemSelectionModel, QLocale, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
-    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox,
     QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QRadioButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QStyle,
@@ -27,11 +27,13 @@ from .jobs import Job, RunSettings
 from .preview import Info, Media, PreviewPane, Src, _frames, frame_args, is_still
 from .plat import BACKEND, WRAPPED, notify
 from .procs import Cmd, CommandRunner, LogView, ask
+from .raw_dialog import RawDialog, Reader as RawReader
 from .settings import AppSettings
 from .ui import C
 
 # Icon and text of a clip's state: never colour alone.
 STATUS = {"queued": ("queue", N_("Queued")), "running": ("run", N_("Keying")), "done": ("ok", N_("Keyed")),
+          "changed": ("warn", N_("Settings changed")),  # keyed, but not with the settings of now
           "failed": ("err", N_("Failed")), "cancelled": ("halt", N_("Stopped"))}
 HINT_TEXT = {"none": N_("No hint"), "first": N_("First-frame hint"), "video": N_("Hint video")}
 KIND_TEXT = {"frames": N_("image sequence"), "video": N_("video")}
@@ -70,6 +72,16 @@ PHASES = [
 ]
 
 
+def blue_screen(im: QImage | None) -> bool:
+    """A guess from the row's small picture: a third of it is much more blue than red or green.
+    shortcut: a deep blue sky counts too, which only shows a note; read the hint's outside if it ever decides more."""
+    if im is None or im.isNull():
+        return False
+    im = im.scaled(32, 18)
+    px = [im.pixelColor(x, y) for x in range(32) for y in range(18)]
+    return sum(c.blue() > 40 and c.blue() > 1.4 * max(c.red(), c.green()) for c in px) > len(px) / 3
+
+
 class DropList(QListWidget):
     paths_dropped = Signal(list)
 
@@ -78,6 +90,10 @@ class DropList(QListWidget):
         self.setAcceptDrops(True)
         self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+
+    def setCurrentRow(self, row: int):
+        """Qt's own keeps the rows of before selected: Remove clip would then take those too."""
+        self.selectionModel().setCurrentIndex(self.model().index(row, 0), QItemSelectionModel.SelectionFlag.ClearAndSelect)
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -186,6 +202,10 @@ class KeyTab(QWidget):
         self.s, self.host = settings, host
         self._raw: list[Job] = []  # camera RAW that Resolve still has to turn into a movie, the first one now
         self._raw_error = ""
+        self._raw_ask: list[Path] = []  # camera RAW whose part, size and colour the user still has to choose
+        self._raw_dlg: RawDialog | None = None
+        self._raw_info: RawReader | None = None
+        self._spans: dict[str, list[int]] | None = None
         self._raw_cancel = settings.temp_dir / f"raw_cancel_{os.getpid()}"
         self.raw_runner = CommandRunner(self)
         self.raw_runner.output.connect(self._raw_output)
@@ -412,7 +432,12 @@ class KeyTab(QWidget):
             f.setRowVisible(self.screen, False)
         if not MLX:  # there the foreground is despilled too: the tooltip says so
             f.addRow(note(tr("Takes the screen's spill out of the checkerboard preview and the cutout. "
-                             "The alpha doesn't change.")))
+                             "The alpha doesn't change. It applies the next time you key.")))
+            blue = note(tr("The engine only removes green spill: with a blue screen, Despill changes "
+                           "almost nothing."))
+            f.addRow(blue)
+            f.setRowVisible(blue, False)
+            self.blue_note = lambda on: f.setRowVisible(blue, on)
 
         g, f = section("hint", tr("Hint"), True)
         self.hint_mode = ui.Combo()
@@ -470,7 +495,7 @@ class KeyTab(QWidget):
         self.out_checks: dict[str, QCheckBox] = {}
         labels = {"alpha": tr("Alpha (matte)"),
                   "fg": tr("Foreground (FG), despilled") if MLX else tr("Foreground (FG), no despill"),
-                  "checker": tr("Checkerboard preview"), "cutout": tr("Cutout (premultiplied RGBA)")}
+                  "checker": tr("Checkerboard preview"), "cutout": tr("Cutout (RGBA, straight alpha)")}
         for key in jobs.ALL_OUTPUTS:
             cb = QCheckBox(labels[key])
             self.out_checks[key] = cb
@@ -495,9 +520,8 @@ class KeyTab(QWidget):
         self._clip_widgets += [self.job_out, b]
 
         g, f = section("frames", tr("Image sequences"), False)
-        self.fps = QDoubleSpinBox()
+        self.fps = ui.Number(2, 1)
         self.fps.setRange(1, 240)
-        self.fps.setDecimals(3)
         self.fps.setLocale(QLocale.c())  # a point, like every other number here
         f.addRow(lab(tr("Frame rate:")), self.fps)
         self.frame_linear = QCheckBox(tr("Frames are scene-linear (EXR)"))
@@ -511,18 +535,12 @@ class KeyTab(QWidget):
         f.addRow(self.frame_linear)
 
         g, f = section("raw", tr("Camera RAW (R3D, BRAW)"), False)
-        self.raw_scale = ui.Combo()
-        for text, scale in ((tr("Automatic (up to 4096 wide)"), 0), (tr("Full"), 1), ("1/2", 2), ("1/4", 4), ("1/8", 8)):
-            self.raw_scale.addItem(text, scale)
-        self.raw_scale.setToolTip(tr("For the clips you add from now on."))
-        f.addRow(lab(tr("Resolution:")), self.raw_scale)
-        self.raw_linear = ui.Combo()
-        self.raw_linear.addItem(tr("Rec.709 movie"), False)
-        self.raw_linear.addItem(tr("Scene-linear EXR frames"), True)
-        self.raw_linear.setToolTip(tr("For the clips you add from now on."))
-        f.addRow(lab(tr("Color:")), self.raw_linear)
-        for w in (self.raw_scale, self.raw_linear):
-            w.setEnabled(raw.reader(Path("x.r3d")) is not None)
+        g.setVisible(raw.reader(Path("x.r3d")) is not None and not self.host)
+        self.raw_btn = QPushButton(tr("Choose the part…"))
+        self.raw_btn.setToolTip(tr("Which frames of the camera RAW to use, and in which size and color. "
+                                   "The clip in the queue is replaced."))
+        self.raw_btn.clicked.connect(self._raw_again)
+        f.addRow(self.raw_btn)
 
         g, f = section("memory", tr("GPU memory"), False)
         self.mem_auto = QRadioButton(tr("Automatic (recommended)"))
@@ -723,7 +741,7 @@ class KeyTab(QWidget):
             self.send_btn.setToolTip(tr("Sends {name} the cutout that already exists, without keying again",
                                         name=self.host["name"]))
             self.send_btn.setEnabled(False)
-            self.send_btn.clicked.connect(self._send)
+            self.send_btn.clicked.connect(self._send_asked)
             acts.addWidget(self.send_btn, 1)
         else:
             acts.addWidget(self.start_btn, 1)
@@ -731,10 +749,13 @@ class KeyTab(QWidget):
         il.addWidget(box)
         body.addWidget(self.insp_pane)
 
-        for w in (self.despill, self.fps, self.nframes):
-            w.valueChanged.connect(lambda _: self._summaries())
-        for w in (self.whole, self.mem_auto, *self.out_checks.values()):
-            w.toggled.connect(lambda _: self._summaries())
+        for w in (self.despill, self.fps, self.nframes, self.hint_q, self.carry_q):
+            w.valueChanged.connect(self._settings_changed)
+        for w in (self.whole, self.mem_auto, self.carry, self.cutout_linear, self.frame_linear, self.mlx_fit,
+                  *self.out_checks.values()):
+            w.toggled.connect(self._settings_changed)
+        for w in (self.fmt, self.exr_dtype, self.screen, self.window, self.start_mode, self.mlx_window):
+            w.currentIndexChanged.connect(self._settings_changed)
         self._widths()
         self._select_job(-1)
 
@@ -753,14 +774,29 @@ class KeyTab(QWidget):
         if not self.preview.key(e):
             super().keyPressEvent(e)
 
+    def _settings_changed(self, *_):
+        self._summaries()
+        for r in range(len(self.jobs)):
+            self._say_item(r)
+        self.list.viewport().update()
+        self._actions()
+        if not self._running and self._test is None and not self.raw_runner.running:
+            self._idle_status()
+
+    def _outdated(self, j: Job) -> bool:
+        """Keyed with other settings than the ones on screen. shortcut: a clip keyed before the app kept
+        its settings counts as up to date."""
+        return j.status == "done" and bool(j.made) and j.made != jobs.recipe(j, self.run_settings())
+
     def _summaries(self):
         """What a closed section of the inspector holds."""
         j, s = self._sel(), self.sections
-        s["key"].set_summary(f"{tr('Despill')} {self.despill.value() / 100:.2f}")
+        s["key"].set_summary(f"{tr('Despill')} {self.despill.text()}")
         s["hint"].set_summary(tr(HINT_TEXT[j.hint_mode]) if j else "")
         outs = [ui.after_colon(tr(OUTPUT_VIEW[k])) for k, cb in self.out_checks.items() if cb.isChecked()]
         s["outputs"].set_summary(" · ".join(o[:1].upper() + o[1:] for o in outs))
         s["frames"].set_summary(f"{self.fps.value():g} fps")
+        s["raw"].set_summary(self._raw_summary(j))
         s["memory"].set_summary("" if MLX else tr("Automatic") if self.mem_auto.isChecked() else tr("Manual"))
         s["range"].set_summary(tr("Whole clip") if self.whole.isChecked()
                                else tr("{n} frames", n=self.nframes.value()))
@@ -775,6 +811,7 @@ class KeyTab(QWidget):
 
             def pictured(im):
                 m[1] = im
+                self._note_blue()
                 self.list.viewport().update()
 
             def known(inf: Info | None):
@@ -786,13 +823,24 @@ class KeyTab(QWidget):
             self.media.info(j.input, known)
         return m
 
+    def _note_blue(self):
+        """The despill's limit is only said for a clip with a blue screen."""
+        if not MLX:
+            j = self._sel()
+            self.blue_note(bool(j and blue_screen(self.clip_data(j)[1])))
+
     def clip_meta(self, j: Job, frames: int) -> str:
         kind = tr(KIND_TEXT["frames"]) if j.kind == "frames" and j.hint_mode == "none" else tr(HINT_TEXT[j.hint_mode])
         count = tr("1 frame") if frames == 1 else tr("{n} frames", n=frames) if frames else ""
+        span = j.raw_choice[1]
+        if span:
+            total = self._raw_spans().get(str(j.source), [0, 0, 0])[2]
+            count = tr("frames {a}–{b} of {total}", a=span[0], b=span[1], total=total) if total else \
+                tr("frames {a}–{b}", a=span[0], b=span[1])
         return " · ".join(x for x in (count, kind) if x)
 
     def clip_state(self, j: Job) -> tuple[str, str]:
-        icon, text = STATUS[j.status]
+        icon, text = STATUS["changed" if self._outdated(j) else j.status]
         text = tr(text)
         if j.status == "running" and self.progress.maximum() > 0:
             text += f" {100 * self.progress.value() // self.progress.maximum()}%"
@@ -809,6 +857,10 @@ class KeyTab(QWidget):
     def _idle_status(self):
         """What the delivery says while nothing runs."""
         n, done = len(self.jobs), sum(j.status == "done" for j in self.jobs)
+        old = sum(map(self._outdated, self.jobs))
+        if old:
+            self.status_line.set("warn", tr("Settings changed since the last key. Clips to key again: {n}.", n=old))
+            return
         self.status_line.set("", tr("Ready to key.") if self.host and n else tr("Add clips to start.") if not n
                              else tr("Ready. Clips keyed: {done} of {n}.", done=done, n=n) if done
                              else tr("Ready. Clips in the queue: {n}.", n=n))
@@ -819,6 +871,8 @@ class KeyTab(QWidget):
         for w in self._clip_widgets:
             w.setEnabled(on)
         self.carry_q.setEnabled(on and self.carry.isChecked())
+        self.raw_btn.setEnabled(on and self._sel().input != self._sel().source
+                                and raw.reader(self._sel().source) is not None)
 
     def _actions(self):
         """Which buttons of the delivery make sense now."""
@@ -834,7 +888,7 @@ class KeyTab(QWidget):
         self.start_btn.setEnabled(ready and not running and not testing and bool(self.jobs))
         self.stop_btn.setIcon(ui.icon("stop", C["t1"]) if self.stop_btn.isEnabled() else QIcon())
         if not self.host:
-            self.start_btn.setText(tr("Key again") if self.jobs and len(done) == len(self.jobs)
+            self.start_btn.setText(tr("Key again") if self.jobs and len(done) == len(self.jobs) and not any(map(self._outdated, done))
                                    else tr("Key all clips"))
         else:
             self.send_btn.setEnabled(not running and not testing and bool(self.jobs)
@@ -855,9 +909,9 @@ class KeyTab(QWidget):
 
     def _load_settings(self):
         g = self.s.get
-        self.hint_q.setValue(g("key/hint_q", 95))
+        self.hint_q.setValue(g("key/hint_q", 95.0))
         self.carry.setChecked(g("key/carry", True))
-        self.carry_q.setValue(g("key/carry_q", 95))
+        self.carry_q.setValue(g("key/carry_q", 95.0))
         self.carry_q.setEnabled(self.carry.isChecked())
         outs = g("key/outputs", None, list) or ["alpha", "fg"]
         for k, cb in self.out_checks.items():
@@ -867,12 +921,10 @@ class KeyTab(QWidget):
         self.mlx_window.setCurrentIndex(max(0, self.mlx_window.findData(g("key/mlx_window", 4))))
         self.mlx_fit.setChecked(g("key/mlx_fit", True))
         self.exr_dtype.setCurrentIndex(max(0, self.exr_dtype.findData(g("key/exr_dtype", "half"))))
-        self.despill.setValue(g("key/despill", 100 if MLX else 50))
+        self.despill.setValue(g("key/despill", 100.0 if MLX else 50.0))
         self.cutout_linear.setChecked(g("key/cutout_linear", False))
         self.fps.setValue(g("key/fps", 24.0))
         self.frame_linear.setChecked(g("key/frame_linear", False))
-        self.raw_scale.setCurrentIndex(max(0, self.raw_scale.findData(g("key/raw_scale", 0))))
-        self.raw_linear.setCurrentIndex(int(g("key/raw_linear", False)))
         auto = g("key/mem_auto", True)
         self.mem_auto.setChecked(auto)
         self.mem_manual.setChecked(not auto)
@@ -931,8 +983,6 @@ class KeyTab(QWidget):
         st("key/cutout_linear", self.cutout_linear.isChecked())
         st("key/fps", self.fps.value())
         st("key/frame_linear", self.frame_linear.isChecked())
-        st("key/raw_scale", self.raw_scale.currentData())
-        st("key/raw_linear", self.raw_linear.currentData())
         st("key/mem_auto", self.mem_auto.isChecked())
         st("key/window", self.window.currentIndex())
         st("key/low_vram", self.low_vram.isChecked())
@@ -952,10 +1002,13 @@ class KeyTab(QWidget):
         self.s.set("key/queue", json.dumps([
             {"kind": j.kind, "hint_mode": j.hint_mode, "status": j.status, "note": j.note,
              **{k: str(getattr(j, k)) for k in self._QUEUE if getattr(j, k)}} for j in self.jobs]))
+        # apart: an older version of the app doesn't open a queue with a field it doesn't know
+        self.s.set("key/queue_made", json.dumps({str(j.input): j.made for j in self.jobs if j.made}))
 
     def _load_queue(self):
         try:
             saved = json.loads(self.s.get("key/queue", "[]"))
+            made = json.loads(self.s.get("key/queue_made", "{}"))
         except ValueError:
             return
         for d in saved:
@@ -965,6 +1018,7 @@ class KeyTab(QWidget):
                                  path=j.input))
                 continue
             j.status = "queued" if j.status == "running" else j.status
+            j.made = made.get(str(j.input))
             self.jobs.append(j)
             self.list.addItem(QListWidgetItem())
             self._paint_item(self.list.count() - 1)
@@ -1038,17 +1092,28 @@ class KeyTab(QWidget):
     def add_paths(self, paths: list[Path]):
         known = {j.input for j in self.jobs} | {j.source for j in self.jobs} | {j.source for j in self._raw}
         clips, found = list(raw.clips(paths)), jobs.jobs_from_paths(paths)
-        raws = [raw.job(c, self.raw_scale.currentData(), self.raw_linear.currentData()) for c in clips if c not in known]
+        # A clip ck2-raw reads is asked about, also when it is in the queue: another part of it can join.
+        ask_about = [c for c in clips if raw.reader(c) and not self.host and c not in self._raw_ask]
+        raws = [raw.job(c) for c in clips if c not in ask_about and c not in known]
         new = [j for j in found if j.input not in known]
-        new += [j for j in raws if j.input.exists()]  # converted earlier
-        todo = [j for j in raws if not j.input.exists()]
-        if not new and not todo:
+        if not ask_about and not raws and not new:
             self.log.line(tr("Already in the queue.") if clips or found else
                           tr("Nothing usable found in what was added (videos: mp4/mov/mkv/avi/webm; "
                              "camera RAW: r3d/braw/arriraw/dng/mxf; image sequences: exr/png/jpg)."))
             return
-        self._raw += todo
-        if todo and not self.raw_runner.running:
+        self._raw_ask += ask_about
+        self._add_raws(raws, new)
+        self._raw_ask_next()
+
+    def _add_raws(self, raws: list[Job], new: list[Job] = ()):
+        """Into the queue: at once when it was converted earlier, else after the conversion."""
+        new = [*new, *(j for j in raws if j.input.exists())]
+        for j in raws:
+            part = raw.missing_part(j.source)
+            if part:
+                self.log.line("[warn] " + raw.missing_text(j.source, part))
+        self._raw += [j for j in raws if not j.input.exists()]
+        if self._raw and not self.raw_runner.running:
             self._raw_next()
         if new:
             self._add_jobs(new)
@@ -1056,20 +1121,113 @@ class KeyTab(QWidget):
     def _add_jobs(self, new: list[Job]):
         if self.host:
             new[0].out_dir = Path(self.host["out"])
-        self.jobs.extend(new)
+        row = self.list.count()
         for j in new:
-            item = QListWidgetItem()
-            self.list.addItem(item)
-            self._paint_item(self.list.count() - 1)
+            old, j.replaces = j.replaces, None
+            row = self.jobs.index(old) if old in self.jobs and not self._running else len(self.jobs)
+            if row < len(self.jobs):  # another part of the same RAW takes its place
+                self.jobs[row] = j
+            else:
+                self.jobs.append(j)
+                self.list.addItem(QListWidgetItem())
+            self._paint_item(row)
             self.log.line(f"+ {j.name} ({tr(KIND_TEXT[j.kind])}, {tr(HINT_TEXT[j.hint_mode])}"
                           f"{': ' + j.hint_path.name if j.hint_path else ''})")
         if self.runner.running:
             self.log.line(tr("Added to the queue. Press Key all clips again when this run ends."))
         else:
-            self.list.setCurrentRow(self.list.count() - len(new))
+            row = row if len(new) == 1 else self.list.count() - len(new)
+            if self.list.currentRow() == row:
+                self._select_job(row)
+            self.list.setCurrentRow(row)
         self.jobs_changed.emit()
 
     # ---------------------------------------------------------------- camera RAW
+
+    def _raw_spans(self) -> dict[str, list[int]]:
+        """{clip: [first, last, frames of the whole clip]}: the part chosen last."""
+        if self._spans is None:
+            try:
+                self._spans = json.loads(self.s.get("key/raw_spans", "{}"))
+            except ValueError:
+                self._spans = {}
+        return self._spans
+
+    def _raw_summary(self, j: Job | None) -> str:
+        if j is None or j.input == j.source or not raw.reader(j.source):
+            return ""
+        span = j.raw_choice[1]
+        return tr("frames {a}–{b}", a=span[0], b=span[1]) if span else tr("Whole clip")
+
+    def _raw_again(self):
+        """Another part, size or colour for a clip that is in the queue."""
+        j = self._sel()
+        if j and not self._raw_dlg and not self._raw_info:
+            self._raw_ask.insert(0, j.source)
+            self._raw_ask_next(j)
+
+    def _raw_ask_next(self, old: Job | None = None):
+        """Asks about the next camera RAW: what it is comes from ck2-raw, then the window opens."""
+        if self._raw_dlg or self._raw_info or not self._raw_ask:
+            return
+        clip = self._raw_ask[0]
+        self._raw_info = RawReader(clip, self)
+        if not self._running and not self.raw_runner.running:
+            self.status.setText(tr("Reading {name}…", name=clip.name))
+        self._raw_info.info(lambda info, error: self._raw_asked(info, error, old))
+
+    def _raw_asked(self, info: dict | None, error: str, old: Job | None):
+        reader, self._raw_info = self._raw_info, None
+        clip = self._raw_ask.pop(0)
+        if not self._running and not self.raw_runner.running:
+            self._idle_status()
+        if info is None:
+            reader.deleteLater()
+            if raw.resolve_may_read(error):  # as before: ck2-raw says so again, and Resolve gets the whole clip
+                if clip not in {j.source for j in [*self.jobs, *self._raw]}:
+                    self._add_raws([raw.job(clip)])
+            else:
+                QMessageBox.warning(self, tr("Can't read {name}", name=clip.name), raw.explain(error))
+            self._raw_ask_next()
+            return
+        g, last = self.s.get, self._raw_spans().get(str(clip))
+        scale, linear, span = g("key/raw_scale", 0), g("key/raw_linear", False), tuple(last[:2]) if last else None
+        if old:
+            scale, span, linear = old.raw_choice
+        self._raw_dlg = RawDialog(reader, info, scale, linear, span, 0 if old else len(self._raw_ask), self)
+        self._raw_dlg.finished.connect(lambda ok: self._raw_chosen(bool(ok), clip, info, old))
+        self._raw_dlg.open()
+
+    def _raw_chosen(self, ok: bool, clip: Path, info: dict, old: Job | None):
+        dlg, self._raw_dlg = self._raw_dlg, None
+        scale, linear, span = dlg.choice
+        rest, self._raw_ask = (self._raw_ask, []) if dlg.rest.isChecked() or not ok else ([], self._raw_ask)
+        dlg.deleteLater()
+        if ok:
+            self.s.set("key/raw_scale", scale)
+            self.s.set("key/raw_linear", linear)
+            spans = self._raw_spans()
+            spans.pop(str(clip), None)
+            spans[str(clip)] = [*(span or (0, info["frames"] - 1)), info["frames"]]
+            for k in list(spans)[:-200]:
+                del spans[k]
+            self.s.set("key/raw_spans", json.dumps(spans))
+            new = [raw.job(clip, scale, linear, span), *(raw.job(c, scale, linear) for c in rest)]
+            if span and span[0] and clip.is_file():
+                jobs.find_hints(probe := Job(source=clip, input=clip, kind="video"), clip)
+                if probe.hint_path:
+                    self.log.line("[warn] " + tr("{hint} isn't used: it starts at the clip's first frame, and this part "
+                                                 "starts at frame {n}.", hint=probe.hint_path.name, n=span[0]))
+            there = {j.original_input or j.input for j in [*self.jobs, *self._raw]}
+            new = [j for j in new if j.input not in there]
+            if not new:
+                self.log.line(tr("Already in the queue."))
+            elif old:
+                new[0].out_dir, new[0].replaces = old.out_dir, old
+            self._add_raws(new)
+        elif rest:
+            self.log.line(tr("Not added: {names}", names=", ".join(c.name for c in [clip, *rest])))
+        self._raw_ask_next()
 
     def _raw_next(self, resolve: bool = False):
         self._actions()
@@ -1110,7 +1268,15 @@ class KeyTab(QWidget):
                 self.fps.setValue(raw.fps(j.source))
             self._add_jobs([j])
         elif raw.resolve_may_read(self._raw_error):  # a camera newer than ck2-raw's SDK
-            j.kind, j.input = "video", j.input.with_name(f"{j.name}.mov")
+            if j.raw_choice[1]:
+                self.log.line("[warn] " + tr("DaVinci Resolve converts the whole clip, not only the chosen part."))
+            whole = raw.job(j.source)
+            j.kind, j.input = "video", whole.input
+            j.hint_mode, j.hint_path = whole.hint_mode, whole.hint_path
+            if j.input.exists():
+                self._raw.insert(0, j)
+                self._raw_done(True)
+                return
             self._raw.insert(0, j)
             self._raw_next(resolve=True)
             return
@@ -1127,6 +1293,13 @@ class KeyTab(QWidget):
 
     # ---------------------------------------------------------------- back to the plugin
 
+    def _send_asked(self):
+        if not self._outdated(self.jobs[0]) or ask(
+                self, tr("Send the earlier result?"),
+                tr("The settings changed after this clip was keyed. The result still has the earlier ones."),
+                tr("Send it anyway"), tr("Cancel")):
+            self._send()
+
     def _send(self):
         j = self.jobs[0]
         made = {k: str(p) for k, p in jobs.expected_outputs(j, self.run_settings()).items() if p.exists()}
@@ -1134,13 +1307,16 @@ class KeyTab(QWidget):
         self.sent.emit()
 
     def _paint_item(self, row: int):
+        self._say_item(row)
+        self._actions()
+
+    def _say_item(self, row: int):
         j = self.jobs[row]
         item = self.list.item(row)
         extra = f" — {tr(j.note)}" if j.note else ""  # notes are stored as N_ keys
         # ClipRow paints the row; this is what a screen reader says
         item.setText(f"{j.name}, {self.clip_meta(j, self.clip_data(j)[0])}, {self.clip_state(j)[1]}{extra}")
         item.setToolTip(f"{j.input}{extra}")
-        self._actions()
 
     def job_updated(self, j: Job):
         """Called when another tab (Roto) changed a job's hint or input."""
@@ -1217,6 +1393,7 @@ class KeyTab(QWidget):
             self._refresh_job_out()
             self._update_preview(j)
         self._loading_job = False
+        self._note_blue()
         self._summaries()
         self._actions()
         self.list.viewport().update()
@@ -1299,7 +1476,7 @@ class KeyTab(QWidget):
         src = [Src(N_("Input"), j.input, j.kind == "frames" and s.frame_linear)]
         if j.hint_mode != "none" and j.hint_path:
             src.append(Src(N_("Hint"), j.hint_path))
-        src += self._outputs(jobs.job_out_dir(j, s), OUTPUT_VIEW)
+        src += self._outputs(jobs.job_out_dir(j, s), j.input, OUTPUT_VIEW)
         if j is self._test_job:
             src += self._test_srcs
         self.preview.set_sources(src, prefer)
@@ -1312,9 +1489,9 @@ class KeyTab(QWidget):
             self.preview.goto(n - 1)
 
     @staticmethod
-    def _outputs(folder: Path, names: dict, at: int | None = None) -> list[Src]:
-        found = jobs.find_existing_outputs(folder)
-        # EXR outputs are scene-linear; the cutout's colour is multiplied by its alpha
+    def _outputs(folder: Path, clip: Path, names: dict, at: int | None = None) -> list[Src]:
+        found = jobs.find_existing_outputs(folder, jobs.raw_clip_name(clip))
+        # EXR outputs are scene-linear
         return [Src(names[k], found[k], found[k].is_dir() and k != "alpha", k == "cutout", at)
                 for k in jobs.ALL_OUTPUTS if k in found]
 
@@ -1371,7 +1548,7 @@ class KeyTab(QWidget):
                                    "Choose a hint file for each, or set Hint to 'No hint':")
                                 + "\n" + "\n".join(bad))
             return
-        todo = [j for j in self.jobs if j.status != "done"]
+        todo = [j for j in self.jobs if j.status != "done" or self._outdated(j)]
         if not todo:
             if not self.jobs:
                 QMessageBox.information(self, tr("Nothing to do"),
@@ -1524,7 +1701,7 @@ class KeyTab(QWidget):
         if j is None:
             return
         if ok:
-            j.status = "done"
+            j.status, j.made = "done", jobs.recipe(j, self._cur_settings)
         elif self._stop_all:
             j.status = "cancelled"
         else:
@@ -1684,7 +1861,7 @@ class KeyTab(QWidget):
         n, j = t["frame"] + 1, t["job"]
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
-        srcs = self._outputs(t["tj"].out_dir, TEST_VIEW, t["frame"]) if ok else []
+        srcs = self._outputs(t["tj"].out_dir, t["tj"].input, TEST_VIEW, t["frame"]) if ok else []
         if srcs:
             msg = tr("Test of frame {n} ready in {s} s. The clip's outputs were not changed.", n=n,
                      s=round(time.monotonic() - t["t0"]))
@@ -1709,6 +1886,11 @@ class KeyTab(QWidget):
         if self.test_runner.running:
             self.test_runner.stop()
             self.test_runner.wait(5000)
+        self._raw_ask = []
+        if self._raw_info:
+            self._raw_info.stop()
+        if self._raw_dlg:
+            self._raw_dlg.reject()
         self.preview.cleanup()
         shutil.rmtree(self._test_dir, ignore_errors=True)
 

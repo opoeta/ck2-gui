@@ -31,7 +31,7 @@ class Src:
     label: str             # N_ text of the "Show" list
     path: Path
     linear: bool = False   # scene-linear EXR: shown through the sRGB curve
-    premult: bool = False  # colour already multiplied by alpha (the cutout)
+    cutout: bool = False   # RGBA with straight alpha, from every engine; a comparison shows it first
     at: int | None = None  # a test result: it is this one frame of the clip
 
 
@@ -219,15 +219,10 @@ def _checker() -> QBrush:
     return QBrush(pm)
 
 
-def _for_screen(img: QImage, premult: bool) -> QImage:
-    """Ready to paint fast. The cutout's colour is already multiplied by its alpha."""
-    if not img.hasAlphaChannel():
-        return img.convertToFormat(QImage.Format.Format_RGB32)
-    if premult:
-        img = img.convertToFormat(QImage.Format.Format_RGBA8888)
-        img = QImage(img.constBits(), img.width(), img.height(), img.bytesPerLine(),
-                     QImage.Format.Format_RGBA8888_Premultiplied).copy()
-    return img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+def _for_screen(img: QImage) -> QImage:
+    """Ready to paint fast."""
+    return img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied if img.hasAlphaChannel()
+                               else QImage.Format.Format_RGB32)
 
 
 class _WipeHandle(QWidget):
@@ -783,7 +778,7 @@ class PreviewPane(QWidget):
         self.modes.set(mode)
         if mode != "single" and self.combo.currentIndex() == 0 and len(self._sources) > 1:
             self.combo.blockSignals(True)  # comparing the clip with itself shows nothing
-            self.combo.setCurrentIndex(next((i for i, s in enumerate(self._sources) if s.premult),
+            self.combo.setCurrentIndex(next((i for i, s in enumerate(self._sources) if s.cutout),
                                             len(self._sources) - 1))
             self.combo.blockSignals(False)
             self._picked()
@@ -906,7 +901,7 @@ class PreviewPane(QWidget):
             self.msg[slot] = (tr("ffmpeg is missing. Open Settings and run step 1, Helper tools.") if code == -1
                               else tr("This frame could not be read.") + ("\n" + err[-200:] if err else ""))
         else:
-            self.img[slot] = _for_screen(img, s.premult)
+            self.img[slot] = _for_screen(img)
         self._say()
         self.canvas.update()
         if self._again[slot]:
@@ -943,7 +938,7 @@ class PreviewPane(QWidget):
                 if src is None:
                     continue
             p = QProcess(self)
-            p.readyReadStandardOutput.connect(lambda slot=slot, p=p, w=w, h=h, s=s: self._played(slot, p, w, h, s))
+            p.readyReadStandardOutput.connect(lambda slot=slot, p=p, w=w, h=h: self._played(slot, p, w, h))
             p.finished.connect(lambda *_a, slot=slot, p=p: self._play_ended(slot, p))
             self._play[slot] = p
             p.start("ffmpeg", ["-v", "error", "-re", *src, "-an", "-vf",
@@ -964,13 +959,12 @@ class PreviewPane(QWidget):
             self._lists.append(f)
         return f
 
-    def _played(self, slot: int, p: QProcess, w: int, h: int, s: Src):
+    def _played(self, slot: int, p: QProcess, w: int, h: int):
         if self._play.get(slot) is not p:
             return
         n = w * h * 4
-        fmt = QImage.Format.Format_RGBA8888_Premultiplied if s.premult else QImage.Format.Format_RGBA8888
         while p.bytesAvailable() >= n:
-            self.img[slot] = QImage(p.read(n).data(), w, h, w * 4, fmt).copy()
+            self.img[slot] = QImage(p.read(n).data(), w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
             if slot == self._lead:
                 if self._first:
                     self._first = False  # the frame the playhead is already on

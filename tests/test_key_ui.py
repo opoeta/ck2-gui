@@ -6,13 +6,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
-from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QMouseEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import ck2.settings as S  # noqa: E402
@@ -54,6 +55,93 @@ def test_slider():
     px = ui.Slider(-30, 30, 4, 0, suffix=" px")
     px.setValue(99)
     assert px.value() == 30 and px.field.text() == "30 px" and px.reset.isEnabled() and px.default == 0
+
+    # The gestures every slider has: keys, wheel, drag, double click, and what can be typed.
+    from PySide6.QtCore import QLocale
+    from PySide6.QtTest import QTest
+    mod, key = Qt.KeyboardModifier, Qt.Key
+    s.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    s.resize(300, 30)
+    s.show()
+    s.activateWindow()
+    s.bar.setFocus()
+    s.setValue(50)
+    for k, m, want in ((key.Key_Right, mod.NoModifier, 51), (key.Key_Right, mod.ShiftModifier, 61),
+                       (key.Key_Left, mod.ControlModifier, 60.9), (key.Key_PageDown, mod.NoModifier, 50.9),
+                       (key.Key_End, mod.NoModifier, 100), (key.Key_Delete, mod.NoModifier, 95)):
+        QTest.keyClick(s.bar, k, m)
+        assert s.value() == want, (k, m, s.value(), want)
+    for typed, want in (("0,35", 35), ("0.355", 35.5), ("0.5", 50)):
+        for loc in ("pt_BR", "en_US"):
+            s.field.setLocale(QLocale(loc))
+            s.setValue(10)
+            s.field.setFocus()
+            s.field.selectAll()
+            QTest.keyClicks(s.field, typed)
+            QTest.keyClick(s.field, key.Key_Return)
+            assert s.value() == want, (typed, loc, s.value())
+    assert s.text() == "0.50"
+    QTest.keyClick(s.field, key.Key_Up, mod.ControlModifier)
+    assert s.value() == 50.1 and s.text() == "0.501"
+    s.field.selectAll()
+    QTest.keyClicks(s.field, "0.7")
+    QTest.keyClick(s.field, key.Key_Escape)
+    QTest.keyClick(s.field, key.Key_Return)
+    assert s.value() == 50.1
+    left, mid = Qt.MouseButton.LeftButton, s.bar.rect().center()
+    s.setValue(10)
+    QTest.mouseClick(s.bar, left, pos=mid)
+    assert 45 < s.value() < 55 and s.value() % 1 == 0, s.value()
+    at = s.value()
+    QTest.mousePress(s.bar, left, mod.ControlModifier, mid)
+    moved = QMouseEvent(QEvent.Type.MouseMove, QPointF(mid.x() + 20, mid.y()), s.bar.mapToGlobal(QPointF(mid.x() + 20, mid.y())),
+                        Qt.MouseButton.NoButton, left, mod.ControlModifier)
+    QApplication.sendEvent(s.bar, moved)
+    assert 0 < s.value() - at < 3, (at, s.value())  # 20 px would be about 15 steps
+    QTest.mouseRelease(s.bar, left, mod.NoModifier, mid)
+    QTest.mouseDClick(s.bar, left, pos=mid)
+    assert s.value() == 95
+    s.close()
+
+
+def turn(w, by=-120):
+    """One notch of the wheel over the widget."""
+    from PySide6.QtTest import QTest
+    QTest.wheelEvent(w.window().windowHandle(), QPointF(w.mapTo(w.window(), w.rect().center())), QPoint(0, by))
+    QApplication.processEvents()
+
+
+def test_wheel():
+    """Over a control without the focus the wheel scrolls the pane; with the focus it changes the control."""
+    from PySide6.QtWidgets import QScrollArea, QSpinBox, QVBoxLayout, QWidget
+    ui.apply_theme(QApplication.instance())
+    page, area = QWidget(), QScrollArea()
+    sl, combo, spin = ui.Slider(0, 100, 50, scale=100), ui.Combo(), QSpinBox()
+    combo.addItems(["a", "b", "c"])
+    combo.setCurrentIndex(1)
+    spin.setValue(5)
+    lay = QVBoxLayout(page)
+    for w in (sl, combo, spin):
+        lay.addWidget(w)
+    lay.addStretch()
+    page.setFixedHeight(2000)
+    area.setWidget(page)
+    area.resize(300, 300)
+    area.show()
+    area.activateWindow()
+    area.setFocus()
+    now = lambda: (sl.value(), combo.currentIndex(), spin.value())  # noqa: E731
+    for w in (sl.bar, sl.field, combo, spin, spin.lineEdit()):
+        area.verticalScrollBar().setValue(0)
+        turn(w)
+        assert now() == (50, 1, 5) and area.verticalScrollBar().value() > 0, (w, now())
+        assert not w.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~Qt.FocusPolicy.StrongFocus
+    for w in (sl.bar, combo, spin):
+        area.verticalScrollBar().setValue(0)
+        w.setFocus()
+        turn(w)
+    assert now() == (49, 2, 4), now()
+    area.close()
 
 
 def test_wrap():
@@ -171,6 +259,276 @@ def test_host(td, K, s):
     assert s.get("key/queue", "") == "kept"
 
 
+def test_outdated(td, K, s):
+    """Another despill after the key: the row, the status and the button say so, also after a restart."""
+    k = K.KeyTab(s)
+    k.despill.setValue(50)
+    k.add_paths([frames(td / "old")])
+    j = k.jobs[-1]
+    k._cur, k._cur_settings, k._run_list = j, k.run_settings(), []
+    j.status = "running"
+    k._on_job_finished(True)
+    row = k.jobs.index(j)
+    assert k.clip_state(j) == ("ok", "Keyed") and k.start_btn.text() == "Key again", (k.clip_state(j), k.start_btn.text())
+    k.despill.setValue(50.5)
+    assert k.clip_state(j) == ("warn", "Settings changed") and k.start_btn.text() == "Key all clips"
+    assert "Settings changed" in k.list.item(row).text() and "Settings changed" in k.status.text()
+    k.low_vram.toggle()  # doesn't change the picture
+    k.despill.setValue(50)
+    assert k.clip_state(j)[0] == "ok" and "0.500" in " ".join(jobs.build_args(j, k.run_settings(), td))
+    k.despill.setValue(80)
+    k._save_queue()
+    k.save_settings()
+    k.shutdown()
+    k = K.KeyTab(s)
+    assert k.clip_state(k.jobs[row])[0] == "warn"
+    k.list.clear()
+    k.jobs.clear()
+    k.jobs_changed.emit()
+    k.despill.setValue(50)
+    k.save_settings()
+    k.shutdown()
+
+
+def test_blue(td, K, s):
+    """The note on blue screens is there for a clip with one, not for a green one or an empty queue."""
+    ims = []
+    for col in ("#2040c0", "#30b040", "#808080"):
+        ims.append(QImage(40, 22, QImage.Format.Format_RGB32))
+        ims[-1].fill(QColor(col))
+    assert [K.blue_screen(im) for im in (*ims, None)] == [True, False, False, False]
+    k = K.KeyTab(s)
+    notes, k.blue_note = [], lambda on: notes.append(on)
+    k.add_paths([frames(td / "blue"), frames(td / "green")])
+    for j, im in zip(k.jobs[-2:], ims):
+        k.clip_data(j)[1] = im
+    for back, blue in ((1, False), (2, True)):
+        k.list.setCurrentRow(len(k.jobs) - back)
+        assert K.MLX or notes[-1] is blue, notes
+    k.jobs.clear()
+    k.list.clear()
+    k.jobs_changed.emit()
+    k.shutdown()
+
+
+def test_outputs(td, K):
+    """The cutout has straight alpha, and each part of a RAW finds only its own outputs."""
+    from ck2.preview import _for_screen
+    im = QImage(1, 1, QImage.Format.Format_RGBA8888)
+    im.setPixelColor(0, 0, QColor(200, 100, 50, 128))
+    c = _for_screen(im).pixel(0, 0)  # premultiplied: what is painted over the background
+    assert abs((c >> 16 & 255) - 100) <= 1 and abs((c & 255) - 25) <= 1, hex(c)
+    out = td / "outs"
+    out.mkdir()
+    for i, n in enumerate(("A_alpha.mp4", "A_f5-9_alpha.mp4", "A_checker_comp_despill050.mp4",
+                           "A_checker_comp_despill080.mp4", "A_cutout.mov")):
+        (out / n).touch()
+        os.utime(out / n, (1000 + i, 1000 + i))
+    made = {x.label: x.path.name for x in K.KeyTab._outputs(out, Path("A.mov"), K.OUTPUT_VIEW)}
+    assert made == {"Output: Alpha": "A_alpha.mp4", "Output: Checkerboard": "A_checker_comp_despill080.mp4",
+                    "Output: Cutout": "A_cutout.mov"}, made
+    part = K.KeyTab._outputs(out, Path("A_f5-9.mov"), K.OUTPUT_VIEW)
+    assert [x.path.name for x in part] == ["A_f5-9_alpha.mp4"], part
+
+
+FAKE_RAW = r'''
+import json, struct, sys, zlib
+from pathlib import Path
+a = sys.argv[1:]
+with open(Path(__file__).with_name("calls.txt"), "a") as f:
+    f.write(json.dumps(a) + "\n")
+if a[0] == "info":
+    if Path(a[1]).name.startswith("new"):
+        sys.exit("[error] The RED SDK can't open it")
+    print(json.dumps(dict(format="R3D", width=3840, height=2160, frames=3494, fps="24000/1001", timecode="23:13:01:00",
+                          camera="V-RAPTOR", sizes=[dict(scale=s, width=3840 // s, height=2160 // s) for s in (1, 2, 4, 8)])))
+elif a[0] == "frame":
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    Path(a[3]).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 9, 8, 0, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(bytes(17 * 9))) + chunk(b"IEND", b""))
+else:
+    Path(a[2]).write_bytes(b"movie")
+    print("raw 5/5")
+'''
+
+
+def wait(until, what, seconds=20):
+    end = time.monotonic() + seconds
+    while not until():
+        assert time.monotonic() < end, what
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def test_raw(td, K, s):
+    """The part, size and colour of a camera RAW: names, timecode, the window, the queue."""
+    from PySide6.QtTest import QTest
+    info = dict(frames=3494, fps="24000/1001", timecode="23:13:01:00", sizes=[dict(scale=1, width=8192), dict(scale=2, width=4096)])
+    assert raw.auto_scale(info) == 2
+    assert raw.timecode(info, 952) == "23:13:40:16" and raw.timecode(info, 2222) == "23:14:33:14"
+    assert [raw.frame_at(info, t) for t in ("23:13:40:16", "23134016", "23.14.33.14", "1", "no", "23:59:00:00")] == \
+        [952, 952, 2222, 0, None, 3493]
+    late = dict(info, timecode="23:59:59:00")
+    assert raw.timecode(late, 24) == "00:00:00:00" and raw.frame_at(late, "00:00:00:05") == 29
+    drop = dict(info, fps="30000/1001", timecode="00:00:59;28", frames=40000)
+    assert raw.timecode(drop, 2) == "00:01:00;02" and raw.timecode(dict(drop, timecode="00:00:00;00"), 17982) == "00:10:00;00"
+    assert all(raw.frame_at(drop, raw.timecode(drop, n)) == n for n in range(0, 40000, 7))
+
+    d = td / "card"
+    d.mkdir()
+    (d / "fake.py").write_text(FAKE_RAW, encoding="utf-8")
+    exe = d / ("ck2-raw.cmd" if os.name == "nt" else "ck2-raw")
+    exe.write_text(f'@"{sys.executable}" "%~dp0fake.py" %*\n' if os.name == "nt" else
+                   f'#!/bin/sh\nexec "{sys.executable}" "{d / "fake.py"}" "$@"\n')
+    exe.chmod(0o755)
+    clips = [d / f"{n}_001.R3D" for n in ("A", "B", "C")]
+    for c in clips:
+        c.write_bytes(b"x" * 20)
+    (d / "A_001FrameHint.png").touch()
+    old_exe, os.environ["CK2_RAW"], full, raw.FULL_PART = os.environ.get("CK2_RAW"), str(exe), raw.FULL_PART, 15
+    calls = lambda verb: [c for c in map(json.loads, (d / "calls.txt").read_text().splitlines()) if c[0] == verb]  # noqa: E731
+    k = K.KeyTab(s)
+    try:
+        # names: another choice, another file; without a part the names of before
+        name = lambda *a: raw.job(clips[0], *a).input.name  # noqa: E731
+        assert [name(), name(2), name(2, True), name(0, False, (5, 9)), name(4, True, (5, 9))] == \
+            ["A_001.mov", "A_001_1-2.mov", "A_001_1-2_linear", "A_001_f5-9.mov", "A_001_1-4_f5-9_linear"]
+        j = raw.job(clips[0], 4, True, (5, 9))
+        assert j.raw_choice == (4, (5, 9), True) and j.work_name == "A_001_f5-9" and j.hint_mode == "none"
+        assert raw.job(clips[0], 0, False, (0, 9)).hint_mode == raw.job(clips[0]).hint_mode == "first"
+        argv = raw.command(j, td / "stop")
+        assert argv[argv.index("--start"):] == ["--start", "5", "--count", "5"] and "linear" in argv and "4" in argv
+        assert "--start" not in raw.command(raw.job(clips[0]), td / "stop")
+        # a full last part and nothing after it
+        assert raw.missing_part(clips[0]) == "A_002.R3D"
+        (d / "A_002.R3D").write_bytes(b"x")
+        assert raw.missing_part(clips[0]) == "" and raw.missing_part(d / "x.braw") == ""
+
+        k.add_paths(clips)
+        wait(lambda: k._raw_dlg, "no window")
+        w = k._raw_dlg
+        assert w.reader.clip == clips[0] and w.span is None and w.whole.isChecked() and not w.rest.isHidden()
+        assert w.reader.scale == 8
+        w.nums[0].setValue(952)
+        w.tcs[1].setText("23:14:33:14")
+        w.tcs[1].editingFinished.emit()
+        assert w.span == (952, 2222) and "1271 of 3494" in w.sum.text() and "53.0 s" in w.sum.text() and not w.whole.isChecked()
+        w.nums[1].setValue(900)  # the end before the start: the start goes along
+        assert w.span == (900, 900)
+        for i, side in enumerate((-1, 1)):  # one frame: each handle can be taken, and taking it moves nothing
+            at = QPoint(round(w.strip._x(900 + i) + 5 * side), 20)
+            QTest.mousePress(w.strip, Qt.MouseButton.LeftButton, pos=at)
+            QTest.mouseMove(w.strip, at)
+            assert w.span == (900, 900), w.span
+            QTest.mouseMove(w.strip, at + QPoint(50 * side, 0))
+            QTest.mouseRelease(w.strip, Qt.MouseButton.LeftButton, pos=at)
+            assert w.span[1 - i] == 900 and w.span[i] != 900, w.span
+            w._set(900, 900)
+        w.whole.click()
+        assert w.span is None and w.go.text() == "Convert the whole clip"
+        w.whole.click()
+        assert w.span == (900, 900)
+        w._set(952, 2222)
+        w._read()
+        wait(lambda: {952, 2222, *w.strip.cells()} <= set(w.reader.images), "no pictures")
+        assert not w.reader.images[952].isNull() and all("--cpu" in c for c in calls("frame"))
+        w.size_combo.setCurrentIndex(w.size_combo.findData(2))
+        w.rest.setChecked(True)
+        w.accept()
+        wait(lambda: len(k.jobs) == 3, "not converted")
+        assert [x.input.name for x in k.jobs] == ["A_001_1-2_f952-2222.mov", "B_001_1-2.mov", "C_001_1-2.mov"]
+        assert calls("convert")[0][-4:] == ["--start", "952", "--count", "1271"] and len(calls("convert")) == 3
+        assert k.clip_meta(k.jobs[0], 1271).startswith("frames 952–2222 of 3494")
+        assert "A_001FrameHint.png isn't used" in k.log.toPlainText() and "B_002.R3D" in k.log.toPlainText()
+
+        # another part of the clip in the queue takes its place; the choice of before is offered
+        k.list.setCurrentRow(0)
+        k.raw_btn.click()
+        wait(lambda: k._raw_dlg, "no window")
+        w = k._raw_dlg
+        assert w.choice == (2, False, (952, 2222)) and w.rest.isHidden() and w.go.text() == "Add to the queue"
+        w.size_combo.setCurrentIndex(0)  # the size ck2-raw takes by itself: the name without a size
+        w._set(10, 19)
+        w.accept()
+        wait(lambda: k.jobs[0].input.name == "A_001_f10-19.mov", "not replaced")
+        assert len(k.jobs) == 3 and k.list.count() == 3
+        # what was converted before is used again
+        k._remove_selected()
+        k.add_paths([clips[0]])
+        wait(lambda: k._raw_dlg, "no window")
+        assert k._raw_dlg.span == (10, 19)
+        k._raw_dlg.accept()
+        assert k.jobs[-1].input.name == "A_001_f10-19.mov" and len(calls("convert")) == 4
+        # cancelled: nothing joins, and nothing keeps running
+        k.add_paths([clips[0]])
+        wait(lambda: k._raw_dlg, "no window")
+        r = k._raw_dlg.reader
+        k._raw_dlg.reject()
+        assert len(k.jobs) == 3 and not r._procs and k._raw_dlg is None and not k._raw_ask
+        # a camera the SDK doesn't know: no window, Resolve gets the clip as before
+        ran = []
+        k.raw_runner.run = ran.append
+        new = d / "new_001.R3D"
+        new.write_bytes(b"x")
+        k.add_paths([new])
+        wait(lambda: ran, "not converted")
+        assert k._raw_dlg is None and ran[0][0].argv[1] == "convert" and "--start" not in ran[0][0].argv
+    finally:
+        k.jobs.clear()
+        k.list.clear()
+        k.jobs_changed.emit()
+        k.shutdown()
+    h = K.KeyTab(s, host=dict(name="Nuke", out=str(td / "h"), frames=-1, outputs=["cutout"], format="exr", fps=24.0,
+                              linear=False))
+    ran = []
+    h.raw_runner.run = ran.append
+    h.add_paths([clips[1]])  # opened by a plugin: no window, the whole clip
+    assert not h._raw_ask and "--start" not in ran[0][0].argv and h._raw[0].input.name == "B_001.mov"
+    h.shutdown()
+    raw.FULL_PART = full
+    if old_exe is None:
+        del os.environ["CK2_RAW"]
+    else:
+        os.environ["CK2_RAW"] = old_exe
+
+
+def test_visit(td, K, s):
+    """A look at Hint, Roto or Remove starts no model and makes no folder; a click in the viewer does."""
+    from PySide6.QtTest import QTest
+    from ck2 import roto_tab
+    from ck2.remove_tab import RemoveTab
+    (td / "visit").mkdir()
+    clip = frames(td / "visit" / "clip")
+    k = K.KeyTab(s)
+    k.add_paths([clip])
+    j = k.jobs[-1]
+    for t, name in ((roto_tab.RotoTab(s, k), "clip_roto"), (roto_tab.RotoTab(s, k, matte=True), "clip_rotomatte"),
+                    (RemoveTab(s, k), "clip_remove")):
+        asked = []
+        t.available, t.load_clip = lambda: None, lambda force=False: asked.append(force)
+        t.refresh_clips()
+        assert t.clip_info.isHidden()  # "Add clips in the Key screen…" is for an empty queue
+        t.show()
+        for _ in range(5):
+            QApplication.processEvents()
+        assert not asked and [f.name for f in clip.parent.iterdir()] == ["clip"] and not t.worker.running()
+        assert "Click here to load clip" in t.view.msg_item.toPlainText() and t.load_btn.text() == "Load clip"
+        QTest.mouseClick(t.view.viewport(), Qt.MouseButton.LeftButton)
+        assert asked == [False] and t.asked is j
+        t._auto_load()  # asked for once: after a stop it opens again by itself
+        assert len(asked) == 2
+        assert t._roto_dir(j) == clip.parent / "out_clip" / name
+        old = clip.parent / name  # a project of an earlier version stays where it is
+        old.mkdir()
+        assert t._roto_dir(j) == old
+        old.rmdir()
+        t.release()
+        assert t.asked is None
+        t.close()
+    roto_tab.RotoTab._tabs.clear()
+    k.shutdown()
+
+
 with tempfile.TemporaryDirectory() as td:
     td = Path(td).resolve()
     ini = QSettings.Format.IniFormat
@@ -187,8 +545,14 @@ with tempfile.TemporaryDirectory() as td:
     s.temp_dir = td / "tmp"
     test_pure(td)
     test_slider()
+    test_wheel()
     test_wrap()
     test_frame(td, K, s)
     test_host(td, K, s)
+    test_outdated(td, K, s)
+    test_blue(td, K, s)
+    test_outputs(td, K)
+    test_raw(td, K, s)
+    test_visit(td, K, s)
     del s  # QSettings writes its file when it goes: before the folder does
 print("ok")
