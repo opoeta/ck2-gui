@@ -249,6 +249,17 @@ class MainWindow(QMainWindow):
         cl.addWidget(rail)
         cl.addWidget(ui.line(vertical=True))
         cl.addLayout(page, 1)
+        inner = QHBoxLayout()  # one list of clips for the screens that work on one
+        inner.setSpacing(0)
+        inner.addWidget(self.key.queue_pane)
+        inner.addWidget(self.key.queue_line)
+        page.removeWidget(self.tabs)
+        inner.addWidget(self.tabs, 1)
+        page.insertLayout(0, inner, 1)
+        self.key.list.currentRowChanged.connect(lambda _: self._follow_list())
+        self.key.jobs_changed.connect(self._follow_list)
+        self.key.list.itemClicked.connect(lambda _: self._follow_list(True))
+        self.key.list.itemActivated.connect(lambda _: self._follow_list(True))
         self.setCentralWidget(central)
         QShortcut(QKeySequence("Ctrl+O"), self).activated.connect(lambda: self._to_key(self.key._add_files))
         QShortcut(QKeySequence("Ctrl+Shift+O"), self).activated.connect(lambda: self._to_key(self.key._add_folder))
@@ -299,6 +310,8 @@ class MainWindow(QMainWindow):
 
     def _hint_for(self, job):
         """From the inspector's link: the Mask screen with that clip, and the hint ticked."""
+        if job in self.key.jobs:
+            self.key.list.setCurrentRow(self.key.jobs.index(job))
         self.tabs.setCurrentWidget(self.mask)
         i = self.mask.clip_combo.findData(self.key.jobs.index(job)) if job in self.key.jobs else -1
         if i >= 0:
@@ -325,7 +338,28 @@ class MainWindow(QMainWindow):
         return next((t.name for t in (self.mask, self.remove) if t.working()),
                     "Train" if self.train.busy else "")
 
+    def _follow_list(self, asked: bool = False):
+        """Mask and Remove work on the clip selected in the list. asked: with a click, which also opens it; a selection
+        that changes by itself (a clip was added) doesn't take away the one that is open."""
+        row = self.key.list.currentRow()
+        for t in (self.mask, self.remove):
+            here = t is self.tabs.currentWidget()
+            if row < 0 or t.working() or here and t.nframes and not asked:
+                continue
+            t.clip_combo.setCurrentIndex(t.clip_combo.findData(row))
+            if here and asked and not t.available():
+                t.open_clip()
+            elif here and not t.nframes:
+                t.refresh_clips()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.key._widths()  # the list is on other screens too
+
     def _tab_changed(self, i):
+        shared = self.tabs.currentWidget() in (self.key, self.mask, self.remove)
+        self.key.queue_pane.setVisible(shared)
+        self.key.queue_line.setVisible(shared)
         self.rail.button(i).setChecked(True)
         self.last_lbl.setText(self.tabs.currentWidget().log.last_line)
         if self.tabs.currentWidget() is self.setup and not self.setup.busy:
@@ -335,6 +369,7 @@ class MainWindow(QMainWindow):
             self.key.refresh_engine()
         if self.tabs.currentWidget() in (self.mask, self.remove):
             self.tabs.currentWidget().refresh_clips()
+            self._follow_list()
 
     def closeEvent(self, e):
         other = self._busy_sam()

@@ -141,8 +141,10 @@ def stop_training(model_dir: Path):
 
 
 def default_output(source: Path) -> Path:
+    """With the clip's other outputs. What earlier versions saved next to the clip stays there."""
     source = Path(source)
-    return source.parent / (f"{source.name}_tunet" if source.is_dir() else f"{source.stem}_tunet.mov")
+    name = source.name if source.is_dir() else source.stem
+    return source.parent / f"out_{name}" / (f"{name}_tunet" + ("" if source.is_dir() else ".mov"))
 
 
 def apply_cmd(engine: Path, model_dir: Path, source: Path, output: Path) -> tuple[list[str], dict[str, str]]:

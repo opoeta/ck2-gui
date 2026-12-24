@@ -170,7 +170,7 @@ live; nothing is written until you press the button at the bottom.
   painted with the clip's own screen colour, so it can't appear in any output. Written as `<clip>_roto/<clip>.mov`
   (ProRes 4444), which the clip in Key then uses as its input. Outputs still go to `out_<clip>/`.
 - **Final matte:** real roto, also without a green screen, in the export folder (default `<clip>_roto_export/`
-  next to the clip) at the clip's full resolution. **Edges:** **MatAnyone 2** makes soft edges with hair detail
+  in `out_<clip>/`) at the clip's full resolution. **Edges:** **MatAnyone 2** makes soft edges with hair detail
   and motion blur, **VideoMaMa** the finest hair (both need **Settings → Roto models**, and are free for
   non-commercial use only); **SAM only** gives solid edges and needs nothing more. The fine adjust of the Key screen
   works on it too.
@@ -244,7 +244,7 @@ Dropping a folder of clips adds all of them.
      1080p more than that. **Test this stretch** removes the object on 24 frames only and measures the time.
 4. **Finish**: soften the seam, add grain. This is live, without the AI, and the saved file is what the
    viewer shows.
-5. **Save clean clip** writes `<clip>_clean.mov` (ProRes 4444, no sound), or a folder of EXR or 16-bit PNG
+5. **Save clean clip** writes `out_<clip>/<clip>_clean.mov` (ProRes 4444, no sound), or a folder of EXR or 16-bit PNG
    frames, and adds it to the Key queue. A file that exists is never replaced: the next is `_clean_v2`.
 
 With the AI, a **range** can be removed again without touching the other frames, and a run that was stopped

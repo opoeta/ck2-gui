@@ -1156,11 +1156,13 @@ def test_remove(td, K, s):
     assert r2._todo() == list(range(4, 10))
 
     # What exists is never replaced, whatever its kind.
-    names = []
+    names, saved = [], r2._save_dir()
+    assert saved.name.startswith("out_")
+    saved.mkdir(exist_ok=True)
     for made in ("take_clean", "take_clean_v2.mov", None):
         names.append(r2._next_out().stem)
         if made:
-            (td / made).mkdir() if "." not in made else (td / made).write_bytes(b"x")
+            (saved / made).mkdir() if "." not in made else (saved / made).write_bytes(b"x")
     assert names == ["take_clean", "take_clean_v2", "take_clean_v3"], names
     for x in (r, r2, k):
         x.shutdown()

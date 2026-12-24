@@ -606,6 +606,11 @@ class TrainTab(QWidget):
         if not self._gpu_free():
             return
         self.s.set("train/source", str(source))
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self.use_status.setText(str(e))
+            return
         self._out = out
         self.use_status.setText(tr("Applying…"))
         self._run("apply", self._cmd(tunet_jobs.apply_cmd(self.s.engine_dir, self._model_dir(), source, out)))

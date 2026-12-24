@@ -124,7 +124,7 @@ class MaskTab(RotoTab):
     # ================================================================ the destinations
 
     def _build_steps(self, pl):
-        # ---- step 1: SAM 3 needs the Roto environment, and has a licence of its own
+        # ---- the model: SAM 3 needs the Roto environment, and has a licence of its own
         self._add_model(SAM3[0], tr(SAM3[1]))
         licenses.seal_items(self.model_combo)
         lic = licenses.LicenseRow(self, self.model_combo.currentData())
@@ -152,8 +152,8 @@ class MaskTab(RotoTab):
         pl.insertWidget(0, self.work_box)
         self.work_box.hide()
 
-        # ---- step 4
-        f = self._step(pl, tr("4 · Destination"))
+        # ---- step 2
+        f = self._step(pl, tr("2 · Destination"))
         f.setContentsMargins(12, 2, 12, 12)
         px = dict(scale=2, sub=5, digits=1, suffix=" px")
         self.hint = c = Card(tr("Hint for the Key screen"))
@@ -227,7 +227,7 @@ class MaskTab(RotoTab):
             f.addRow(c)
 
         self.out_edit = QLineEdit(self.s.get("rotomatte/out_dir", "") or "")
-        self.out_edit.setPlaceholderText(tr("Default: next to the clip, in <clip>_roto_export"))
+        self.out_edit.setPlaceholderText(tr("Default: with the clip's other outputs, in <clip>_roto_export"))
         self.out_edit.setAccessibleName(tr("Export folder"))
         self.out_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.out_edit.textChanged.connect(lambda t: self.s.set("rotomatte/out_dir", t.strip()))
@@ -674,7 +674,7 @@ class MaskTab(RotoTab):
 
     def _out(self) -> Path:
         text = self.out_edit.text().strip()
-        return Path(text) if text else self.job.source.parent / f"{self.job.work_name}_roto_export"
+        return Path(text) if text else self._save_dir() / f"{self.job.work_name}_roto_export"
 
     def _make_images(self, then):
         def done(r):

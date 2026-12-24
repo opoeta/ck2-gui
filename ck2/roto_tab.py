@@ -514,7 +514,7 @@ class RotoTab(QWidget):
     _tabs: list = []  # the Mask and the Remove tab: only one keeps a model in GPU memory
     NAME = NS = ""    # set by each: its name, and its settings keys
     # Whole sentences per tab: word order changes between languages.
-    GROUP_TEXT = N_("2 · Select what to keep")
+    GROUP_TEXT = N_("1 · Select what to keep")
     POINT_TIP = N_("Click what you want to keep. Right-click to take an area out of the selection.")
     ADD_TIP = N_("Add another person or prop. All objects are combined into one matte.")
     EMPTY_TEXT = N_("Select what to keep with a point, a box or a lasso.")
@@ -726,16 +726,11 @@ class RotoTab(QWidget):
         pl.setSpacing(0)
 
         self.steps: list[ui.Section] = []
-        f = self._step(pl, tr("1 · Clip"))
-        self.clip_combo = ui.Combo()
-        self._narrow(self.clip_combo)
-        self.clip_combo.setAccessibleName(tr("Clip"))
-        self.clip_combo.activated.connect(lambda _: self.open_clip())
-        f.addRow(self.clip_combo)
-        self.add_btn = QPushButton(tr("Add clip…"))
-        self.add_btn.clicked.connect(lambda: self._add_clip())
-        self.add_btn.setVisible(not self.key.host)  # a plugin brings its own clip
-        f.addRow(self.add_btn)
+        self.clip_combo = ui.Combo(self)  # not on screen: which clip of the main window's list is worked on
+        self.clip_combo.hide()
+        more = ui.Section(tr("Model and clip"), False)
+        self.steps.append(more)
+        f = self._inner(more)
         self.load_btn = QPushButton(tr("Load clip"))
         self.load_btn.clicked.connect(lambda: self.open_clip(force=self.nframes > 0))
         self.model_combo = ui.Combo()
@@ -776,7 +771,7 @@ class RotoTab(QWidget):
         f.addRow(ui.Row(self.undo_btn, self.clear_btn))
         f.addRow(self.reset_btn)
 
-        f = self._step(pl, tr("3 · Track"))
+        self.steps.append(self.steps[1])  # tracking goes on in the same step
         self.hold = QCheckBox(tr("Animation: hold repeated drawings"))
         self.hold.setToolTip(tr("Animation often shows one drawing for 2 or 3 frames. This gives those "
                                 "frames the same mask, so the edges don't shimmer."))
@@ -799,6 +794,7 @@ class RotoTab(QWidget):
         self.prog.setAccessibleName(tr("Progress"))
         self.track_status = ui.muted(tr("Not tracked yet."), note=True)
         f.addRow(self.track_status)
+        f.addRow(more)
 
         self.uses = ui.StatusLine(parent=self)  # what a non-commercial model makes, said before it is made
         self.uses.hide()
@@ -874,6 +870,17 @@ class RotoTab(QWidget):
         self._add_clip([Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()])
         e.acceptProposedAction()
 
+    @staticmethod
+    def _inner(sec: ui.Section):
+        """The form of a section that is part of a step."""
+        f = sec.form()
+        f.setContentsMargins(0, 2, 0, 0)
+        return f
+
+    def _save_dir(self) -> Path:
+        """New files go with the clip's other outputs; what earlier versions saved next to the clip stays there."""
+        return self.job.source.parent if self.key.host else jobs.job_out_dir(self.job, self.key.run_settings())
+
     def _step(self, pl, title: str):
         f = ui.step(pl, title)
         self.steps.append(f.section)
@@ -890,7 +897,7 @@ class RotoTab(QWidget):
         self._quiet, was = True, self._quiet
         ready = self._ready()
         for i, sec in enumerate(self.steps):
-            sec.set_open(i in (self.AFTER if ready else (0, 1, 2)))
+            sec.set_open(i in (self.AFTER if ready else (1, 2)))
         self._quiet = was
 
     def _set_tool(self, tool: str):
@@ -1111,6 +1118,7 @@ class RotoTab(QWidget):
                        "restart the app.") if "gated" in err or "token" in err else
                     tr("The model did not load. Check your internet connection, then press Reload clip. "
                        "Details are in the log."))
+                self.steps[0].set_open(True)  # the button to try again
                 self._not_open()
             self._update_enabled()
         self.worker.send(done, cmd="load_model", model=mid)
@@ -1755,9 +1763,14 @@ class RotoTab(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        small = self.width() < 1300
+        small = self.window().width() < 1400
         self.pane.set_small(small)
         self._show_lbl.setVisible(not small)
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if small else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        for b in self.tool_btns.values():
+            b.setToolButtonStyle(style)
+            if not b.toolTip().startswith(b.text()):
+                b.setToolTip(f"{b.text()}\n{b.toolTip()}")  # the name and the key, where only the icon shows
 
     # ================================================================ what the clip needs next
 

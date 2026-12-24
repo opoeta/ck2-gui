@@ -413,8 +413,9 @@ class KeyTab(QWidget):
         self._del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.list)
         self._del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
         self._del_shortcut.activated.connect(self._remove_selected)
-        top.addWidget(self.queue_pane)
-        top.addWidget(ui.line(vertical=True))
+        top.addWidget(self.queue_pane)  # the main window takes it out, to show it on Mask and Remove too
+        self.queue_line = ui.line(vertical=True)
+        top.addWidget(self.queue_line)
 
         # ---------------- middle: the viewer
         self.preview = PreviewPane(self.media)
@@ -893,7 +894,7 @@ class KeyTab(QWidget):
 
     def _widths(self):
         """Below 1400 px (1280x720, or a full-HD screen at 150 %) the side panes are narrower."""
-        small = self.width() + 52 < 1400
+        small = QWidget.window(self).width() < 1400  # self.window is the frames list
         self.queue_pane.setFixedWidth(232 if small else 264)
         self.insp_pane.setFixedWidth(304 if small else 320)
         self.open_btn.setText("" if small else tr("Open folder"))  # room for the button beside it

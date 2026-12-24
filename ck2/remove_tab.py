@@ -103,7 +103,7 @@ class Frames(QWidget):
 
 class RemoveTab(RotoTab):
     NAME, NS = N_("Remove"), "remove"
-    GROUP_TEXT = N_("2 · Select what to remove")
+    GROUP_TEXT = N_("1 · Select what to remove")
     POINT_TIP = N_("Click what you want to remove. Right-click to take an area out of the selection.")
     ADD_TIP = N_("Add another object to remove.")
     EMPTY_TEXT = N_("Select what to remove with a point, a box or a lasso.")
@@ -111,7 +111,7 @@ class RemoveTab(RotoTab):
     RESET_TEXT = N_("This deletes the selection, the tracked masks, the painting and what the AI made for {name}. "
                     "Clips you saved stay. You cannot undo this.")
     WORK = (*RotoTab.WORK, "fill", "test")
-    FOLDER, AFTER = "_remove", (4, 5)
+    FOLDER, AFTER = "_remove", (4,)
     SHOWS, RESULT = (N_("Mask"), N_("Original"), N_("Clean")), ("Clean",)
 
     def _build_ui(self):
@@ -157,7 +157,11 @@ class RemoveTab(RotoTab):
     # ================================================================ the steps after tracking
 
     def _build_steps(self, pl):
-        f = self._step(pl, tr("4 · Correct the mask"))
+        sec = ui.Section(tr("Correct the mask"), False)
+        self.steps.append(sec)
+        sel = self.steps[1].body.layout()
+        sel.insertRow(sel.getWidgetPosition(self.steps[0])[0], sec)
+        f = self._inner(sec)
         self.size = ui.Slider(1, 300, 40, 40, suffix=" px", title=tr("Brush size"), most=(1, 1000))
         self.size.setToolTip(tr("In pixels of the clip. [ and ] change it, and so does Shift + drag on the picture."))
         self.soft = ui.Slider(0, 100, 50, 50, scale=100, title=tr("Softness"))
@@ -183,7 +187,7 @@ class RemoveTab(RotoTab):
         f.addRow(ui.muted(tr("The painting is kept apart from the automatic selection. Tracking again doesn't erase it."),
                           note=True))
 
-        f = self._step(pl, tr("5 · Remove"))
+        f = self._step(pl, tr("2 · Remove"))
         self.method = ui.Combo()
         self._narrow(self.method)
         self.method.addItem(tr("Clean plate – no AI, still camera"), "plate")
@@ -247,7 +251,10 @@ class RemoveTab(RotoTab):
         self.kit = KitInstaller("propainter", self, self._update_enabled)
         f.addRow(self.kit)
 
-        f = self._step(pl, tr("6 · Finish"))
+        sec = ui.Section(tr("Finish"), False)
+        self.steps.append(sec)
+        f.addRow(sec)
+        f = self._inner(sec)
         self.feather = ui.Slider(0, 80, 8, 8, scale=2, suffix=" px", title=tr("Soften the seam"), most=(0, 200), sub=1,
                                  digits=1)
         self.grain = ui.Slider(0, 40, 20, 20, scale=20, suffix=" ×", title=tr("Grain"), sub=1, digits=2)
@@ -263,13 +270,13 @@ class RemoveTab(RotoTab):
             w.currentIndexChanged.connect(self._changed)
         self.range.changed.connect(self._changed)
 
-        f = self._step(pl, tr("7 · Output"))
+        f = self._step(pl, tr("3 · Save"))
         self.format = ui.Combo()
         self._narrow(self.format)
         self.format.currentIndexChanged.connect(lambda _: self._changed())
         f.addRow(ui.label(tr("Format:"), 84), self.format)
         self.folder = QLineEdit()
-        self.folder.setPlaceholderText(tr("Next to the clip"))
+        self.folder.setPlaceholderText(tr("With the clip's other outputs"))
         self.folder.setAccessibleName(tr("Folder"))
         self.folder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.folder.textChanged.connect(self._changed)
@@ -545,6 +552,7 @@ class RemoveTab(RotoTab):
             if not self._quiet:
                 for sec in self.steps[4:]:  # room for the brush's own controls
                     sec.set_open(False)
+                self.steps[1].set_open(True)
                 self.steps[3].set_open(True)
         else:
             super()._set_tool(tool)
@@ -800,7 +808,7 @@ class RemoveTab(RotoTab):
 
     def _next_out(self) -> Path:
         """The first name nobody has: what exists is never replaced."""
-        d = Path(self.folder.text().strip()) if self.folder.text().strip() else self.job.source.parent
+        d = Path(self.folder.text().strip()) if self.folder.text().strip() else self._save_dir()
         for n in itertools.count(1):
             name = f"{self.job.work_name}_clean" + (f"_v{n}" if n > 1 else "")
             if not (d / name).exists() and not (d / f"{name}.mov").exists():

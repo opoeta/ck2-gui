@@ -330,6 +330,7 @@ def train(a, run):
 def apply(a, run):
     eng, T = _tunet(a)
     out = (a.output or T.default_output(a.input)).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists():
         raise Failed(f"{out} already exists")
     argv, env = T.apply_cmd(eng, a.model, a.input, out)

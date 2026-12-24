@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory() as td:
 
     argv, env = t.train_cmd(td, model)
     assert argv[1].endswith("train.py") and argv[-1] == str(cfg) and env["PYTHONPATH"] == str(t.libs_dir(td))
+    assert t.default_output(video).parent == video.parent / "out_clip"
     assert t.default_output(video).name == "clip_tunet.mov" and t.default_output(a).name == "a [v2]_tunet"
     assert not t.installed(td)
     (td / "removal").mkdir()
