@@ -446,7 +446,14 @@ def test_fine(td, K, s):
     P, sl = k.fine, k.fine.sliders
     assert P.settings() == {} and not k._to_apply()
     k.tabs.setCurrentIndex(1)
-    assert k.preview.current().label == "Adjusted: Cutout" and k.preview.before_btn.isEnabled()
+    assert k.preview.current().label == "Adjusted: Cutout" and not k.preview.before_btn.isEnabled()
+    assert k.preview.combo.currentText() == "Cutout" and not k.preview.pair()  # nothing is adjusted: it isn't called so
+    a.empty = True  # nothing came out: the next step is marking, not the same key again
+    k._idle_status()
+    assert k.mark_btn.objectName() == "primary" and not k.start_btn.objectName()
+    a.empty = False
+    k._idle_status()
+    assert k.start_btn.objectName() == "primary" and k.mark_btn.isHidden()
 
     # one drag is one step of undo; small pictures while it moves, the whole size after it
     asked.clear()
@@ -459,6 +466,7 @@ def test_fine(td, K, s):
     P._settle(True)
     assert asked[-1][0]["max"] == 0 and a.refine == {"grow": -0.6}
     assert [x.name for x in k._to_apply()] == ["one"] and k.start_btn.text() == "Apply to clip"
+    assert k.preview.combo.currentText() == "Adjusted: Cutout" and k.preview.pair() and k.preview.before_btn.isEnabled()
     assert "not applied yet" in k.status.text() and "with fine adjust" in k.clip_meta(a, 3)
     sl["despill"].setValue(70)
     P._settle(True)
@@ -975,7 +983,7 @@ def test_visit(td, K, s):
         for _ in range(5):
             QApplication.processEvents()
         assert not asked and [f.name for f in clip.parent.iterdir()] == ["clip"] and not t.worker.running()
-        assert "Click here to load clip" in t.view.msg_item.toPlainText() and t.load_btn.text() == "Load clip"
+        assert t.view.msg_item.toPlainText().startswith("clip") and t.view.start_btn.text() == "Start marking" and t.load_btn.text() == "Load clip"
         QTest.mouseClick(t.view.viewport(), Qt.MouseButton.LeftButton)
         assert asked == [False] and t.asked is j
         t._auto_load()  # asked for once: after a stop it opens again by itself

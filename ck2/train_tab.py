@@ -280,16 +280,16 @@ class TrainTab(QWidget):
         f.addRow(_wrap_label(tr("Frames pair up by file name. Two videos pair up frame by frame."), grey=True))
 
         f = ui.step(pl, tr("2 · Train"))
-        self.resolution = self._combo(f, tr("Training size:"), (512, 1024), "train/resolution", "{} px",
+        self.resolution = self._combo(f, tr("Training size:"), {512: tr("Normal"), 1024: tr("High (slower)")}, "train/resolution",
                                       tr("Size of the tiles the model learns from. 1024 keeps more detail "
                                          "and needs much more GPU memory."))
-        self.size = self._combo(f, tr("Model size:"), (64, 128, 256, 512), "train/size", "{}",
-                                tr("A bigger model can learn more detail, but trains slower and needs more GPU "
-                                   "memory. Start with 64."))
         self.advanced = ui.Section(tr("Advanced"), False)
         a = self.advanced.form()
         a.setContentsMargins(0, 2, 0, 0)
         g = self.s.get
+        self.size = self._combo(a, tr("Model size:"), {n: str(n) for n in (64, 128, 256, 512)}, "train/size",
+                                tr("A bigger model can learn more detail, but trains slower and needs more GPU "
+                                   "memory. Start with 64."))
         self.batch = self._number(a, tr("Batch size:"), "train/batch", 2, 1, 64,
                                   tip=tr("Tiles per step. Lower it if the GPU runs out of memory."))
         self.lr = ui.Slider(-25, 17, round(Rate.steps(g("train/lr", 1e-4))), 0, title=tr("Learning rate"), sub=10, field=Rate(1))
@@ -341,9 +341,13 @@ class TrainTab(QWidget):
         self.nuke_btn.clicked.connect(lambda: self.export("nuke"))
         self.flame_btn = QPushButton(tr("Export for {app}", app="Flame"))
         self.flame_btn.clicked.connect(lambda: self.export("flame"))
-        f.addRow(ui.Row(self.nuke_btn, self.flame_btn))
+        other = ui.Section(tr("Use in another program"), False)
+        o = other.form()
+        o.setContentsMargins(0, 2, 0, 0)
+        o.addRow(ui.Row(self.nuke_btn, self.flame_btn))
         self.use_why = _Status(f)  # why the three buttons above are off
         self.use_status = _Status(f)
+        f.addRow(other)
         f.addRow(_wrap_label(tr("TuNet by Thiago Porto, Apache-2.0."), grey=True))
         pl.addStretch()
 
@@ -412,11 +416,11 @@ class TrainTab(QWidget):
         form.addRow(row)
         return edit
 
-    def _combo(self, form, label, values, key, text, tip) -> QComboBox:
+    def _combo(self, form, label, values: dict, key, tip) -> QComboBox:
         box = ui.Combo()
-        for v in values:
-            box.addItem(text.format(v), v)
-        box.setCurrentIndex(max(0, box.findData(self.s.get(key, values[0]))))
+        for v, text in values.items():
+            box.addItem(text, v)
+        box.setCurrentIndex(max(0, box.findData(self.s.get(key, next(iter(values))))))
         box.setToolTip(tip)
         box.setAccessibleName(label.rstrip(":："))
         lbl = ui.label(label)

@@ -25,6 +25,7 @@ datas = [
     (str(ROOT / "ck2" / "extra_models.py"), "ck2"),
     (str(ROOT / "ck2" / "tunet"), "ck2/tunet"),          # TuNet: run by the engine's own Python
     (str(ROOT / "ck2" / "lang"), "ck2/lang"),
+    (str(ROOT / "manual"), "manual"),                    # opened by Help / F1
     (str(ROOT / "ck2" / "ck2_masks.py"), "ck2"),         # imported by roto_worker.py (engine / roto-env Python)
     (str(ROOT / "ck2" / "setup_roto_env.py"), "ck2"),    # Setup -> Roto models
     (str(ROOT / "plugins"), "plugins"),                  # Nuke, Flame, Adobe, Resolve: ck2/host_plugins.py

@@ -187,9 +187,9 @@ class MaskTab(RotoTab):
         self.matte = c = Card(tr("Final matte"))
         self.edges = ui.Combo()
         self._narrow(self.edges)
-        self.edges.addItem(tr("MatAnyone 2 – hair, motion blur"), "matanyone")
-        self.edges.addItem(tr("VideoMaMa – finest hair, slower"), "videomama")
-        self.edges.addItem(tr("SAM only – solid edges"), "sam")
+        self.edges.addItem(tr("Soft edges: hair, motion blur (MatAnyone 2)"), "matanyone")
+        self.edges.addItem(tr("Finest edges, slower (VideoMaMa)"), "videomama")
+        self.edges.addItem(tr("Solid edges, fast"), "sam")
         self.edges.setAccessibleName(tr("Edges"))
         licenses.seal_items(self.edges)
         c.form.addRow(ui.label(tr("Edges"), 60), self.edges)
@@ -705,11 +705,10 @@ class MaskTab(RotoTab):
         if "hint" in m or "garbage" in m:
             screen = m.get("screen")
             values = dict(name=j.name, screen=tr(SCREEN_TEXT[screen]) if screen in SCREEN_TEXT else screen)
-            said.append(tr("✓ {name}: hint saved. Open the Key screen and press Key all clips.", name=j.name) if "garbage" not in m else
-                        tr("✓ {name}: garbage-matted clip saved ({screen} screen). Open the Key screen and press Key all clips.",
+            said.append(tr("✓ {name}: hint saved.", name=j.name) if "garbage" not in m else
+                        tr("✓ {name}: garbage-matted clip saved ({screen} screen).",
                            **values) if "hint" not in m else
-                        tr("✓ {name}: hint and garbage-matted clip saved ({screen} screen). Open the Key screen and "
-                           "press Key all clips.", **values))
+                        tr("✓ {name}: hint and garbage-matted clip saved ({screen} screen).", **values))
         if "frames" in m or "keyframes" in m:
             values = dict(name=j.name, folder=self._out(), frames=m.get("frames"), keyframes=m.get("keyframes"))
             said.append(tr("✓ {name}: export finished in {folder}. Frames: {frames}.", **values) if "keyframes" not in m else

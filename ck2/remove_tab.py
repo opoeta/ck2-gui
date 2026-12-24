@@ -190,9 +190,9 @@ class RemoveTab(RotoTab):
         f = self._step(pl, tr("2 · Remove"))
         self.method = ui.Combo()
         self._narrow(self.method)
-        self.method.addItem(tr("Clean plate – no AI, still camera"), "plate")
-        self.method.addItem(tr("ProPainter – reuses other frames"), "propainter")
-        self.method.addItem(tr("MiniMax-Remover – generates new background"), "minimax")
+        self.method.addItem(tr("Still camera – background from other frames"), "plate")
+        self.method.addItem(tr("Moving camera – copies other frames (ProPainter)"), "propainter")
+        self.method.addItem(tr("Background never seen – makes a new one (MiniMax)"), "minimax")
         self.method.currentIndexChanged.connect(lambda _: self._method_changed())
         f.addRow(ui.label(tr("Method:"), 84), self.method)
         licenses.seal_items(self.method)
@@ -556,7 +556,6 @@ class RemoveTab(RotoTab):
                 self.steps[3].set_open(True)
         else:
             super()._set_tool(tool)
-        self.exact_cb.setVisible(self.view.tool == "lasso")
 
     def _help(self):
         undo = QKeySequence(UNDO_KEY).toString(QKeySequence.SequenceFormat.NativeText)
@@ -686,10 +685,9 @@ class RemoveTab(RotoTab):
 
         text, icon, action, kind, say = tr("Save clean clip"), "check", self.save, "", ""
         if not has:
-            action = None
+            action, text, icon = None, tr("Track clip"), "play"
         elif not ready:
-            action = self.track if objs else None
-            text, icon = (tr("Track clip"), "play") if objs else (text, icon)
+            action, text, icon = self.track if objs else None, tr("Track clip"), "play"
             kind, say = ("", "") if objs else ("eye", tr("Select what to remove, or paint it with the brush."))
         elif ai and todo:
             action, icon = self.run, "remove"

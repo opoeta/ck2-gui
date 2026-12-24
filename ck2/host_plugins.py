@@ -24,16 +24,16 @@ HOSTS = {
     "flame": {"name": "Autodesk Flame", "os": ("macos", "linux"),
               "use": N_("Restart Flame, right-click a clip in the Media Panel > CorridorKey > Key")},
     "aftereffects": {"name": "Adobe After Effects", "os": ("windows", "macos"),
-                     "use": N_("Restart After Effects, then Window > CorridorKey.jsx"),
+                     "use": N_("Restart After Effects, then Window > CorridorKey App.jsx"),
                      "effect": N_("As an effect, without this window: Effect > Keying > CorridorKey")},
     "premiere": {"name": "Adobe Premiere Pro", "os": ("windows", "macos"),
-                 "use": N_("Window > UXP Plugins > CorridorKey"),
+                 "use": N_("Window > UXP Plugins > CorridorKey App"),
                  "effect": N_("As an effect, without this window: Effects panel > Video Effects > Keying > CorridorKey")},
     "photoshop": {"name": "Adobe Photoshop", "os": ("windows", "macos"),
                   "use": N_("File > Scripts > Browse…, then choose CorridorKey.jsx in the folder .ck2-gui/photoshop of "
                             "your user folder")},
     "resolve": {"name": "DaVinci Resolve", "os": ("windows", "macos", "linux"),
-                "use": N_("On the Edit page: Workspace > Scripts > CorridorKey")},
+                "use": N_("On the Edit page: Workspace > Scripts > CorridorKey App")},
 }
 TESTED = {"nuke", "resolve", "aftereffects", "premiere"}  # opened in the real program; the others only ran against stand-ins
 
@@ -120,7 +120,7 @@ def where(host: str) -> list[Path]:
         versions = sorted(d for d in base.glob("*") if re.fullmatch(r"\d+\.\d+", d.name))
         if not versions:
             raise HostError(tr("Open After Effects once, so that its settings folder exists, then install again."))
-        return [d / "Scripts" / "ScriptUI Panels" / "CorridorKey.jsx" for d in versions]
+        return [d / "Scripts" / "ScriptUI Panels" / "CorridorKey App.jsx" for d in versions]
     if host == "premiere":
         return [_app_dir(host) / "CorridorKey.ccx"]
     if host == "photoshop":  # its own Scripts folder belongs to the administrator; Browse runs it from anywhere
@@ -128,7 +128,7 @@ def where(host: str) -> list[Path]:
     base = (_appdata() / "Blackmagic Design/DaVinci Resolve/Support/Fusion" if IS_WIN else
             Path.home() / ("Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion" if IS_MAC
                            else ".local/share/DaVinciResolve/Fusion"))
-    return [base / "Scripts" / "Edit" / "CorridorKey.py"]
+    return [base / "Scripts" / "Edit" / "CorridorKey App.py"]  # the effect is called CorridorKey
 
 
 def _texts_js(src: Path) -> bytes:
@@ -160,7 +160,7 @@ def export(folder: Path) -> list[Path]:
     """The After Effects and Premiere plugins as files, to install by hand or on another computer."""
     src, folder = tools.resource_root() / "plugins", Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    out = {folder / "CorridorKey.jsx": _jsx(src, "aftereffects"), folder / "CorridorKey.ccx": _ccx(src)}
+    out = {folder / "CorridorKey App.jsx": _jsx(src, "aftereffects"), folder / "CorridorKey.ccx": _ccx(src)}
     for f, data in out.items():
         f.write_bytes(data)
     return list(out)
@@ -193,7 +193,7 @@ def _files(host: str) -> dict[Path, bytes]:
         return {t: _jsx(src, host) for t in to}
     if host == "photoshop":
         return {to[0]: _jsx(src, host), app / "run.command": (src / "premiere/run.command").read_bytes().replace(b"\r\n", b"\n")}
-    script = (src / host / to[0].name).read_bytes()
+    script = (src / host / to[0].name.replace(" App", "")).read_bytes()
     out = {app / f.name: f.read_bytes() for f in (client, texts)}
     if host == "resolve":
         out[app / "ck2_resolve.py"] = (src / "shared/ck2_resolve.py").read_bytes()

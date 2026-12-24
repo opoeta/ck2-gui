@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import raw, ui
-from .i18n import tr
+from .i18n import N_, tr
 from .jobs import FRAME_EXT, LINEAR_TO_SRGB
 from .ui import C
 
@@ -33,6 +33,9 @@ class Check:
     text: str
     box: list[float] | None = None
     seen: bool = False
+
+
+PLAIN = {"Adjusted: Cutout": N_("Cutout"), "Adjusted: Alpha": N_("Alpha")}  # while the fine adjust changes nothing
 
 
 @dataclass
@@ -450,7 +453,7 @@ class Canvas(QWidget):
         cur = pane.current()
         name = pane.tag_of(cur) if cur else ""
         test = cur is not None and (cur.at is not None or cur.fine is not None and not pane.before)
-        first = tr("Engine") if pane.pair() else pane.first()
+        first = tr("Not adjusted") if pane.pair() else pane.first()
         if pane.mode == "three":
             for area, k in zip(areas, pane.order()):
                 p.save()
@@ -466,7 +469,7 @@ class Canvas(QWidget):
                     p.setPen(QPen(QColor(C["acc"]), 2))
                     p.drawRect((fr & area).adjusted(1, 1, -1, -1))
                     if pane.before:
-                        self._tag(p, tr("Engine"), fr & area, right=True)
+                        self._tag(p, tr("Not adjusted"), fr & area, right=True)
         elif pane.mode == "side":
             for slot, area in enumerate(areas):
                 p.save()
@@ -673,6 +676,7 @@ class PreviewPane(QWidget):
         self.refine = None  # set by the screen: (slot, Src, its frame, before, small, answer(QImage | None, text))
         self._asked: list[object | None] = [None] * 3  # the newest request to it, for each slot
         self._walk: set[int] | None = None  # playing frames that refine.py draws: the slots still to come
+        self.adjusts = False  # the fine adjust changes something
         self.before = False  # held: the engine's result without the adjustments
         self.checks: list[Check] = []  # frames worth a look
         self.cuts: list[int] = []  # scene cuts
@@ -931,13 +935,27 @@ class PreviewPane(QWidget):
         tag = self._sources and self._sources[0].tag or "Original"
         return tr(tag)
 
+    def set_adjusts(self, on: bool):
+        """The fine adjust changes something. Without that its pictures are just the result, and are called so."""
+        if on != self.adjusts:
+            self.adjusts = on
+            self._name_items()
+            self._tools()
+            self.request()
+
+    def _name_items(self):
+        for i, s in enumerate(self._sources):
+            text = s.label if self.adjusts else PLAIN.get(s.label, s.label)
+            self.combo.setItemText(i, tr(text))
+
     def tag_of(self, s: Src) -> str:
         if s.tag:
             return self.first() if self.before else tr(s.tag)
-        if self.before and s.fine:
-            return tr("Engine")
         if s.fine and s.at is None:
-            return tr("Adjusted")
+            plain = PLAIN.get(s.label, s.label)
+            return tr(plain) if not self.adjusts else tr("Not adjusted") if self.before else tr("Adjusted")
+        if self.before and s.fine:
+            return tr("Not adjusted")
         if s.at is not None:
             return tr("Test · frame {n}", n=self.frame + 1)
         return ui.after_colon(tr(s.label))
@@ -958,6 +976,7 @@ class PreviewPane(QWidget):
             self.combo.addItem(tr(s.label), s.label)
         self.combo.setCurrentIndex(max(0, self.combo.findData(cur)))
         self.combo.blockSignals(False)
+        self._name_items()
         self._enable(bool(new))
         self._tools()
         if not new:
@@ -1043,7 +1062,7 @@ class PreviewPane(QWidget):
             self.mode = "single"
             self.modes.set("single")
         self.before_btn.setVisible(any(s.fine for s in self._sources))
-        self.before_btn.setEnabled(bool(cur and cur.fine))
+        self.before_btn.setEnabled(bool(cur and cur.fine and self.adjusts))
         self._fit_bar()
 
     def _strip_thumb(self, gen: int, i: int, im: QImage):
@@ -1100,7 +1119,7 @@ class PreviewPane(QWidget):
     def pair(self) -> bool:
         """A comparison is with the engine's result, not with the clip."""
         cur = self.current()
-        return bool(cur and cur.fine and cur.at is None and not cur.tag)
+        return bool(cur and cur.fine and cur.at is None and not cur.tag and self.adjusts)
 
     def hold_before(self, on: bool):
         cur = self.current()

@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QProcess, QProcessEnvironment, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
-    QRegion, QShortcut,
+    QRegion, QShortcut, QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGraphicsEllipseItem,
@@ -198,6 +198,12 @@ class RotoView(QGraphicsView):
         self.msg_item = QGraphicsTextItem()
         self.msg_item.setDefaultTextColor(QColor("#9a9a9a"))
         self.msg_item.setTextWidth(460)
+        self.msg_item.document().setDefaultTextOption(QTextOption(Qt.AlignmentFlag.AlignHCenter))
+        self.start_btn = QPushButton(self.viewport())  # over the message, while a clip waits to be opened
+        self.start_btn.setObjectName("primary")
+        self.start_btn.setProperty("big", True)
+        self.start_btn.clicked.connect(self.wanted)
+        self.start_btn.hide()
         self.scene().addItem(self.msg_item)
         self._marks: list = []
         self._drag = None
@@ -243,8 +249,15 @@ class RotoView(QGraphicsView):
         self.viewport().setCursor(Qt.CursorShape.CrossCursor if tool != "point"
                                   else Qt.CursorShape.ArrowCursor)
 
-    def set_message(self, text: str):
+    def _place_start(self):
+        b, r = self.start_btn, self.viewport().rect()
+        b.adjustSize()
+        b.move(r.center().x() - b.width() // 2, r.center().y() - round(self.msg_item.boundingRect().height() / 2) - b.height() - 6)
+
+    def set_message(self, text: str, button: str = ""):
         """Shown while no frame is loaded (the viewer would otherwise be black)."""
+        self.start_btn.setText(button)
+        self.start_btn.setVisible(bool(button))
         self.msg_item.setPlainText(text)
         self.msg_item.setVisible(True)
         if self.frame_item.pixmap().isNull():
@@ -253,6 +266,7 @@ class RotoView(QGraphicsView):
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             self.resetTransform()
             self.centerOn(self.msg_item)
+            self._place_start()
 
     def clear_frame(self, text: str):
         self.frame_item.setPixmap(QPixmap())
@@ -262,6 +276,7 @@ class RotoView(QGraphicsView):
 
     def set_frame(self, pix: QPixmap):
         self.msg_item.setVisible(False)
+        self.start_btn.hide()
         first = self.frame_item.pixmap().isNull()
         self.frame_item.setPixmap(pix)
         self.scene().setSceneRect(QRectF(pix.rect()))
@@ -470,6 +485,7 @@ class RotoView(QGraphicsView):
         super().resizeEvent(e)
         if self.frame_item.pixmap().isNull() and self.msg_item.isVisible():
             self.centerOn(self.msg_item)
+            self._place_start()
         if self._fit and not self.frame_item.pixmap().isNull():
             self.fitInView(self.frame_item, Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -509,7 +525,7 @@ class Timeline(QSlider):
 
 class RotoTab(QWidget):
     applied = Signal(object)  # Job
-    request_key = Signal()
+    request_key = Signal(object)  # key this clip
     request_setup = Signal()
     _tabs: list = []  # the Mask and the Remove tab: only one keeps a model in GPU memory
     NAME = NS = ""    # set by each: its name, and its settings keys
@@ -612,7 +628,6 @@ class RotoTab(QWidget):
                                     "Off: SAM finds the real edge of what's inside the lasso."))
         self.exact_cb.setChecked(bool(self.s.get(f"{self.ns}/lasso_exact", True, typ=bool)))
         self.exact_cb.toggled.connect(lambda v: self.s.set(f"{self.ns}/lasso_exact", v))
-        tools.addWidget(self.exact_cb)
         tools.addStretch()
         self.show_combo = ui.Combo()
         self.show_combo.setAccessibleName(tr("Show"))
@@ -728,7 +743,7 @@ class RotoTab(QWidget):
         self.steps: list[ui.Section] = []
         self.clip_combo = ui.Combo(self)  # not on screen: which clip of the main window's list is worked on
         self.clip_combo.hide()
-        more = ui.Section(tr("Model and clip"), False)
+        more = ui.Section(tr("Advanced"), False)
         self.steps.append(more)
         f = self._inner(more)
         self.load_btn = QPushButton(tr("Load clip"))
@@ -746,13 +761,23 @@ class RotoTab(QWidget):
         self.clip_info = ui.muted("", note=True)
         self.clip_info.hide()
         f.addRow(self.clip_info)
+        self.hold = QCheckBox(tr("Animation: hold repeated drawings"))
+        self.hold.setToolTip(tr("Animation often shows one drawing for 2 or 3 frames. This gives those "
+                                "frames the same mask, so the edges don't shimmer."))
+        self.hold.setChecked(bool(self.s.get(f"{self.ns}/hold", False, typ=bool)))
+        self.hold.toggled.connect(lambda on: self.s.set(f"{self.ns}/hold", on))
+        for cb in (self.exact_cb, self.hold):
+            ui.Wrap(cb)
+            f.addRow(cb)
 
         f = self._step(pl, tr(self.GROUP_TEXT))
         self.obj_combo = ui.Combo()
         self._narrow(self.obj_combo)
         self.obj_combo.setAccessibleName(tr("Object:").rstrip(":："))
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
-        f.addRow(ui.label(tr("Object:"), 84), self.obj_combo)
+        self.objects = ui.Section(tr("More than one object"), False)
+        several = self._inner(self.objects)
+        several.addRow(ui.label(tr("Object:"), 84), self.obj_combo)
         b_add = self.b_add = QPushButton(tr("Add object"))
         b_add.setToolTip(tr(self.ADD_TIP))
         b_add.clicked.connect(self._add_obj)
@@ -767,18 +792,11 @@ class RotoTab(QWidget):
         self.clear_btn.clicked.connect(self._clear_frame)
         self.reset_btn = QPushButton(tr("Reset all"))
         self.reset_btn.clicked.connect(self._reset_all)
-        f.addRow(ui.Row(b_add, b_del))
+        several.addRow(ui.Row(b_add, b_del))
+        several.addRow(self.reset_btn)
         f.addRow(ui.Row(self.undo_btn, self.clear_btn))
-        f.addRow(self.reset_btn)
 
         self.steps.append(self.steps[1])  # tracking goes on in the same step
-        self.hold = QCheckBox(tr("Animation: hold repeated drawings"))
-        self.hold.setToolTip(tr("Animation often shows one drawing for 2 or 3 frames. This gives those "
-                                "frames the same mask, so the edges don't shimmer."))
-        self.hold.setChecked(bool(self.s.get(f"{self.ns}/hold", False, typ=bool)))
-        self.hold.toggled.connect(lambda on: self.s.set(f"{self.ns}/hold", on))
-        ui.Wrap(self.hold)
-        f.addRow(self.hold)
         self.track_btn = QPushButton(tr("Track again"))  # the first time it is the button at the bottom
         self.track_btn.setIcon(ui.icon("play", ui.C["t1"]))
         self._track_tip = tr("Follow the selection through every frame of the clip.")
@@ -794,6 +812,7 @@ class RotoTab(QWidget):
         self.prog.setAccessibleName(tr("Progress"))
         self.track_status = ui.muted(tr("Not tracked yet."), note=True)
         f.addRow(self.track_status)
+        f.addRow(self.objects)
         f.addRow(more)
 
         self.uses = ui.StatusLine(parent=self)  # what a non-commercial model makes, said before it is made
@@ -815,9 +834,9 @@ class RotoTab(QWidget):
         self.apply_btn.setObjectName("primary")
         self.apply_btn.setProperty("big", True)
         self.state = ui.StatusLine()  # what the clip needs next
-        self.go_btn = QPushButton(tr("Go to the Key screen"))  # what was made here goes on there
+        self.go_btn = QPushButton(tr("Key this clip"))  # with what was made here
         self.go_btn.setIcon(ui.icon("key", ui.C["t1"]))
-        self.go_btn.clicked.connect(self.request_key.emit)
+        self.go_btn.clicked.connect(lambda: self.request_key.emit(self.job))
         for w in (self.state, self.uses, self.apply_status, self.go_btn, self.prog, self.apply_btn, self.stop_btn):
             fl.addWidget(w)
         rl.addWidget(ui.line())
@@ -929,8 +948,11 @@ class RotoTab(QWidget):
                                      "<b>Shift+drag</b>: box"))
             common = tr("<b>{undo}</b>: undo · <b>Wheel</b>: zoom · <b>Middle-drag</b>: pan · "
                         "<b>←/→</b>: previous / next frame", undo=undo)
-            text = " · ".join((text, common, self._keys((tr("Amber marks"), tr("frames with a selection")))))
-            text = text.replace("<b>", f"<b style='color:{ui.C['t1']}'>")
+            every = " · ".join((text, common, self._keys((tr("Amber marks"), tr("frames with a selection")))))
+            text = " · ".join((text, self._keys((undo, tr("Undo").lower()), (tr("Wheel"), tr("zoom")))))
+            self.help_lbl.setText(text.replace("<b>", f"<b style='color:{ui.C['t1']}'>"))
+            self.help_lbl.setToolTip(re.sub("<[^>]+>", "", every).replace(" · ", "\n"))
+            return
         self.help_lbl.setText(text)
         self.help_lbl.setToolTip(re.sub("<[^>]+>", "", text))
 
@@ -958,7 +980,10 @@ class RotoTab(QWidget):
         idx = self.clip_combo.currentData()
         if idx is None or idx >= len(self.key.jobs):
             return tr("Click here to add a clip, or drop a file.")
-        return tr("Click here to load {name}. SAM then uses GPU memory.", name=self.key.jobs[idx].name)
+        return self.key.jobs[idx].name + "\n" + tr("Loads the selection model, which uses GPU memory.")
+
+    def _show_invite(self):
+        self.view.set_message(self._invite(), tr("Start marking") if self.clip_combo.currentData() is not None else "")
 
     def _auto_load(self):
         """Opens the clip again after a stop, or when the tab comes back. Never the first time: SAM takes GPU
@@ -978,7 +1003,8 @@ class RotoTab(QWidget):
         if self.nframes:
             self._save_state()
             self.nframes = 0
-        self.view.clear_frame(self._invite())
+        self.view.clear_frame("")
+        self._show_invite()
         self._update_enabled()
 
     # ================================================================ availability
@@ -1068,7 +1094,7 @@ class RotoTab(QWidget):
             self.clip_info.hide()  # the viewer says how to load one
         if not self.nframes:
             why = self.available()
-            self.view.set_message(why or self._invite())
+            self.view.set_message(why) if why else self._show_invite()
         self._update_enabled()
 
     def _mark(self, j: Job) -> str:
@@ -1499,9 +1525,11 @@ class RotoTab(QWidget):
             self.obj_combo.addItem(tr("Object {n}", n=oid), oid)
         self.obj_combo.setCurrentIndex(max(0, self.obj_combo.findData(self.obj)))
         self.obj_combo.blockSignals(False)
+        self.objects.set_summary(self.obj_combo.currentText() if len(ids) > 1 else "")
 
     def _obj_changed(self):
         self.obj = self.obj_combo.currentData() or "1"
+        self.objects.set_summary(self.obj_combo.currentText() if self.obj_combo.count() > 1 else "")
         self._show_marks()
         self._show_overlay()
 

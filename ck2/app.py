@@ -6,11 +6,11 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, QRectF, QSize, Qt, QTimer, QTranslator
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, QRectF, QSize, Qt, QTimer, QTranslator, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-    QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton,
+    QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import i18n, ui
@@ -24,6 +24,8 @@ from . import cli
 from .gpu import GPUS
 from .plat import APP_ROOT, BACKEND, GPU, IS_MAC, fix_path, mac_hardware
 from .setup_tab import SetupTab
+from .tools import resource_root
+from .tour import Stop, Tour
 from .train_tab import TrainTab
 
 apply_dark_theme = ui.apply_theme  # the name the test scripts know
@@ -139,6 +141,7 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.setup = SetupTab(self.s)
+        self.host, self._tour = host, None
         self.key = KeyTab(self.s, host=host)
         self.key.sent.connect(self.close)
         self.mask = MaskTab(self.s, self.key)      # tracks a selection: hint, garbage matte, final matte, shapes
@@ -170,6 +173,10 @@ class MainWindow(QMainWindow):
             self.rail.addButton(b, i)
             rl.addWidget(b)
         rl.addStretch()
+        self.help_btn = RailButton("help", tr("Help"), tr("Help") + f" ({QKeySequence(Qt.Key.Key_F1).toString(nat)})")
+        self.help_btn.clicked.connect(self._help_menu)
+        QShortcut(QKeySequence(Qt.Key.Key_F1), self).activated.connect(self.open_manual)
+        rl.addWidget(self.help_btn)
         bug = RailButton("bug", tr("Report a bug"), tr("Report a bug") + "\n" + tr(
             "Collects your logs and opens a GitHub issue (you check it before sending)"))
         bug.clicked.connect(self.report_bug)
@@ -180,7 +187,7 @@ class MainWindow(QMainWindow):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
             self.train.run_started.connect(t.release)
-            t.request_key.connect(lambda: self.tabs.setCurrentWidget(self.key))
+            t.request_key.connect(self._key_clip)
             t.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.others_working = self._busy_sam
         self.setup.can_restart = lambda: not (self.key.working or self.setup.busy or self._busy_sam())
@@ -194,6 +201,8 @@ class MainWindow(QMainWindow):
         self.key.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.request_hint.connect(self._hint_for)
         self.tabs.currentChanged.connect(self._tab_changed)
+        for x in (self.tabs, *self.findChildren(QScrollArea)):
+            x.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Tab stops on controls; an area scrolls to the one it reaches
 
         # ---- the bar at the bottom: log (closed: its last line), engine, GPU
         bar = QFrame()
@@ -304,6 +313,51 @@ class MainWindow(QMainWindow):
         for t in self._screens():
             t.log_panel.setVisible(on)
 
+    def _key_clip(self, job):
+        self.tabs.setCurrentWidget(self.key)
+        self.key.key_clip(job)
+
+    def _help_menu(self):
+        m = QMenu(self)
+        m.addAction(tr("User manual"), self.open_manual).setShortcut(QKeySequence(Qt.Key.Key_F1))
+        if not self.host:
+            m.addAction(tr("Guided tour"), self.start_tour)
+        m.exec(self.help_btn.mapToGlobal(self.help_btn.rect().topRight()))
+
+    def open_manual(self):
+        folder = resource_root() / "manual"
+        page = folder / f"{i18n.current}.html"
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(page if page.exists() else folder / "en.html")))
+
+    def first_tour(self):
+        """Once, and only when the engine can already do what the tour shows."""
+        if not (self.host or self.s.get("tour/seen", False) or self.s.problem()):
+            self.start_tour()
+
+    def start_tour(self):
+        if self._tour or self.host:
+            return
+        k, nat = self.key, QKeySequence.SequenceFormat.NativeText
+        here = lambda: self.tabs.setCurrentWidget(k)  # noqa: E731
+        self._tour = Tour(self, [
+            Stop(tr("Start here"), tr("Drop a clip with a green or blue screen on this list, or click Add files."),
+                 lambda: k.queue_pane, here),
+            Stop(tr("Take out the background"), tr("This button does it. The format and the folder are already chosen. {keys} does the same.",
+                 keys=QKeySequence("Ctrl+Enter").toString(nat)), lambda: k.start_btn, here),
+            Stop(tr("Check the result"), tr("The checkerboard shows what became transparent. Curtain compares before and after."),
+                 lambda: k.preview, here),
+            Stop(tr("Find your files"), tr("They go into a folder beside the clip. When the key ends, Open folder shows them."),
+                 lambda: k.out_where, here),
+            Stop(tr("Empty, or the wrong thing?"), tr("Mark the person or the object on the Mask screen and key again."),
+                 lambda: self.rail.button(1), here),
+            Stop(tr("The rest, when you need it"), tr("Fine adjust corrects edges and green spill. Remove erases objects. Train repeats "
+                 "a retouch. Plugins are in Settings. The manual and this tour are here."), lambda: self.help_btn, here)])
+        self._tour.done.connect(self._tour_done)
+
+    def _tour_done(self):
+        self._tour = None
+        self.s.set("tour/seen", True)
+
     def _to_key(self, fn):
         self.tabs.setCurrentWidget(self.key)
         fn()
@@ -330,7 +384,8 @@ class MainWindow(QMainWindow):
                       folder=self.s.engine_dir)
         else:
             text = tr("Engine: ready  ·  {gpu}  ·  {folder}", gpu=kind, folder=self.s.engine_dir)
-        self.engine_lbl.setText(text)
+        self.engine_lbl.setText(text if prob or self.setup.needed else tr("Ready"))
+        self.engine_lbl.setToolTip(text)
         bad = bool(prob or self.setup.needed)  # icon and words: not colour alone
         self.engine_ic.setPixmap(ui.pixmap("warn" if bad else "ok", ui.C["warn" if bad else "ok"], 42))
 
@@ -435,6 +490,7 @@ def main() -> int:
     paths = [Path(a) for a in args if Path(a).exists()]
     w = MainWindow(paths, host)
     w.show()
+    QTimer.singleShot(600, w.first_tour)
     if host:
         w.raise_()
         w.activateWindow()

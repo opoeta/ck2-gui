@@ -358,6 +358,7 @@ class KeyTab(QWidget):
                               ("clear", tr("Clear queue"), self._clear)):
             b = ui.IconButton(icon, tip)
             b.clicked.connect(fn)
+            b.setVisible(not self.host)  # a plugin sent one clip, and gets one back
             head.lay.addWidget(b)
             self._idle_btns.append(b)
         ql.addWidget(head)
@@ -367,6 +368,7 @@ class KeyTab(QWidget):
         self.list.setMouseTracking(True)
         self.list.setFrameShape(QFrame.Shape.NoFrame)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setAcceptDrops(not self.host)
         self.list.paths_dropped.connect(self.add_paths)
         self.list.currentRowChanged.connect(self._select_job)
         self.list.itemSelectionChanged.connect(self._actions)  # "Apply" is for all the selected clips
@@ -409,6 +411,10 @@ class KeyTab(QWidget):
         b.clicked.connect(self._add_folder)
         foot.addWidget(self.add_btn, 1)
         foot.addWidget(b)
+        if self.host:
+            self.add_btn.hide()
+            b.hide()
+            foot.setContentsMargins(0, 0, 0, 0)
         ql.addLayout(foot)
         self._del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), self.list)
         self._del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -702,6 +708,7 @@ class KeyTab(QWidget):
             self.deliver = QCheckBox(tr("Give the adjusted file to the program that opened this window"))
             ui.Wrap(self.deliver)
             f.addRow(self.deliver)
+            self.deliver.setVisible(bool(self.host))
 
         g, f = section("frames", tr("Image sequences"), False, "out")
         self.fps = ui.Number(2, 1)
@@ -758,8 +765,8 @@ class KeyTab(QWidget):
             self.fmt.addItem(tr("Video (H.264, cutout as ProRes 4444)"), "video")
             self.fmt.addItem(tr("16-bit PNG sequences"), "png")
         else:
-            self.fmt.addItem(tr("Video (preview)"), "video")
-            self.fmt.addItem(tr("EXR (linear, HDR)"), "exr")
+            self.fmt.addItem(tr("MP4 video (light, 8-bit)"), "video")
+            self.fmt.addItem(tr("EXR sequence (best quality)"), "exr")
             self.fmt.setToolTip(tr("Video: preview quality, no HDR.\nEXR: image sequences, scene-linear, with HDR."))
         self.fmt.setAccessibleName(ui.label(tr("Format:")).text())
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
@@ -844,7 +851,7 @@ class KeyTab(QWidget):
         self.start_btn.setIcon(ui.icon("send" if self.host else "play", C["onacc"], on=C["onacc"]))
         self.start_btn.setToolTip((tr("Keys the clip and sends the result to {name}", name=self.host["name"])
                                    if self.host else tr("Key all clips")) + f" ({nat_run})")
-        self.start_btn.clicked.connect(self.start)
+        self.start_btn.clicked.connect(lambda: self.start())
         self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setIcon(ui.icon("stop", C["t1"]))
         self.stop_btn.setToolTip("Esc")
@@ -1047,9 +1054,24 @@ class KeyTab(QWidget):
         if not self._running and self._test is None:
             self._idle_status()
 
+    def _lead(self, mark: bool):
+        """The blue button is the next step: after an empty result that is marking, not the same key again."""
+        self.mark_btn.setVisible(mark)
+        for b, on, icon in ((self.mark_btn, mark, "hint"), (self.start_btn, not mark, "")):
+            if b.objectName() != ("primary" if on else ""):
+                b.setObjectName("primary" if on else "")
+                b.style().unpolish(b)
+                b.style().polish(b)
+            if icon:
+                b.setIcon(ui.icon(icon, C["onacc"], on=C["onacc"]))
+        self._actions()
+
     def _idle_status(self):
         """What the delivery says while nothing runs."""
-        self.mark_btn.hide()
+        self._lead(False)
+        if self.jobs and self.s.problem():
+            self.status_line.set("warn", tr("Install the engine in Settings first."))
+            return
         n, done = len(self.jobs), sum(j.status == "done" for j in self.jobs)
         old = list(filter(self._outdated, self.jobs))
         j = self._sel()
@@ -1110,7 +1132,8 @@ class KeyTab(QWidget):
         self.start_btn.setEnabled(ready and not running and not testing and bool(self.jobs))
         self.stop_btn.setIcon(ui.icon("stop", C["t1"]) if self.stop_btn.isEnabled() else QIcon())
         applies = self._to_apply()
-        self.start_btn.setIcon(ui.icon("check" if applies else "send" if self.host else "play", C["onacc"], on=C["onacc"]))
+        ink = C["onacc" if self.start_btn.objectName() else "t1"]
+        self.start_btn.setIcon(ui.icon("check" if applies else "send" if self.host else "play", ink, on=ink))
         if FINE:
             self.fine.setEnabled(self._sel() is not None and not running)
         if applies:
@@ -1125,7 +1148,7 @@ class KeyTab(QWidget):
                                    else tr("Key all clips"))
         if self.host:
             self.send_btn.setEnabled(not running and not testing and bool(self.jobs)
-                                     and self.jobs[0].status == "done")
+                                     and self.jobs[0].status == "done" and not self._is_empty(self.jobs[0]))
         self.preview.test_btn.setEnabled(ready and not running and not testing and self._sel() is not None)
         if self.progress.maximum() > 0 and self.progress.value() == self.progress.maximum() and not running:
             self.progress.set_state("ok")
@@ -1666,6 +1689,8 @@ class KeyTab(QWidget):
                 self._select_job(r)
 
     def _add_files(self):
+        if self.host:
+            return
         files, _ = QFileDialog.getOpenFileNames(
             self, tr("Add clips"), self.s.get("key/last_dir", str(Path.home())),
             tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.webm "
@@ -1675,6 +1700,8 @@ class KeyTab(QWidget):
             self.add_paths([Path(f) for f in files])
 
     def _add_folder(self):
+        if self.host:
+            return
         d = QFileDialog.getExistingDirectory(
             self, tr("Add an image sequence, shot folder or batch folder"),
             self.s.get("key/last_dir", str(Path.home())))
@@ -1683,6 +1710,8 @@ class KeyTab(QWidget):
             self.add_paths([Path(d)])
 
     def _remove_selected(self):
+        if self.host:
+            return
         if self.runner.running:
             return
         rows = sorted({i.row() for i in self.list.selectedIndexes()}, reverse=True)
@@ -1835,6 +1864,7 @@ class KeyTab(QWidget):
             src += self._test_srcs
         if FINE:
             self.fine.note.setVisible(not any(x.fine for x in src))
+        self.preview.set_adjusts(bool(j.refine))
         self.preview.set_sources(src, prefer)
         if prefer is None and self._tab() == "fine":
             self._show_fine()
@@ -1934,6 +1964,7 @@ class KeyTab(QWidget):
         self._note_blue()
         self._summaries()
         self._say_done()
+        self.preview.set_adjusts(bool(j.refine))
         self._actions()
         if not self._running and self._test is None:
             self._idle_status()
@@ -2064,7 +2095,7 @@ class KeyTab(QWidget):
     def _say_empty(self, j: Job):
         self.status_line.set("warn", self._empty_text(j))
         self._marks_job = j
-        self.mark_btn.show()
+        self._lead(True)
         self.sections["hint"].set_open(True)
 
     @staticmethod
@@ -2221,7 +2252,13 @@ class KeyTab(QWidget):
             tr("{name} is still working and needs the GPU. Stop it and start keying?", name=tr(other)),
             tr("Stop and key"), tr("Cancel"))
 
-    def start(self):
+    def key_clip(self, j: Job):
+        """From the Mask screen: this clip, with the hint just made for it."""
+        if j in self.jobs:
+            self.list.setCurrentRow(self.jobs.index(j))
+            self.start(j)
+
+    def start(self, only: Job | None = None):
         if self._running or self._test:
             return
         todo = self._to_apply()
@@ -2249,7 +2286,7 @@ class KeyTab(QWidget):
                                    "Choose a hint file for each, or set Hint to 'No hint':")
                                 + "\n" + "\n".join(bad))
             return
-        todo = [self._sel()] if self._only_this() else [j for j in self.jobs if j.status != "done" or self._outdated(j)]
+        todo = [only] if only else [self._sel()] if self._only_this() else [j for j in self.jobs if j.status != "done" or self._outdated(j)]
         if not todo:
             if not self.jobs:
                 QMessageBox.information(self, tr("Nothing to do"),

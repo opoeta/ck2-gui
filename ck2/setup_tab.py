@@ -12,7 +12,7 @@ from PySide6.QtCore import QLocale, QProcess, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
@@ -357,6 +357,8 @@ class SetupTab(QWidget):
         cols.setSpacing(0)
         root.addLayout(cols, 1)
         self._cols: list[QWidget] = []
+        self._sides: list[QWidget] = []  # what waits until the engine is there
+        self._first = True  # the engine was never installed: nothing else matters yet
 
         def column(title: str) -> QVBoxLayout:
             col = QWidget()
@@ -367,6 +369,7 @@ class SetupTab(QWidget):
             head.lay.setContentsMargins(16, 0, 16, 0)
             cl.addWidget(head)
             w = QWidget()
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # texts wrap at the column's width
             lay = QVBoxLayout(w)
             lay.setContentsMargins(16, 12, 16, 16)
             lay.setSpacing(8)
@@ -377,7 +380,9 @@ class SetupTab(QWidget):
             scroll.setWidget(w)
             cl.addWidget(scroll, 1)
             if self._cols:
-                cols.addWidget(ui.line(vertical=True))
+                self._sides.append(ui.line(vertical=True))
+                cols.addWidget(self._sides[-1])
+                self._sides.append(col)
             cols.addWidget(col, 0 if self._cols else 1)
             self._cols.append(col)
             return lay
@@ -477,7 +482,11 @@ class SetupTab(QWidget):
         c1.addWidget(self.space_label)
 
         c1.addSpacing(12)
-        c1.addWidget(ui.head(tr("What is installed")))
+        self.have_head = ui.head(tr("What is installed"))
+        c1.addWidget(self.have_head)
+        self.first_note = QLabel(tr("The engine is missing. This is the only step: a download of about 12 GB."))
+        self.first_note.setWordWrap(True)
+        c1.addWidget(self.first_note)
         btns = QHBoxLayout()
         btns.setSpacing(8)
         self.run_all_btn = QPushButton(tr("Install / repair everything"))
@@ -500,7 +509,9 @@ class SetupTab(QWidget):
         self.progress.setAccessibleName(tr("Progress"))
         c1.addWidget(self.progress)
 
-        have = QGridLayout()  # every part of the app in one list; the engine's steps are details of its first line
+        self.have = QWidget()
+        have = QGridLayout(self.have)  # every part of the app in one list; the engine's steps are details of its first line
+        have.setContentsMargins(0, 0, 0, 0)
         have.setColumnStretch(0, 1)
         have.setHorizontalSpacing(10)
         self.parts: dict[str, ui.StatusLine] = {}
@@ -511,11 +522,11 @@ class SetupTab(QWidget):
             self.parts[key].setMinimumWidth(170)
             have.addWidget(self.parts[key], i, 1, Qt.AlignmentFlag.AlignVCenter)
             if key in ("remove", "train"):  # installed on their own screens
-                b = QPushButton(tr("Open"))
-                b.setAccessibleName(f"{tr('Open')}: {text}")
+                b = QPushButton(tr("Go to the screen"))
+                b.setAccessibleName(f"{tr('Go to the screen')}: {text}")
                 b.clicked.connect(lambda _=False, key=key: self.open_screen.emit(key))
                 have.addWidget(b, i, 2)
-        c1.addLayout(have)
+        c1.addWidget(self.have)
         c1.addSpacing(8)
         self.details = ui.Section(tr("Details of the engine"), False)  # opens by itself when a step needs attention
         c1.addWidget(self.details)
@@ -605,6 +616,12 @@ class SetupTab(QWidget):
         bad = next((x for x in ("failed", "missing", "running", "checking") if x in states), "")
         icon, text = STATUS_STYLE[bad] if bad else ("ok", N_("Installed")) if jobs.venv_python(eng).exists() else STATUS_STYLE["missing"]
         self.parts["engine"].set(icon, tr(text))
+        self._first = not jobs.venv_python(eng).exists() or self._first and bool(bad)
+        for w in (*self._sides, self.have, self.have_head, self.check_btn):
+            w.setVisible(not self._first)
+        self.details.setVisible(not self._first or "failed" in states)
+        self.first_note.setVisible(self._first)
+        self.run_all_btn.setText(tr("Install now") if self._first else tr("Install / repair everything"))
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -625,7 +642,7 @@ class SetupTab(QWidget):
         lbl, _ = self.rows[step.key]
         lbl.set(icon, tr(label))
         lbl.setToolTip(tip)
-        if state in ("missing", "failed"):
+        if state == "failed":
             self.details.set_open(True)
         if len(self._state) == len(self.steps):
             self._show_parts()

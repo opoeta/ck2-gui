@@ -23,7 +23,7 @@ from .icons import ICONS
 
 # One accent. Contrast on the window colour: text 14.9:1, grey text 7.8:1, accent 6.6:1, control outlines 3.9:1.
 C = dict(bg0="#0C0D0E", bg1="#16171A", bg2="#1F2124", bg3="#2A2D32", field="#0F1012", line="#2B2E33",
-         line2="#6B717A", edge="#3A3E44", t1="#E9EAEC", t2="#A7ACB3", t3="#70757D", acc="#4D9FFF",
+         line2="#6B717A", edge="#5E646D", t1="#E9EAEC", t2="#A7ACB3", t3="#70757D", acc="#4D9FFF",
          acch="#72B4FF", accp="#3585E6", onacc="#07182B", accsoft="#1B2A3F", ok="#4CC38A", warn="#E5B454",
          err="#FF6B6B", rail="#111214", deep="#131416")
 STATE_COLOR = {"ok": C["ok"], "warn": C["warn"], "err": C["err"], "run": C["acc"], "queue": C["t2"],
