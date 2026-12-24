@@ -24,7 +24,7 @@ don't know.
 | Command | Needs | Does |
 |---|---|---|
 | `info` | – | Versions, graphics card, `problem` (why it can't run yet, or null), which extra models are installed |
-| `key` | `--input`, `--output_dir` | Keys one clip. Options: `--outputs alpha fg cutout checker`, `--format video\|exr`, `--hint_first`, `--hint_video`, `--despill`, `--fps`, `--linear`, `--low_vram`, `--frames` |
+| `key` | `--input`, `--output_dir` | Keys one clip. Options: `--outputs alpha fg cutout checker`, `--format video\|exr`, `--hint_first`, `--hint_video`, `--hint_quality` (0 to 1, default 0.95), `--despill`, `--fps`, `--linear`, `--window 80\|48\|24\|8\|1` (default: by free memory), `--low_vram`, `--shared_vram`, `--frames` |
 | `remove` | `--input`, `--masks`, `--output` | Paints an object out. `--masks` is a folder with one PNG per frame, white = erase. Options: `--method propainter\|minimax`, `--lines`, `--grow`, `--linear` |
 | `train` | `--original`, `--finished`, `--model` | TuNet: learns the change from one side to the other. Runs until `cancel`, which saves and ends with `done`. `progress` has `total` 0 and a `loss`. Starts again from the model if the folder has one. Options: `--resolution`, `--size`, `--batch_size`, `--flip`, `--affine`, `--gamma` |
 | `apply` | `--model`, `--input` | TuNet: runs the model on a clip. Option: `--output` |

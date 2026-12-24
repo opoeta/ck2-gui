@@ -222,13 +222,17 @@ def key(a, run):
         return None
     if a.hint_first or a.hint_video:
         job.hint_mode, job.hint_path = ("first", a.hint_first) if a.hint_first else ("video", a.hint_video)
+        job.hint_path = job.hint_path.resolve()  # the engine runs in its own folder
     job.out_dir = a.output_dir.resolve()
     job.out_dir.mkdir(parents=True, exist_ok=True)
     s.temp_dir.mkdir(parents=True, exist_ok=True)
     rs = jobs.RunSettings(temp_dir=s.temp_dir, outputs=a.outputs, output_format=a.format,
                           despill=a.despill, frame_fps=a.fps, frame_linear=a.linear, low_vram=a.low_vram,
-                          auto_memory=not a.low_vram, num_frames=a.frames,
-                          shared_vram=False)  # the host is using the card too: spilling takes hours
+                          num_frames=a.frames, hint_quality=a.hint_quality, carry_hint_quality=a.hint_quality,
+                          shared_vram=a.shared_vram)  # off: the host is using the card too, spilling takes hours
+    if a.window or a.low_vram:
+        rs.auto_memory, rs.hann_chunk = False, a.window or rs.hann_chunk
+        rs.hann_stride = max(1, rs.hann_chunk // 2)
     state = {}
 
     def line(t):
@@ -373,10 +377,13 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument("--format", choices=("video", "exr"), default="video")
     k.add_argument("--hint_first", type=Path, help="matte of the first frame")
     k.add_argument("--hint_video", type=Path, help="matte of the whole clip")
+    k.add_argument("--hint_quality", type=float, default=0.95, help="how much to trust the matte, 0 to 1")
     k.add_argument("--despill", type=float, default=0.5)
     k.add_argument("--fps", type=float, default=24, help="for folders of frames")
     k.add_argument("--linear", action="store_true", help="the frames are scene-linear")
+    k.add_argument("--window", type=int, choices=jobs.CHUNKS, help="temporal window, in frames (default: by free memory)")
     k.add_argument("--low_vram", action="store_true")
+    k.add_argument("--shared_vram", action="store_true", help="may go on in shared GPU memory when the card's is full")
     k.add_argument("--frames", type=int, default=-1, help="only the first N frames")
     k.set_defaults(fn=key)
 
