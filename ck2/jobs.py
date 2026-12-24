@@ -343,7 +343,7 @@ def out_key(job: Job, s: RunSettings) -> tuple[str, str]:
 VRAM_HOOK = """\
 # CorridorKey: keep PyTorch inside the GPU's own memory (no spill into shared GPU memory).
 import os
-if os.environ.get("CK2_NO_SHARED_VRAM") == "1":
+if os.name == "nt" or os.environ.get("CK2_NO_SHARED_VRAM") == "1":
     try:
         import subprocess
         import torch
@@ -356,13 +356,14 @@ if os.environ.get("CK2_NO_SHARED_VRAM") == "1":
                 gpu = "GPU-%s" % torch.cuda.get_device_properties(device or 0).uuid
                 out = subprocess.run(["nvidia-smi", "-i", gpu, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
                                      capture_output=True, text=True, timeout=10, creationflags=0x08000000).stdout
-                free = min(free, int(out) << 20)
+                # Never below 9 GB (a 24-frame window at 1080p): sharing the GPU is slow, but running out fails the key.
+                free = min(free, max(int(out) << 20, 9 << 30))
             except Exception:
                 pass  # what PyTorch said
             return free, total
         if os.name == "nt":
             torch.cuda.mem_get_info = free_now  # the engine picks its window size from it too
-        if torch.cuda.is_available():
+        if os.environ.get("CK2_NO_SHARED_VRAM") == "1" and torch.cuda.is_available():
             for i in range(torch.cuda.device_count()):
                 free, total = torch.cuda.mem_get_info(i)
                 frac = max(0.05, min(0.98, (free - (512 << 20)) / total))

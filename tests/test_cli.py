@@ -40,4 +40,23 @@ with tempfile.TemporaryDirectory() as td:
     assert "CK2_EMPTY_HINTS" not in env  # black frames of the user's own hint count
     s = jobs.RunSettings(carry_hint=False, temp_dir=td)
     assert "--no_carry_hint" in jobs.build_args(jobs.jobs_from_paths([clip])[0], s, td)  # without a hint too
+
+# The start-up hook believes the driver about free GPU memory, but never leaves the engine too little to run.
+if sys.platform == "win32":
+    import os
+    import subprocess
+    from unittest import mock
+    G = 1 << 30
+    for driver, shared, says, limit in ((10 * G, False, 10, 9.5 / 16), (1 * G, False, 9, 8.5 / 16), (10 * G, True, 10, None)):
+        limits = []
+        cuda = types.SimpleNamespace(
+            mem_get_info=lambda device=None: (14 * G, 16 * G), is_available=lambda: True, device_count=lambda: 1,
+            get_device_properties=lambda device: types.SimpleNamespace(uuid="x"),
+            set_per_process_memory_fraction=lambda frac, device: limits.append(frac))
+        with (mock.patch.dict(sys.modules, torch=types.SimpleNamespace(cuda=cuda)),
+              mock.patch.dict(os.environ, CK2_NO_SHARED_VRAM="0" if shared else "1"),
+              mock.patch.object(subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=str(driver >> 20)))):
+            exec(jobs.VRAM_HOOK, {})
+            free = cuda.mem_get_info()[0]
+        assert free == says * G and limits == ([limit] if limit else []), (driver, free, limits)
 print("ok")
