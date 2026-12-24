@@ -509,6 +509,7 @@ class Timeline(QSlider):
 
 class RotoTab(QWidget):
     applied = Signal(object)  # Job
+    request_key = Signal()
     request_setup = Signal()
     _tabs: list = []  # the Mask and the Remove tab: only one keeps a model in GPU memory
     NAME = NS = ""    # set by each: its name, and its settings keys
@@ -556,6 +557,7 @@ class RotoTab(QWidget):
         self._quiet = True  # controls are being set, not used
         self._prompt_dirty = False
         self._prompt_busy = False
+        self._handed = False  # the Key screen has what was made of this clip
         self._extract: QProcess | None = None
         self._tick = QTimer(self, singleShot=True, interval=80)
         self._tick.timeout.connect(self._refresh)
@@ -639,7 +641,9 @@ class RotoTab(QWidget):
         self.view.clicked.connect(self._on_click)
         self.view.boxed.connect(self._on_box)
         self.view.lassoed.connect(self._on_lasso)
-        self.view.wanted.connect(lambda: self._extract or self.nframes or self.available() or self.open_clip())
+        self.view.wanted.connect(self._wanted_clip)
+        self.view.setAcceptDrops(False)  # the screen takes them
+        self.setAcceptDrops(True)
         self.view.zoomed.connect(self._zoomed)
         self.legend = QLabel(self.view)  # what is on the picture
         self.legend.setStyleSheet("background:rgba(0,0,0,184); color:#FFFFFF; font-size:10px; font-weight:bold; "
@@ -728,19 +732,24 @@ class RotoTab(QWidget):
         self.clip_combo.setAccessibleName(tr("Clip"))
         self.clip_combo.activated.connect(lambda _: self.open_clip())
         f.addRow(self.clip_combo)
+        self.add_btn = QPushButton(tr("Add clip…"))
+        self.add_btn.clicked.connect(lambda: self._add_clip())
+        self.add_btn.setVisible(not self.key.host)  # a plugin brings its own clip
+        f.addRow(self.add_btn)
         self.load_btn = QPushButton(tr("Load clip"))
         self.load_btn.clicked.connect(lambda: self.open_clip(force=self.nframes > 0))
         self.model_combo = ui.Combo()
         self._narrow(self.model_combo)
         self.model_combo.setAccessibleName(tr("Model:").rstrip(":："))
         for mid, text in MODELS:
-            self.model_combo.addItem(tr(text), mid)
+            self._add_model(mid, tr(text))
         default = "facebook/sam2.1-hiera-large" if BACKEND == "cuda" else "facebook/sam2.1-hiera-base-plus"
         self.model_combo.setCurrentIndex(max(0, self.model_combo.findData(
             self.s.get(f"{self.ns}/model", default))))
         f.addRow(ui.label(tr("Model:"), 84), self.model_combo)
         f.addRow(self.load_btn)
-        self.clip_info = ui.muted(tr("Add clips in the Key screen, then load one here."), note=True)
+        self.clip_info = ui.muted("", note=True)
+        self.clip_info.hide()
         f.addRow(self.clip_info)
 
         f = self._step(pl, tr(self.GROUP_TEXT))
@@ -775,7 +784,7 @@ class RotoTab(QWidget):
         self.hold.toggled.connect(lambda on: self.s.set(f"{self.ns}/hold", on))
         ui.Wrap(self.hold)
         f.addRow(self.hold)
-        self.track_btn = QPushButton(tr("Track clip"))
+        self.track_btn = QPushButton(tr("Track again"))  # the first time it is the button at the bottom
         self.track_btn.setIcon(ui.icon("play", ui.C["t1"]))
         self._track_tip = tr("Follow the selection through every frame of the clip.")
         self.track_btn.clicked.connect(lambda: self.track())
@@ -810,7 +819,10 @@ class RotoTab(QWidget):
         self.apply_btn.setObjectName("primary")
         self.apply_btn.setProperty("big", True)
         self.state = ui.StatusLine()  # what the clip needs next
-        for w in (self.state, self.uses, self.apply_status, self.prog, self.apply_btn, self.stop_btn):
+        self.go_btn = QPushButton(tr("Go to the Key screen"))  # what was made here goes on there
+        self.go_btn.setIcon(ui.icon("key", ui.C["t1"]))
+        self.go_btn.clicked.connect(self.request_key.emit)
+        for w in (self.state, self.uses, self.apply_status, self.go_btn, self.prog, self.apply_btn, self.stop_btn):
             fl.addWidget(w)
         rl.addWidget(ui.line())
         rl.addWidget(foot)
@@ -832,6 +844,35 @@ class RotoTab(QWidget):
         self.obj_combo.currentIndexChanged.connect(lambda _: self._tick.start())
         QApplication.instance().focusChanged.connect(self._let_go)
         self._set_tool(self.s.get(f"{self.ns}/tool", "point") or "point")
+
+    def _add_model(self, mid: str, text: str):
+        """The list has the name, its tooltip what it is good for."""
+        self.model_combo.addItem(text.split(" – ")[0], mid)
+        self.model_combo.setItemData(self.model_combo.count() - 1, text, Qt.ItemDataRole.ToolTipRole)
+
+    def _wanted_clip(self):
+        """A click in the empty viewer."""
+        if not (self._extract or self.nframes or self.available()):
+            self.open_clip() if self.key.jobs else self._add_clip()
+
+    def _add_clip(self, paths: list[Path] | None = None):
+        """Into the one queue of all the screens, and open here."""
+        if self.key.host or self.working():
+            return
+        n = len(self.key.jobs)
+        self.key.add_paths(paths) if paths else self.key._add_files()
+        if len(self.key.jobs) > n:
+            self.refresh_clips()
+            self.clip_combo.setCurrentIndex(self.clip_combo.findData(n))
+            self.open_clip()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and not self.key.host:
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self._add_clip([Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()])
+        e.acceptProposedAction()
 
     def _step(self, pl, title: str):
         f = ui.step(pl, title)
@@ -909,7 +950,7 @@ class RotoTab(QWidget):
         """What the viewer says while the clip in the list isn't loaded."""
         idx = self.clip_combo.currentData()
         if idx is None or idx >= len(self.key.jobs):
-            return tr("Add clips in the Key screen first.")
+            return tr("Click here to add a clip, or drop a file.")
         return tr("Click here to load {name}. SAM then uses GPU memory.", name=self.key.jobs[idx].name)
 
     def _auto_load(self):
@@ -1017,7 +1058,7 @@ class RotoTab(QWidget):
             self.clip_combo.setCurrentIndex(cur)
         self.clip_combo.blockSignals(False)
         if self.job is None:
-            self.clip_info.setVisible(not self.key.jobs)  # "Add clips…": the viewer says how to load the one chosen
+            self.clip_info.hide()  # the viewer says how to load one
         if not self.nframes:
             why = self.available()
             self.view.set_message(why or self._invite())
@@ -1052,7 +1093,8 @@ class RotoTab(QWidget):
             then()
             return
         self.s.set(f"{self.ns}/model", mid)
-        self.log.line(tr("Loading {model} (the first time downloads it from Hugging Face)…", model=mid))
+        self.log.feed(f"{mid}\n")
+        self.log.line(tr("Getting the selection ready… (the first time downloads its model)"))
         self.track_status.setText(tr("Loading SAM…"))
 
         def done(r):
@@ -1133,11 +1175,12 @@ class RotoTab(QWidget):
         self.job, self.dir = j, self._roto_dir(j)
         self.nframes = 0
         self.view.clear_frame(tr("Loading {name}…", name=j.name))
-        folder = tr("Working folder: {folder}", folder=ui.foldable(self.dir))
+        self._handed = False
+        paths = f"{self._source(j)}\n" + tr("Working folder: {folder}", folder=self.dir)
         self.clip_info.show()
-        self.clip_info.setText(f"<b>{html.escape(j.name)}</b><br>{ui.foldable(self._source(j))}<br>"
-                               f"<span style='color:#9a9a9a'>{folder}</span>")
-        self.clip_info.setMinimumHeight(self.clip_info.heightForWidth(270))  # a pane that scrolls gives it too little
+        self.clip_info.setText(f"<b>{html.escape(j.name)}</b>")
+        self.clip_info.setToolTip(paths)
+        self.log.feed(paths + "\n")
         self._load_state()
         self.apply_status.setText("")
         self.prog.setValue(0)
@@ -1481,9 +1524,9 @@ class RotoTab(QWidget):
         n_prompt = sum(1 for f in range(self.nframes) if self._has_prompts(f)) if self.nframes else 0
         if self.tracked and not self.stale:
             txt = "✓ " + tr("Tracking finished. Frames: {n}. Check the clip. If the mask drifts on a frame, "
-                            "fix it and press Track clip again.", n=self.nframes)
+                            "fix it and press Track again.", n=self.nframes)
         elif self.tracked and self.stale:
-            txt = tr("The selection changed after tracking. Press Track clip again.")
+            txt = tr("The selection changed after tracking. Press Track again.")
         elif n_prompt:
             txt = tr("Frames with a selection: {n}. When the mask looks right, press Track clip.", n=n_prompt)
         else:
@@ -1515,7 +1558,7 @@ class RotoTab(QWidget):
         masks = self.dir / "masks"
         for sub in ("masks", "objects", "matte"):
             shutil.rmtree(self.dir / sub, ignore_errors=True)
-        self.tracked = self.stale = self._stopped_by_user = False
+        self.tracked = self.stale = self._stopped_by_user = self._handed = False
         self.edges_used = ""
         self.prog.setRange(0, self.nframes)
         self.prog.setValue(0)
@@ -1742,6 +1785,11 @@ class RotoTab(QWidget):
         self.apply_btn.setEnabled(action is not None and not self.worker.busy())
         self.state.set(kind, note)
         self.state.setVisible(bool(note) and not self.working())
+        self.track_btn.setVisible(self.tracked and action != self.track)
+        waits = action is not None and not self.apply_btn.isEnabled() and not self.working()
+        self.apply_btn.setToolTip(tr("SAM is getting ready: this button lights up when it is.") if waits else
+                                  "" if action else note)
+        self.go_btn.setVisible(self._handed and not self.working())
         self.apply_status.setVisible(bool(self.apply_status.text()))
 
     # ================================================================ state

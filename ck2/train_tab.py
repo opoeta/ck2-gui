@@ -246,8 +246,6 @@ class TrainTab(QWidget):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         head = ui.PaneHeader(tr("Train"))
-        head.lay.addStretch()
-        head.lay.addWidget(ui.muted("TuNet", wrap=False))
         rl.addWidget(head)
         panel = QWidget()
         panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -255,6 +253,10 @@ class TrainTab(QWidget):
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
 
+        what = _wrap_label(tr("Retouch a few frames by hand; the app learns it and repeats it on the whole clip."), grey=True)
+        what.setContentsMargins(12, 10, 12, 10)
+        pl.addWidget(what)
+        pl.addWidget(ui.line())
         self.install_box = QWidget()
         ol = QVBoxLayout(self.install_box)
         ol.setContentsMargins(0, 0, 0, 0)
@@ -328,6 +330,10 @@ class TrainTab(QWidget):
 
         f = ui.step(pl, tr("3 · Use it"))
         self.source = self._path_row(f, tr("Clip:"), "train/source", video=True)
+        self.queue_btn = QPushButton(tr("Use the clip of the queue"))
+        self.queue_btn.setToolTip(tr("The one selected on the Key screen."))
+        self.queue_btn.clicked.connect(self._from_queue)
+        f.addRow(self.queue_btn)
         self.apply_btn = QPushButton(tr("Apply to clip"))
         self.apply_btn.clicked.connect(self.apply)
         f.addRow(self.apply_btn)
@@ -371,6 +377,12 @@ class TrainTab(QWidget):
         ui.align_labels(panel)
         self.model.textChanged.connect(lambda _: self._model_changed())
         self._model_changed()
+
+    def _from_queue(self):
+        j = self.key._sel()
+        if j:
+            self.source.setText(str(j.input))
+            self.s.set("train/source", self.source.text())
 
     def _path_row(self, form: QFormLayout, label: str, key: str, video: bool = False) -> QLineEdit:
         edit = QLineEdit(self.s.get(key, ""))

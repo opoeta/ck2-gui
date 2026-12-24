@@ -742,6 +742,8 @@ class PreviewPane(QWidget):
         for z in ZOOMS:
             self.zoom_combo.addItem(f"{int(z * 100)}%" if z else tr("Fit"), z)
         self.zoom_combo.activated.connect(lambda _: self.set_zoom(self.zoom_combo.currentData()))
+        self.combo.setToolTip(tr("Show"))  # a narrow window hides the labels
+        self.bg_combo.setToolTip(tr("Background"))
         for w in (self._labels[0], self.combo, self._labels[1], self.bg_combo, self.zoom_combo):
             h.addWidget(w)
         lay.addWidget(bar)
@@ -892,7 +894,7 @@ class PreviewPane(QWidget):
         combos = (self.combo, self.bg_combo, self.zoom_combo)
         for b in modes[:3]:
             b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        for c, w in zip(combos, (110, 96, 78) if self._small else (132, 118, 86)):
+        for c, w in zip(combos, (110, 90, 96) if self._small else (132, 118, 86)):
             c.setFixedWidth(w)
         # added up here: the layout's own size is only right after its next event
         rest = [self.before_btn, self.near_btn, *self._labels, *combos]

@@ -257,6 +257,12 @@ def test_host(td, K, s):
         k._all_finished()
         assert len(sent) == want and not k.stop_btn.isEnabled(), (status, stopped, sent)
         assert len(checks) == 1 - want  # what goes back doesn't wait for the frames to check
+    sent.clear()
+    j.status, j.empty, k._stop_all = "done", True, False
+    k._set_running(True)
+    k._all_finished()
+    assert not sent and not k.mark_btn.isHidden() and k.clip_state(j)[0] == "warn"  # black from start to end: not sent by itself
+    j.empty = False
     note = lambda: json.loads((out / "ck2_progress.json").read_text(encoding="utf-8"))
     k._set_running(True)
     k._phase = 'clip'
@@ -572,8 +578,11 @@ def test_check(td, K, s):
         (out / f"check_{x}.mp4").write_bytes(b"engine")
     # it starts by itself once the run is over, not before
     k._cur, k._cur_settings, k._run_list, j.status = j, rs, [], "running"
-    k._run_list = []
+    k._run_list, proof = [], []
+    k.prover.run = proof.append
     k._on_job_finished(True)
+    assert proof[0][0].argv[-2:] == ["empty", str(out / "check_alpha.mp4")] and not ran
+    k._job_ended(True)
     assert not k._running and len(ran) == 1 and "check.py" in ran[0][0].argv[1] and P.check_btn.text() == "Stop checking"
     job = json.loads(Path(ran[0][0].argv[-1]).read_text(encoding="utf-8"))
     assert Path(job["alpha"]).name == "check_alpha.mp4" and Path(job["out"]) == out / "check.check.json"
@@ -1004,6 +1013,7 @@ def test_mask(td, K, s):
         os.utime(f, (n + 1, n + 1))  # the second one is newer
     files = lambda: {f: f.read_bytes() for d in ("shot_roto", "shot_rotomatte") for f in (td / d).rglob("*") if f.is_file()}  # noqa: E731
     before = files()
+    s.set("roto/garbage", True)  # off unless the user ticked it
     t = MaskTab(s, k)
     for w in t.drawers:
         w.ask = lambda *a: None  # no engine here: nothing is drawn

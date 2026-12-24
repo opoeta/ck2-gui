@@ -180,6 +180,8 @@ def test_files():
         for src in ("a_alpha_exr", "a_alpha.mp4"):
             out = td / "r.json"
             (td / "job.json").write_text(json.dumps({"alpha": str(td / src), "stamp": [src, 1], "out": str(out)}))
+            p = subprocess.run([sys.executable, str(ROOT / "ck2" / "check.py"), "empty", str(td / src)], capture_output=True, text=True)
+            assert p.stdout.split() == ["filled"], p
             p = subprocess.run([sys.executable, str(ROOT / "ck2" / "check.py"), "measure", str(td / "job.json")],
                                capture_output=True, text=True)
             assert p.returncode == 0 and "check 12/12" in p.stdout, p.stderr

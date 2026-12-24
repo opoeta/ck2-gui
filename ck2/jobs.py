@@ -129,6 +129,7 @@ class Job:
     note: str = ""
     original_input: Path | None = None  # set when Roto swapped in a garbage-matted copy
     roto_dir: Path | None = None
+    empty: bool = False        # the last key came out black from start to end
     made: list[str] | None = None  # the recipe() its outputs were made with
     refine: dict = field(default_factory=dict)  # fine adjust: only what differs from refine.DEFAULT
     marks: list[int] | None = None  # the three frames of the test; None = the default ones
@@ -340,6 +341,41 @@ def out_key(job: Job, s: RunSettings) -> tuple[str, str]:
 # keeps PyTorch inside the GPU's own memory, so running out of it is an error
 # instead of a slow spill into shared GPU memory (system RAM). The engine itself
 # isn't changed.
+TURN_HOOK = """\
+# One engine at a time on this computer, whether the app or a plugin started it: each one counts on all of the GPU.
+# The system drops the lock when the process ends, however it ends. The same file as in the OpenFX plugin's runner.
+import os
+import sys
+if any(a.endswith(("infer.py", "apple_gpu.py")) for a in getattr(sys, "orig_argv", ())):
+    import errno
+    import time
+    turn = None
+    try:
+        os.makedirs(os.path.expanduser("~/.ck2-gui"), exist_ok=True)
+        turn = open(os.path.expanduser("~/.ck2-gui/engine.lock"), "a+b", buffering=0)
+    except OSError:
+        pass  # no place for it: go on without waiting
+    told = False
+    while turn:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                turn.seek(0)
+                msvcrt.locking(turn.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError as e:
+            if e.errno not in (errno.EACCES, errno.EAGAIN):
+                break  # a disk that can't lock
+            if not told:
+                print("[ck2] waiting for another key to finish", flush=True)
+            told = True
+            time.sleep(1)
+
+"""
+
 VRAM_HOOK = """\
 # CorridorKey: keep PyTorch inside the GPU's own memory (no spill into shared GPU memory).
 import os
@@ -395,7 +431,7 @@ def engine_hook(shared: bool, hook_dir: Path) -> dict[str, str]:
     from .tools import resource_root
     hook_dir.mkdir(parents=True, exist_ok=True)
     f = hook_dir / "sitecustomize.py"
-    text = VRAM_HOOK + (resource_root() / "ck2" / "cv2_paths.py").read_text(encoding="utf-8") + PATHS_HOOK \
+    text = TURN_HOOK + VRAM_HOOK + (resource_root() / "ck2" / "cv2_paths.py").read_text(encoding="utf-8") + PATHS_HOOK \
         + (resource_root() / "ck2" / "empty_hints.py").read_text(encoding="utf-8")
     if not f.exists() or f.read_text(encoding="utf-8") != text:
         f.write_text(text, encoding="utf-8")
@@ -653,6 +689,13 @@ def check_write(out_dir: Path, clip: str, d: dict):
     part = f.with_name(f.name + ".part")
     part.write_text(json.dumps(d), encoding="utf-8")
     part.replace(f)
+
+
+def empty_cmd(job: Job, s: RunSettings, engine: Path) -> list[str] | None:
+    """argv that tells whether the matte has anybody in it (quick); None: there is no matte."""
+    from .tools import resource_root
+    alpha = find_existing_outputs(job_out_dir(job, s), raw_clip_name(job.input)).get("alpha")
+    return alpha and [str(venv_python(engine)), str(resource_root() / "ck2" / "check.py"), "empty", str(alpha)]
 
 
 def check_cmd(job: Job, s: RunSettings, engine: Path) -> list[str] | None:

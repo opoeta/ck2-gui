@@ -125,7 +125,7 @@ class MaskTab(RotoTab):
 
     def _build_steps(self, pl):
         # ---- step 1: SAM 3 needs the Roto environment, and has a licence of its own
-        self.model_combo.addItem(tr(SAM3[1]), SAM3[0])
+        self._add_model(SAM3[0], tr(SAM3[1]))
         licenses.seal_items(self.model_combo)
         lic = licenses.LicenseRow(self, self.model_combo.currentData())
         self.model_combo.currentIndexChanged.connect(lambda _: lic.set(self.model_combo.currentData()))
@@ -263,7 +263,7 @@ class MaskTab(RotoTab):
         """What a new clip starts with: the last values used, on this screen or on the two before it."""
         g = self.s.get
         yes = lambda k, d: g(k, d, typ=bool)  # noqa: E731
-        return dict(hint=yes("roto/to_hint", True), garbage=yes("roto/garbage", True), matte=yes("roto/to_matte", False),
+        return dict(hint=yes("roto/to_hint", True), garbage=yes("roto/garbage", False), matte=yes("roto/to_matte", False),
                     shapes=yes("roto/to_shapes", False), grow=float(g("roto/grow", 0)), soften=float(g("roto/soften", 4)),
                     limit=float(g("roto/limit", .5)), margin=float(g("roto/margin", 60)), feather=float(g("roto/feather", 30)),
                     screen="auto", edges=g("rotomatte/edges", "matanyone"), lines=0, fine={},
@@ -502,7 +502,7 @@ class MaskTab(RotoTab):
         if self._left(slot, src):
             return
         if not self._ready():
-            answer(None, tr("Track the clip first. If you changed the selection, press Track clip again."))
+            answer(None, tr("Track the clip first. If you changed the selection, press Track again."))
             return
         final = src.label == FINAL
         if final:
@@ -533,7 +533,7 @@ class MaskTab(RotoTab):
         if not has:
             action = None
         elif not objs and not self.tracked:
-            say = tr(self.EMPTY_TEXT)
+            kind, say = "eye", tr(self.EMPTY_TEXT)
         elif not self.tracked:
             pass
         elif not want or want == ["matte"] and not (self.exp_alpha.isChecked() or self.exp_cutout.isChecked()):
@@ -723,6 +723,7 @@ class MaskTab(RotoTab):
             j.roto_dir = self.dir
             j.note = N_("from the Mask screen")
             j.status = "queued" if j.status == "done" else j.status
+            self._handed = True
             self.applied.emit(j)
         if "frames" in m or "keyframes" in m:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._out())))

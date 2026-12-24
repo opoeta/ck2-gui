@@ -35,7 +35,7 @@ HOSTS = {
     "resolve": {"name": "DaVinci Resolve", "os": ("windows", "macos", "linux"),
                 "use": N_("On the Edit page: Workspace > Scripts > CorridorKey")},
 }
-TESTED = {"nuke", "resolve"}  # opened in the real program; the others only ran against stand-ins
+TESTED = {"nuke", "resolve", "aftereffects", "premiere"}  # opened in the real program; the others only ran against stand-ins
 
 
 def effect_there() -> bool:

@@ -8,6 +8,9 @@ needs neither, so another sensitivity doesn't read the video again.
                           of the picture at `scale`, typical: [4],
                           cuts: [frame], boxes: {frame: [x, y, w, h] as parts of the picture}}
 
+  check.py empty ALPHA   Says "empty" if there is nobody in any frame; stops at the first one with somebody, so it
+                         takes a moment for a good key.
+
 It is a suggestion, not a verdict. What it can't see: an edge that is bad in one corner only, a defect that lasts
 three frames or more, a contour a little thinner while the subject moves fast, the first and the last frame of a
 scene, holes and specks smaller than FLOOR."""
@@ -26,6 +29,7 @@ except ImportError:  # the window's own Python has neither: it only needs judge(
     cv2 = np = None
 
 REASONS = ("area", "edge", "holes", "specks")
+NOBODY = 2e-4                   # of the picture: less than this is noise
 FLOOR = (.5, 2.0, 300.0, 50.0)  # never less than this: a walking person's area leaves its range by .5 % without any
                                 # defect, and the holes of moving hair come and go up to 300 px²
 K = 6.0                         # times what is typical (75th percentile) of the clip itself
@@ -200,10 +204,16 @@ def measure(frames, pool, count: int = 0, say=lambda i, n: None) -> dict:
     for i in new:
         s[i - 1:i + 1] = 0  # the ends of a scene, like the ends of the clip: half of their neighbours show something else
     typical = np.percentile(np.abs(s), 75, axis=0).tolist()
-    empty = max(f[0] for f in feat) < 2e-4 * pixels  # nobody in any frame, which no neighbour gives away
+    empty = max(f[0] for f in feat) < NOBODY * pixels  # nobody in any frame, which no neighbour gives away
     return dict(count=len(feat), empty=empty, scale=scale, scores=s.tolist(), typical=typical, cuts=new,
                 boxes={i: b for i, (why, v) in judge(s.tolist(), typical, "high").items()
                        if (b := boxes[i][why if why != "area" else "less" if v < 0 else "more"])})
+
+
+def is_empty(path: str) -> bool:
+    from refine import Clip, plane
+    with ThreadPoolExecutor(2) as readers:
+        return all(np.clip(plane(f), 0, 1).sum() < NOBODY * f.shape[0] * f.shape[1] for f in Clip(path).each(readers))
 
 
 def main(job: dict):
@@ -220,5 +230,7 @@ def main(job: dict):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["measure"] and len(sys.argv) == 3:
         main(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
+    elif sys.argv[1:2] == ["empty"] and len(sys.argv) == 3:
+        print("empty" if is_empty(sys.argv[2]) else "filled")
     else:
         sys.exit(__doc__)

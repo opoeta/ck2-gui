@@ -29,14 +29,20 @@ from .train_tab import TrainTab
 apply_dark_theme = ui.apply_theme  # the name the test scripts know
 
 
+RAIL = 82  # wide enough for "Configurações" and "Einstellungen"
+
+
 class RailButton(QAbstractButton):
-    """One screen of the rail: icon only, its name and shortcut in the tooltip. The active one has a
+    """One screen of the rail: icon and name, what it is for in the tooltip. The active one has a
     lighter square and a bar at the window's edge, so it isn't told by colour alone."""
 
-    def __init__(self, icon: str, name: str, tip: str, parent=None):
+    def __init__(self, icon: str, name: str, tip: str, parent=None, label: str = ""):
         super().__init__(parent)
-        self._icon = icon
-        self.setFixedSize(52, 44)
+        self._icon, self._label = icon, label
+        self.setFixedSize(RAIL, 56 if label else 44)
+        f = self.font()
+        f.setPixelSize(11)
+        self.setFont(f)
         self.setToolTip(tip)
         self.setAccessibleName(name)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -51,7 +57,7 @@ class RailButton(QAbstractButton):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(6, 2, 40, 40)
+        box = QRectF(4, 2, RAIL - 8, self.height() - 4)
         on = self.isChecked()
         if on or self.underMouse():
             p.setPen(Qt.PenStyle.NoPen)
@@ -59,9 +65,13 @@ class RailButton(QAbstractButton):
             p.drawRoundedRect(box, 6, 6)
         if on:
             p.setBrush(QColor(ui.C["acc"]))
-            p.drawRoundedRect(QRectF(0, 10, 2, 24), 1, 1)
+            p.drawRoundedRect(QRectF(0, box.center().y() - 12, 2, 24), 1, 1)
         col = "#FFFFFF" if on else ui.C["t1"] if self.underMouse() else ui.C["t2"]
-        p.drawPixmap(QRectF(16, 12, 20, 20).toRect(), ui.pixmap(self._icon, col, 60))
+        p.drawPixmap(QRectF(RAIL / 2 - 10, 10 if self._label else 12, 20, 20).toRect(), ui.pixmap(self._icon, col, 60))
+        if self._label:
+            p.setPen(QColor(col))
+            text = self.fontMetrics().elidedText(self._label, Qt.TextElideMode.ElideRight, RAIL - 10)
+            p.drawText(QRectF(4, 33, RAIL - 8, 18), Qt.AlignmentFlag.AlignCenter, text)
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(ui.C["acc"]), 2))
@@ -137,17 +147,22 @@ class MainWindow(QMainWindow):
         nat = QKeySequence.SequenceFormat.NativeText
         rail = QFrame()
         rail.setObjectName("railbox")
-        rail.setFixedWidth(52)
+        rail.setFixedWidth(RAIL)
         rl = QVBoxLayout(rail)
         rl.setContentsMargins(0, 8, 0, 8)
         rl.setSpacing(0)
         self.rail = QButtonGroup(self)
-        for i, (tab, icon, name, digits) in enumerate((  # Mask took the place of two screens and kept both their keys
-                (self.key, "key", tr("Key"), "1"), (self.mask, "hint", tr("Mask"), "23"), (self.remove, "remove", tr("Remove"), "4"),
-                (self.train, "train", tr("Train"), "5"), (self.setup, "setup", tr("Settings"), "6"))):
+        for i, (tab, icon, name, digits, what) in enumerate((  # Mask took the place of two screens and kept both their keys
+                (self.key, "key", tr("Key"), "1", tr("There is a green or blue screen: takes it out.")),
+                (self.mask, "hint", tr("Mask"), "23", tr("There is no screen, or the key needs help: click what stays and track it.")),
+                (self.remove, "remove", tr("Remove"), "4", tr("Erases an object and fills in the background.")),
+                (self.train, "train", tr("Train"), "5", tr("Repeats on the whole clip a retouch made on a few frames.")),
+                (self.setup, "setup", tr("Settings"), "6", ""))):
             self.tabs.addTab(tab, name)
             keys = [QKeySequence(f"Ctrl+{d}") for d in digits]
-            b = RailButton(icon, name, f"{name} ({', '.join(k.toString(nat) for k in keys)})")
+            b = RailButton(icon, name, f"{name} ({', '.join(k.toString(nat) for k in keys)})" + (f"\n{what}" if what else ""),
+                           label=name)
+            b.setVisible(not (host and tab in (self.remove, self.train)))  # a plugin sent one clip to be keyed
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, i=i: self.tabs.setCurrentIndex(i))
             for k in keys:
@@ -165,6 +180,7 @@ class MainWindow(QMainWindow):
             self.key.jobs_changed.connect(t.refresh_clips)
             self.key.run_started.connect(t.release)
             self.train.run_started.connect(t.release)
+            t.request_key.connect(lambda: self.tabs.setCurrentWidget(self.key))
             t.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.others_working = self._busy_sam
         self.setup.can_restart = lambda: not (self.key.working or self.setup.busy or self._busy_sam())
@@ -173,6 +189,7 @@ class MainWindow(QMainWindow):
         self.mask.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.mask.refresh_clips)
 
+        self.setup.open_screen.connect(lambda name: self.tabs.setCurrentWidget(getattr(self, name)))
         self.setup.engine_changed.connect(self.key.refresh_engine)
         self.key.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.request_hint.connect(self._hint_for)

@@ -19,6 +19,8 @@ from PySide6.QtCore import Qt
 from . import gpu
 from . import ui
 from . import jobs
+from . import removal
+from . import tunet_jobs
 from . import tools
 from . import i18n
 from .i18n import LANGUAGES, N_, tr
@@ -26,7 +28,7 @@ from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC
                    install_launcher, notify)
 from .host_panel import HostPanel
 from .plugins_panel import PluginsPanel
-from .roto_models import RotoModelsPanel
+from .roto_models import RotoModelsPanel, roto_env_python
 from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import DEFAULT_TEMP, AppSettings
 
@@ -54,6 +56,7 @@ class Step:
 
 
 class SetupTab(QWidget):
+    open_screen = Signal(str)
     engine_changed = Signal()
     roto_models_changed = Signal()
     checked = Signal()
@@ -474,7 +477,7 @@ class SetupTab(QWidget):
         c1.addWidget(self.space_label)
 
         c1.addSpacing(12)
-        c1.addWidget(ui.head(tr("Install steps")))
+        c1.addWidget(ui.head(tr("What is installed")))
         btns = QHBoxLayout()
         btns.setSpacing(8)
         self.run_all_btn = QPushButton(tr("Install / repair everything"))
@@ -497,7 +500,26 @@ class SetupTab(QWidget):
         self.progress.setAccessibleName(tr("Progress"))
         c1.addWidget(self.progress)
 
-        grid = QGridLayout()
+        have = QGridLayout()  # every part of the app in one list; the engine's steps are details of its first line
+        have.setColumnStretch(0, 1)
+        have.setHorizontalSpacing(10)
+        self.parts: dict[str, ui.StatusLine] = {}
+        for i, (key, text) in enumerate((("engine", tr("Engine")), ("mask", tr("Mask: soft edges and SAM 3")),
+                                         ("remove", tr("Remove: fills made by AI")), ("train", tr("Train")))):
+            have.addWidget(QLabel(text), i, 0)
+            self.parts[key] = ui.StatusLine()
+            self.parts[key].setMinimumWidth(170)
+            have.addWidget(self.parts[key], i, 1, Qt.AlignmentFlag.AlignVCenter)
+            if key in ("remove", "train"):  # installed on their own screens
+                b = QPushButton(tr("Open"))
+                b.setAccessibleName(f"{tr('Open')}: {text}")
+                b.clicked.connect(lambda _=False, key=key: self.open_screen.emit(key))
+                have.addWidget(b, i, 2)
+        c1.addLayout(have)
+        c1.addSpacing(8)
+        self.details = ui.Section(tr("Details of the engine"), False)  # opens by itself when a step needs attention
+        c1.addWidget(self.details)
+        grid = QGridLayout(self.details.body)
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(5)
@@ -524,7 +546,6 @@ class SetupTab(QWidget):
             grid.addWidget(btn, i * 2, 3, Qt.AlignmentFlag.AlignVCenter)
             self.rows[st.key] = (status, btn)
             self._set_status(st, "unknown")
-        c1.addLayout(grid)
         c1.addStretch()
 
         # ---------------- column 2: plugins; column 3: optional models and tools
@@ -534,6 +555,7 @@ class SetupTab(QWidget):
         self.engine_changed.connect(lambda: self.plugins._render())
         self.roto_models = RotoModelsPanel(self.s, self.log)
         self.roto_models.changed.connect(self.roto_models_changed)
+        self.roto_models.changed.connect(self._show_parts)
         self.engine_changed.connect(self.roto_models.refresh)
         self.token_edit.editingFinished.connect(
             lambda: self.roto_models.save_token(self.token_edit.text().strip()))
@@ -572,11 +594,26 @@ class SetupTab(QWidget):
         self.log_panel = ui.LogPanel(self.log)
         root.addWidget(self.log_panel)
         self._widths()
+        self._show_parts()
+
+    def _show_parts(self):
+        eng, states = self.engine, set(self._state.values())
+        have = {"mask": roto_env_python(eng).exists(), "remove": any(removal.installed(eng, k) for k in removal.KITS),
+                "train": tunet_jobs.installed(eng)}
+        for key, on in have.items():
+            self.parts[key].set("ok" if on else "", tr("Installed") if on else tr("Not installed (optional)"))
+        bad = next((x for x in ("failed", "missing", "running", "checking") if x in states), "")
+        icon, text = STATUS_STYLE[bad] if bad else ("ok", N_("Installed")) if jobs.venv_python(eng).exists() else STATUS_STYLE["missing"]
+        self.parts["engine"].set(icon, tr(text))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._show_parts()
 
     def _widths(self):
         """Below 1400 px the two side columns are narrower, like the panes of the other screens."""
         for c in self._cols[1:]:
-            c.setFixedWidth(316 if self.width() + 52 < 1400 else 380)
+            c.setFixedWidth(316 if self.width() + 82 < 1400 else 380)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -588,6 +625,10 @@ class SetupTab(QWidget):
         lbl, _ = self.rows[step.key]
         lbl.set(icon, tr(label))
         lbl.setToolTip(tip)
+        if state in ("missing", "failed"):
+            self.details.set_open(True)
+        if len(self._state) == len(self.steps):
+            self._show_parts()
 
     @property
     def needed(self) -> str:

@@ -152,7 +152,7 @@ class RemoveTab(RotoTab):
 
     def _step_opened(self, i: int):
         if i:
-            self._go(i >= 4)
+            self._go(i >= 4 and self._ready())  # nothing selected yet: the picture and its tools stay
 
     # ================================================================ the steps after tracking
 
@@ -682,7 +682,7 @@ class RemoveTab(RotoTab):
         elif not ready:
             action = self.track if objs else None
             text, icon = (tr("Track clip"), "play") if objs else (text, icon)
-            say = "" if objs else tr("Select what to remove, or paint it with the brush.")
+            kind, say = ("", "") if objs else ("eye", tr("Select what to remove, or paint it with the brush."))
         elif ai and todo:
             action, icon = self.run, "remove"
             la, lb = todo[0] + 1, todo[-1] + 1
@@ -841,6 +841,7 @@ class RemoveTab(RotoTab):
                     self.log.line(tr("Cleaned clip: {path}", path=out))
                     if self.to_queue.isChecked():
                         self.key.add_paths([out])
+                        self._handed = True
             self._update_enabled()
         self.apply_status.setText(tr("Saving the clip…"))
         self.prog.setRange(0, 0)

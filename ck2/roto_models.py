@@ -95,7 +95,6 @@ class RotoModelsPanel(QGroupBox):
         btns = QGridLayout()  # one below the other: two don't fit side by side in the 316 px column
         btns.setSpacing(6)
         self.install_btn = QPushButton(tr("Install"))
-        self.install_btn.setObjectName("primary")
         self.install_btn.clicked.connect(self.install)
         self.rm_ma_btn = QPushButton(tr("Remove MatAnyone 2"))
         self.rm_ma_btn.clicked.connect(
