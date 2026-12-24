@@ -156,7 +156,7 @@
         if (!s.ended) {
             if (!events && new Date().getTime() - job.started > 60000)
                 throw new Error(T("CorridorKey didn't start. Open the CorridorKey app once, then try again."));
-            if (s.total) bar.value = 100 * s.done / s.total;
+            bar.value = ck2Percent(s);
             info.text = T(s.text);
             app.scheduleTask("$.global.ck2Poll()", 700, false);
             return;

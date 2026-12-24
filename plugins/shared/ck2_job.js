@@ -59,9 +59,16 @@ function ck2Parse(text) {
     throw new Error("not JSON");
 }
 
+// For the bar. While total is 0 (unknown) it goes back and forth: these bars have no busy look of their own.
+function ck2Percent(s) {
+    if (s.total) return 100 * s.done / s.total;
+    var t = new Date().getTime() % 4000 / 2000;
+    return 100 * (t > 1 ? 2 - t : t);
+}
+
 // What the files say now. exit: the text of exit.txt, or "" while it runs.
 function ck2State(events, exit) {
-    var s = { done: 0, total: 0, text: "Starting CorridorKey", outputs: null, error: "", ended: exit !== "" };
+    var s = { done: 0, total: 1, text: "Starting CorridorKey", outputs: null, error: "", ended: exit !== "" };
     var lines = events.split("\n"), tail = [], i, e;
     for (i = 0; i < lines.length - 1; i++) {  // the last one may be half written
         try { e = ck2Parse(lines[i]); } catch (x) { e = { event: "log", text: lines[i] }; }
@@ -75,4 +82,4 @@ function ck2State(events, exit) {
     return s;
 }
 
-if (typeof module !== "undefined") module.exports = { script: ck2Script, state: ck2State, parse: ck2Parse, t: ck2T };
+if (typeof module !== "undefined") module.exports = { script: ck2Script, state: ck2State, percent: ck2Percent, parse: ck2Parse, t: ck2T };

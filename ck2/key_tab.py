@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QLocale, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QItemSelectionModel, QLocale, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -208,6 +208,11 @@ class KeyTab(QWidget):
         """host: what cli.ui passes when a plugin opened this window for one clip (cli.ui)."""
         super().__init__(parent)
         self.s, self.host = settings, host
+        self._since, self._told = 0.0, {}
+        if host:
+            self._teller = QTimer(self, interval=500)
+            self._teller.timeout.connect(self._tell_host)
+            self._teller.start()
         self._raw: list[Job] = []  # camera RAW that Resolve still has to turn into a movie, the first one now
         self._raw_error = ""
         self._raw_ask: list[Path] = []  # camera RAW whose part, size and colour the user still has to choose
@@ -1487,6 +1492,26 @@ class KeyTab(QWidget):
                 tr("Send it anyway"), tr("Cancel")):
             self._send()
 
+    def _tell_host(self):
+        """How far the run is, for the bar of the plugin that opened this window (cli._follow reads it)."""
+        now = {}
+        if self.stop_btn.isEnabled():
+            self._since = self._since or time.time()
+            now = {"done": max(0, self.progress.value()), "total": max(0, self.progress.maximum()),
+                   "text": self.status.text(), "since": self._since}
+        else:
+            self._since = 0.0
+        if now == self._told:
+            return
+        note = Path(self.host["out"], "ck2_progress.json")
+        try:
+            part = note.with_suffix(".part")
+            part.write_text(json.dumps(now), encoding="utf-8")
+            os.replace(part, note)
+            self._told = now
+        except OSError:
+            pass  # being read right now: the next tick writes it
+
     def _send(self):
         j = self.jobs[0]
         made = {k: str(p) for k, p in jobs.expected_outputs(j, self.run_settings()).items() if p.exists()}
@@ -2206,8 +2231,8 @@ class KeyTab(QWidget):
         m = WINDOW_RE.search(line)
         if m:
             i, n = int(m.group(1)), int(m.group(2))
-            self.progress.setRange(0, n)
-            self.progress.setValue(i)
+            self.progress.setRange(0, n if n > 1 else 0)  # window i begins now; a single one can't say how far it is
+            self.progress.setValue(i - 1)
             self.progress.setFormat(tr("Temporal window {i}/{n} (%p%)", i=i, n=n))
             if i == n and self._cur_settings and self._cur_settings.low_vram:
                 self.progress.setRange(0, 0)

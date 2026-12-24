@@ -89,8 +89,7 @@ def start(title, args, out, temp, finish):
 
         def tick(done, total, text):
             task.setMessage(text[-100:])
-            if total:
-                task.setProgress(int(100 * done / total))
+            task.setProgress(int(ck2.percent(done, total)))
             return task.isCancelled()
         try:
             outputs = ck2.run(args, tick)

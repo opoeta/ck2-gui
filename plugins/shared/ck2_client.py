@@ -5,6 +5,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 
 
 class Failed(Exception):
@@ -52,6 +53,14 @@ def clean_env():
     return {k: v for k, v in os.environ.items() if k not in drop and not k.startswith(lib)}
 
 
+def percent(done, total):
+    """For a bar without a busy look of its own: while total is 0 (unknown) it goes back and forth."""
+    if total:
+        return 100.0 * done / total
+    t = time.time() % 4 / 2
+    return 100 * (2 - t if t > 1 else t)
+
+
 def run(args, tick=lambda done, total, text: False, argv=None):
     """Runs one command and returns its outputs ({"alpha": path, ...}).
     tick(done, total, text) is called about 3 times a second; return True to cancel. total 0 = unknown."""
@@ -69,7 +78,7 @@ def run(args, tick=lambda done, total, text: False, argv=None):
         lines.put(None)
     threading.Thread(target=read, daemon=True).start()
 
-    done, total, text, tail, outputs, error, stopping = 0, 0, t("Starting CorridorKey"), [], None, None, False
+    done, total, text, tail, outputs, error, stopping = 0, 1, t("Starting CorridorKey"), [], None, None, False
     while True:
         try:
             line = lines.get(timeout=0.3)

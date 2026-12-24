@@ -46,13 +46,13 @@ class Progress:
             self.last = text
         else:
             self.label["text"] = text[-90:]
-            self.bar["value"] = 100 * done / total if total else 0
+            self.bar["value"] = ck2.percent(done, total)
             self.root.update()
         return self.cancel
 
-    def hide(self):
+    def step_back(self):
         if self.root is not None:
-            self.root.withdraw()
+            self.root.attributes("-topmost", False)
 
     def message(self, text):
         print("CorridorKey: " + text)
@@ -119,7 +119,7 @@ def key(project, progress):
                                                  out, name + "_source", progress.tick)
             first, last = 0, length
         # nothing after the clip's last frame is needed
-        progress.hide()  # the app has its own
+        progress.step_back()  # stays open, but not in front of the app's window
         made = ck2.run(["ui", "--input", path, "--output_dir", out, "--host", "DaVinci Resolve",
                         "--frames", int(last) + 1], progress.tick)["cutout"]
     except Exception:

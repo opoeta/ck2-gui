@@ -72,7 +72,7 @@ async function run(args) {
     await sleep(700);
     const events = await read(dir + "/events.jsonl");
     const s = ck2.state(events, await read(dir + "/exit.txt"));
-    if (s.total) $("bar").value = 100 * s.done / s.total;
+    $("bar").value = ck2.percent(s);
     $("info").textContent = T(s.text);
     if (s.ended && s.error) throw new Error(s.error);
     if (s.ended) return s.outputs;

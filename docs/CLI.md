@@ -50,7 +50,7 @@ One JSON object per line on stdout (UTF-8), nothing else:
 {"event": "error", "message": "CorridorKey isn't ready: …"}
 ```
 
-The last line is always `done` or `error`. `progress` with `total` 0 means unknown.
+The last line is always `done` or `error`. `progress` with `total` 0 means unknown; `done` counts what is finished. In `ui`, `progress` and `log` follow the window's run (0 of 1 while nothing runs).
 
 | Exit code | |
 |---|---|

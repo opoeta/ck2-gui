@@ -220,7 +220,7 @@
             if (!opens || (!events && new Date().getTime() - started > 60000))
                 throw new Error(T("CorridorKey didn't start. Open the CorridorKey app once, then try again."));
             app.changeProgressText(T(asked ? "Cancelling" : s.text));
-            if (!app.updateProgress(s.done, Math.max(1, s.total)) && !asked) {
+            if (!app.updateProgress(Math.round(ck2Percent(s)), 100) && !asked) {
                 asked = true;
                 write(dir + "/cancel.txt", "cancel");
             }

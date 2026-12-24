@@ -97,10 +97,33 @@ def test_client(fake):
     assert fails(ck2_client.Failed, ["error"], argv=fake).startswith("no engine")
     crash = fails(ck2_client.Failed, ["crash"], argv=fake)
     assert "code 7" in crash and "boom" in crash
+    assert seen[0][:2] == (0, 1)  # nothing said yet: an empty bar
+    assert ck2_client.percent(1, 4) == 25 and all(0 <= ck2_client.percent(0, 0) <= 100 for _ in range(50))
     t = time.time()
     fails(ck2_client.Cancelled, ["long"], lambda done, total, text: done > 1, argv=fake)
     assert time.time() - t < 5
     fails(ck2_client.Failed, ["ok"], argv=["/no/such/program"])
+
+
+def test_window_progress(td):
+    """How far the app's window is reaches the plugin: empty, unknown, known, empty again."""
+    import contextlib
+    import io
+    import threading
+    from ck2 import cli
+    note, ended, said = td / "ck2_progress.json", threading.Event(), io.StringIO()
+    with contextlib.redirect_stdout(said):
+        t = threading.Thread(target=cli._follow, args=(note, ended))
+        t.start()
+        for p in ({"done": 0, "total": 0, "text": "caf\u00e9", "since": time.time() - 61},
+                  {"done": 1, "total": 4, "text": "x", "since": time.time()}, {}):
+            note.write_text(json.dumps(p), encoding="utf-8")
+            time.sleep(1.2)
+        ended.set()
+        t.join()
+    says = [json.loads(x) for x in said.getvalue().splitlines()]
+    assert [(e["done"], e["total"]) for e in says if e["event"] == "progress"] == [(0, 0), (1, 4), (0, 1)], says
+    assert [e["text"] for e in says if e["event"] == "log"] == ["caf\u00e9 \u00b7 1:00", "x \u00b7 0:00", cli.WAITING], says
 
 
 def test_job_script(td, fake):
@@ -128,6 +151,8 @@ def test_job_script(td, fake):
     s = go("ok")
     assert s["outputs"] == {"alpha": "D:/café/a.mov"} and s["done"] == 3 and s["ended"], s
     assert json.loads(s["text"]) == ["é & 5%", "C:/x y/"], s
+    code = f"const j=require({js});console.log(j.state('','').total, j.percent({{done:1,total:4}}), j.percent({{total:0}})<=100)"
+    assert subprocess.run([node, "-e", code], capture_output=True, check=True).stdout.split() == [b"1", b"25", b"true"]
     assert go("error")["error"] == "no engine"
     assert "code 7" in go("crash")["error"]
     assert go("long", cancel=True)["error"] == "cancelled"
@@ -325,7 +350,7 @@ def test_resolve_raw(td):
         p = Project(inclusive)
         timeline, item = p.current, Item(100, 155, Media(clips / "A001.R3D"))
         timeline.tracks[0].append(item)
-        plugin.key(p, types.SimpleNamespace(tick=lambda *a: False, hide=lambda: None))
+        plugin.key(p, types.SimpleNamespace(tick=lambda *a: False, step_back=lambda: None))
         new, = timeline.tracks[1]
         assert (new.s, new.e, p.length, p.size) == (100, 155, 55, ["4096", "2304"]), (new.s, new.e, p.length, p.size)
         assert p.current is timeline and not (p.temps or p.presets or p.jobs or item.enabled)
@@ -370,6 +395,7 @@ with tempfile.TemporaryDirectory() as td:
     test_language(td)
     ck2_client._texts = {}  # English, whatever language the app on this machine is set to
     test_client(fake)
+    test_window_progress(td)
     test_job_script(td, fake)
     test_install(td)
     test_still(td)

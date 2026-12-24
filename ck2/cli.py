@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from . import __version__, jobs, tools
@@ -30,9 +31,13 @@ from . import __version__, jobs, tools
 CONTRACT = 1  # raised only when something here stops working the old way
 
 
+_saying = threading.Lock()  # _window's watcher speaks from its own thread
+
+
 def say(event: str, **kw):
-    sys.stdout.write(json.dumps({"event": event, **kw}) + "\n")
-    sys.stdout.flush()
+    with _saying:
+        sys.stdout.write(json.dumps({"event": event, **kw}) + "\n")
+        sys.stdout.flush()
 
 
 class Failed(Exception):
@@ -167,12 +172,41 @@ def ui(a, run):
     return made
 
 
+WAITING = "Key the clip in the CorridorKey window, then send it back"
+
+
+def _follow(note, ended):
+    """Passes on how far the window is (KeyTab._tell_host writes it to note), so that the host can show it."""
+    last = None
+    while not ended.wait(0.5):
+        try:
+            p = json.loads(note.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # nothing yet, or just being replaced
+        if p:
+            s = int(max(0, time.time() - p["since"])) // 5 * 5
+            now = (p["done"], p["total"], f"{p['text']} \u00b7 {s // 60}:{s % 60:02d}")
+        else:
+            now = (0, 1, WAITING)  # idle: an empty bar
+        if now != last:
+            say("progress", done=now[0], total=now[1])
+            say("log", text=now[2])
+        last = now
+
+
 def _window(a, run, clip, out):
-    answer = out / "ck2_answer.json"
-    say("log", text="Key the clip in the CorridorKey window, then send it back")
-    run.run(tools.gui_cmd("--host", json.dumps({
-        "name": a.host, "out": str(out), "frames": a.frames, "outputs": a.outputs, "format": a.format,
-        "fps": a.fps, "linear": a.linear}), str(clip)))
+    answer, note, ended = out / "ck2_answer.json", out / "ck2_progress.json", threading.Event()
+    say("log", text=WAITING)
+    follower = threading.Thread(target=_follow, args=(note, ended), daemon=True)
+    follower.start()
+    try:
+        run.run(tools.gui_cmd("--host", json.dumps({
+            "name": a.host, "out": str(out), "frames": a.frames, "outputs": a.outputs, "format": a.format,
+            "fps": a.fps, "linear": a.linear}), str(clip)))
+    finally:
+        ended.set()
+        follower.join()
+        note.unlink(missing_ok=True)
     if not answer.exists():
         run.cancelled = True
         return None
@@ -205,7 +239,8 @@ def key(a, run):
             state["full"] = True
         m = jobs.WINDOW_RE.search(t)
         if m:
-            say("progress", done=int(m[1]), total=int(m[2]))
+            i, n = int(m[1]), int(m[2])  # window i begins now; a single one says nothing about how far it is
+            say("progress", done=i - 1 if n > 1 else 0, total=n if n > 1 else 0)
             return True
     while True:
         state.pop("full", None)

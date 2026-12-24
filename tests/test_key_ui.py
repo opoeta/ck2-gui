@@ -257,6 +257,16 @@ def test_host(td, K, s):
         k._all_finished()
         assert len(sent) == want and not k.stop_btn.isEnabled(), (status, stopped, sent)
         assert len(checks) == 1 - want  # what goes back doesn't wait for the frames to check
+    note = lambda: json.loads((out / "ck2_progress.json").read_text(encoding="utf-8"))
+    k._set_running(True)
+    k._phase = 'clip'
+    for line, want in (("window 1/1", (0, 0)), ("window 1/4", (0, 4)), ("window 3/4", (2, 4))):
+        k._parse_line(line)
+        k._tell_host()
+        assert (note()["done"], note()["total"]) == want and note()["since"], (line, note())
+    k._set_running(False)
+    k._tell_host()
+    assert note() == {}
     # adjusted, but the adjusted files aren't there: they are written first, and the end of that sends
     j.refine, k._stop_all, applied = {"grow": -1.0}, False, []
     out_a, out_f = (jobs.expected_outputs(j, rs)[x] for x in ("alpha", "fg"))
