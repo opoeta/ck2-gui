@@ -10,8 +10,8 @@ It makes a backup (`*.ck2-backup`) of any file of yours that it has to change or
 | Host | Tested? |
 |---|---|
 | Nuke 13+ | Yes, on Nuke 17.1v2 for Windows in terminal mode: real key and removal of 8 frames, cancel, result nodes, mask and anamorphic formats. **Not tested:** the menu, the panel and the progress window (they need the Nuke window), other versions, macOS, Linux |
-| After Effects | **Not in After Effects.** The panel ran against a stand-in, and its background script made a real cutout with the app on Windows |
-| Premiere Pro 25.6+ | Adobe's installer accepted it for Premiere 26.5 on Windows. **Not used in Premiere yet.** Ran against a stand-in written from Adobe's documentation |
+| After Effects | The panel was opened in After Effects on Windows. A whole key from it is **not yet confirmed**; it ran against a stand-in |
+| Premiere Pro 25.6+ | The panel was opened in Premiere 26.5 on Windows. A whole key from it is **not yet confirmed**; it ran against a stand-in written from Adobe's documentation |
 | DaVinci Resolve | On Resolve Studio 21.2 for Windows it opens from the menu and finds the clip. A whole key **not yet confirmed**; ran against a stand-in |
 | Flame 2023.1+ | **Not in Flame.** Ran against a stand-in |
 | Photoshop | **Not in Photoshop.** The script ran against a stand-in, and made a real cutout with the app on Windows |
@@ -40,7 +40,7 @@ error or a stop; **Send the finished result** sends a result that is already the
 ## After Effects
 
 - Turn on *Preferences > Scripting & Expressions > Allow Scripts to Write Files and Access Network*.
-- *Window > CorridorKey.jsx*, select a footage layer, **Key selected layer**. It opens in the
+- *Window > CorridorKey App.jsx*, select a footage layer, **Key selected layer**. It opens in the
   CorridorKey app; press **Key and send** there (the result comes back by itself when the key ends well). The cutout (ProRes 4444 with alpha) appears above it with the same trim, transform and effects; the original layer is hidden.
 - Video files and EXR / PNG / JPG sequences (alone in their folder). Only the footage itself is keyed, not
   the effects on the layer.
@@ -57,13 +57,13 @@ A UXP panel, because Adobe is retiring CEP and an unsigned CEP panel needs a reg
 3. UXP can't start a program with arguments, only open a file. So the panel opens a small script, and
    Premiere asks for your permission the first time. A command window (Terminal on macOS) stays open during the key.
 
-*Window > UXP Plugins > CorridorKey*, select one clip in the timeline, **Key selected clip**. It opens in the
+*Window > UXP Plugins > CorridorKey App*, select one clip in the timeline, **Key selected clip**. It opens in the
 CorridorKey app; press **Key and send** there (the result comes back by itself when the key ends well). The cutout goes on
 the first free track above, and the original clip is disabled. Video files at normal speed only.
 
 ## DaVinci Resolve
 
-- Needs Python 3 on the computer. On the Edit page: *Workspace > Scripts > CorridorKey*.
+- Needs Python 3 on the computer. On the Edit page: *Workspace > Scripts > CorridorKey App*.
 - Opens the selected clip (older versions: the one under the playhead) in the CorridorKey app; press
   **Key and send** there. Closing the window cancels. The plugin puts the cutout on the first free track
   above and disables the original. Normal speed and the timeline's frame rate only.

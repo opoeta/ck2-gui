@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manual do CorridorKey</title><link rel="stylesheet" href="style.css"></head><body>
+<nav aria-label="Índice"><b>Começo</b>
+<a href="#rapido">Primeiro recorte em 4 passos</a><a href="#oque">O que é e o que precisa</a><a href="#instalar">Instalar</a><a href="#janela">A janela</a>
+<b>O app</b>
+<a href="#recortar">Recortar</a><a href="#arquivos">Os arquivos que saem</a><a href="#conferir">Conferir</a><a href="#errado">Quando sai errado</a><a href="#guia">Guia</a><a href="#ajuste">Ajuste fino</a><a href="#mascara">Máscara</a><a href="#remover">Remover</a><a href="#treinar">Treinar</a><a href="#memoria">Memória da GPU</a><a href="#config">Configurações</a><a href="#atalhos">Atalhos</a>
+<b>Plugins</b>
+<a href="#qual">Efeito ou app: qual usar</a><a href="#pinst">Instalar e atualizar</a><a href="#resolve">DaVinci Resolve</a><a href="#nuke">Nuke</a><a href="#after">After Effects</a><a href="#premiere">Premiere Pro</a><a href="#photoshop">Photoshop</a><a href="#flame">Flame</a><a href="#pmsg">Mensagens dos plugins</a><a href="#naotestado">O que não foi testado</a>
+<b>Referência</b><a href="#problemas">Problemas comuns</a><a href="#licencas">Licenças</a><a href="#glossario">Glossário</a></nav>
+<main>
+<h1>Manual do CorridorKey</h1>
+<p>Tira o fundo verde ou azul de um vídeo com inteligência artificial, no seu computador. Este manual abre com <kbd>F1</kbd> e funciona sem internet.</p>
+
+<h2 id="rapido">Primeiro recorte em 4 passos</h2>
+<ol><li><b>Solte o vídeo</b> na lista Clipes, à esquerda.</li>
+<li>Clique em <b>Recortar todos os clipes</b>. Formato e pasta já vêm escolhidos.</li>
+<li><b>Confira</b> no visor. O xadrez é o que ficou transparente. <b>Cortina</b> compara antes e depois.</li>
+<li>Clique em <b>Abrir pasta</b> (o ícone de pasta ao lado do botão azul). Os arquivos estão em <code>out_nome-do-clipe</code>, ao lado do vídeo.</li></ol>
+<p>Saiu vazio ou pegou a coisa errada? Veja <a href="#errado">Quando sai errado</a>. Para rever o tutorial, clique em <b>?</b> no canto esquerdo e em <b>Tutorial guiado</b>.</p>
+
+<h2 id="oque">O que é e o que precisa</h2>
+<p>O CorridorKey analisa o vídeo quadro a quadro e cria o <a href="#glossario">alfa</a>: o mapa do que fica e do que some. Foi feito para o que um chroma key comum costuma perder: cabelo, borrão de movimento e transparências.</p>
+<div class="t"><table><tr><th>Item</th><th>Precisa</th></tr>
+<tr><td>Sistema</td><td>Windows, Linux ou Mac com Apple Silicon (macOS 14 ou mais novo). Mac com Intel não funciona.</td></tr>
+<tr><td>Placa de vídeo</td><td>Recomendada: NVIDIA RTX. AMD, Intel Arc e Apple têm suporte, mas foram pouco testadas. Sem placa funciona, muito devagar.</td></tr>
+<tr><td>Disco</td><td>Cerca de 12 GB para o motor, mais o espaço dos resultados.</td></tr>
+<tr><td>Internet</td><td>Só para instalar o motor e os modelos opcionais. Seus vídeos não saem do computador.</td></tr></table></div>
+
+<h2 id="instalar">Instalar e abrir pela primeira vez</h2>
+<ol><li>Abra o app. Sem o motor, ele vai direto para <b>Configurações</b>.</li>
+<li>Clique em <b>Instalar agora</b>. É um download de cerca de 12 GB.</li>
+<li>No fim, vá para <b>Recortar</b>. O tutorial guiado aparece uma vez.</li></ol>
+<p>Se algo falhar, <b>Detalhes do motor</b> mostra em qual etapa. Corrija a causa (quase sempre internet ou disco cheio) e clique de novo: ele continua do que falta. Depois de instalado, o mesmo botão se chama <b>Instalar / reparar tudo</b>.</p>
+
+<h2 id="janela">A janela</h2>
+<figure><div class="shot"><img src="img/pt_BR/janela.webp" width="1280" height="760" alt="Janela do app com um clipe recortado">
+<i style="left:3%;top:20%">1</i><i style="left:15%;top:22%">2</i><i style="left:50%;top:75%">3</i><i style="left:88%;top:38%">4</i><i style="left:95%;top:70%">5</i><i style="left:35%;top:98%">6</i></div><figcaption>A tela Recortar depois de um recorte.</figcaption></figure>
+<div class="t"><table>
+<tr><td>1</td><td><b>Telas</b></td><td>Recortar, Máscara, Remover, Treinar e Configurações. Embaixo: ajuda (?) e relatar erro.</td></tr>
+<tr><td>2</td><td><b>Clipes</b></td><td>A lista é a mesma em Recortar, Máscara e Remover.</td></tr>
+<tr><td>3</td><td><b>Visor</b></td><td>A imagem e a linha do tempo. Em janelas estreitas os botões de cima mostram só o ícone.</td></tr>
+<tr><td>4</td><td><b>Inspetor</b></td><td>Os ajustes, em três abas: Recortar, Ajuste fino e Saída.</td></tr>
+<tr><td>5</td><td><b>Entrega</b></td><td>Formato, pasta, estado e o botão azul. <b>O botão azul é sempre o próximo passo.</b></td></tr>
+<tr><td>6</td><td><b>Registro</b></td><td>O histórico detalhado (<kbd>Ctrl+L</kbd>). À direita, o estado da placa.</td></tr></table></div>
+
+<h2 id="recortar">Recortar</h2>
+<ol><li><b>Adicione os clipes.</b> Vídeos (mp4, mov, mkv), RAW de câmera (R3D, BRAW), sequências EXR, PNG ou JPG, ou uma pasta com vários.</li>
+<li>Se quiser, teste antes: <b>Testar este quadro</b> (<kbd>T</kbd>) recorta só o quadro da tela e não altera as saídas.</li>
+<li>Escolha o <b>Formato</b>:
+<ul><li><b>Vídeo MP4 (leve, 8 bits)</b>: para conferir e para trabalhos comuns. O recorte com transparência sai em ProRes 4444 (.mov).</li>
+<li><b>Sequência EXR (qualidade máxima)</b>: para composição em Nuke, Fusion ou After. Ocupa muito mais disco.</li></ul></li>
+<li>Clique em <b>Recortar todos os clipes</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> para.</li></ol>
+<p><b>Trecho</b>: desligue <b>Clipe inteiro</b> para recortar só parte. O clipe aparece como <b>Recortado em parte</b>; é um aviso, não um erro.</p>
+<p><b>RAW de câmera</b>: o app pergunta o trecho, o tamanho e a cor antes de converter. Alguns formatos usam o DaVinci Resolve Studio, que precisa estar aberto.</p>
+
+<h2 id="arquivos">Os arquivos que saem</h2>
+<p>Ficam em <code>out_nome-do-clipe</code>, ao lado do vídeo, ou na pasta que você escolher. Marque quais quer em <b>Inspetor › Saída</b>.</p>
+<div class="t"><table><tr><th>Arquivo</th><th>O que é</th><th>Para quê</th></tr>
+<tr><td><code>_cutout</code></td><td><b>Recorte</b>: imagem com transparência (alfa direto)</td><td>O uso mais simples: ponha sobre o fundo novo.</td></tr>
+<tr><td><code>_alpha</code></td><td><b>Alfa</b>: branco fica, preto some</td><td>Usar como máscara ou luma matte.</td></tr>
+<tr><td><code>_fg</code></td><td><b>Primeiro plano</b>: a cor já sem o verde</td><td>Compor à mão junto com o alfa.</td></tr>
+<tr><td><code>_raw_fg</code></td><td><b>Cor original</b>: sem tirar o verde</td><td>Fazer o seu próprio despill.</td></tr>
+<tr><td><code>_checker_comp</code></td><td><b>Conferir sobre xadrez</b></td><td>Só para olhar ou mostrar a alguém.</td></tr>
+<tr><td><code>_refined</code></td><td>Os mesmos, com o Ajuste fino</td><td>Use estes se você ajustou.</td></tr></table></div>
+<h3>Como usar o recorte em cada programa</h3>
+<ul><li><b>Resolve</b>: importe o <code>_cutout.mov</code> e ponha na trilha de cima.</li>
+<li><b>After e Premiere</b>: importe o <code>_cutout.mov</code>. Se perguntar o tipo de alfa, escolha <b>direto</b> (straight, unmatted).</li>
+<li><b>Nuke</b>: leia o recorte e ponha um <b>Premult</b> antes do Merge.</li></ul>
+
+<h2 id="conferir">Conferir</h2>
+<figure><img src="img/pt_BR/cortina.webp" width="1280" height="760" alt="Modo cortina: original à esquerda e recorte à direita"><figcaption>Cortina: arraste a linha para comparar.</figcaption></figure>
+<ul><li><b>Único</b>, <b>Cortina</b> e <b>Lado a lado</b>: teclas <kbd>1</kbd>, <kbd>2</kbd> e <kbd>3</kbd>.</li>
+<li>O primeiro menu escolhe a imagem: entrada, recorte, alfa. O segundo troca o fundo: xadrez, preto, branco, uma cor ou uma imagem sua. Confira sobre um fundo parecido com o final.</li>
+<li>A roda do mouse aproxima; <kbd>F</kbd> encaixa.</li>
+<li><b>Quadros para conferir</b> (em Ajuste fino) marca os quadros que destoam dos vizinhos. É uma sugestão: não acha defeitos que duram três quadros ou mais. <kbd>N</kbd> vai ao próximo, <kbd>X</kbd> marca como visto.</li></ul>
+
+<h2 id="errado">Quando sai errado</h2>
+<figure><img src="img/pt_BR/vazio.webp" width="1280" height="760" alt="Clipe que saiu vazio, com o botão Marcar na tela Máscara"><figcaption>Saiu vazio: o botão azul leva ao próximo passo.</figcaption></figure>
+<div class="t"><table><tr><th>O que aparece</th><th>O que fazer</th></tr>
+<tr><td><b>Saiu vazio</b></td><td>Clique em <b>Marcar na tela Máscara</b>, marque a pessoa, rastreie e clique em <b>Recortar este clipe</b>. Veja <a href="#mascara">Máscara</a>.</td></tr>
+<tr><td>Ficou algo que devia sumir (tripé, equipe, borda do pano)</td><td>Na tela Máscara, marque a pessoa e escolha <b>Máscara de lixo</b>.</td></tr>
+<tr><td>Faltou um pedaço da pessoa</td><td>Marque-a na tela Máscara e use a <b>Guia para o Recortar</b>.</td></tr>
+<tr><td>Contorno verde</td><td><b>Ajuste fino</b>: aumente <b>Despill</b>; depois <b>Contrair / expandir</b> um pouco para menos.</td></tr>
+<tr><td>Borda tremendo</td><td><b>Ajuste fino</b>: <b>Suavização temporal</b>. Em Memória da GPU, uma janela temporal maior também ajuda.</td></tr>
+<tr><td><b>Recortado em parte</b></td><td>Só um trecho foi feito. Em <b>Trecho</b>, ligue <b>Clipe inteiro</b> e recorte de novo.</td></tr>
+<tr><td><b>Ajustes mudaram</b></td><td>Você mudou algo depois do recorte. Clique no botão azul para refazer.</td></tr>
+<tr><td><b>Falhou</b> por falta de memória</td><td>Feche outros programas que usam a placa. Depois, em <b>Memória da GPU</b>, use o modo Manual com menos quadros ou o modo de pouca memória.</td></tr></table></div>
+
+<h2 id="guia">Guia</h2>
+<p>A guia é uma imagem em preto e branco que diz ao app o que manter: branco fica, preto some. <b>Quase sempre você não precisa dela.</b> Use quando o recorte sair vazio ou pegar a coisa errada.</p>
+<ul><li>O jeito fácil: <b>Criar ou refazer a guia na tela Máscara</b>.</li>
+<li>Já tem uma feita em outro programa? Escolha o arquivo em <b>Guia (opcional)</b>. Um vídeo <code>clipe_AlphaHint.mp4</code> ao lado do clipe é achado sozinho.</li>
+<li><b>Seguir a guia</b>: 0,95 para uma guia limpa, 0,75 para uma aproximada, 0,5 para uma solta.</li>
+<li><b>Continuar do quadro anterior</b>: deixa o resultado mais estável. Desligue se um erro se arrastar pelos quadros.</li></ul>
+
+<h2 id="ajuste">Ajuste fino</h2>
+<figure><img src="img/pt_BR/ajuste.webp" width="1280" height="760" alt="Aba Ajuste fino com a borda contraída"><figcaption>Contrair / expandir em -3 px: o cabelo solto sumiu. Exagero de propósito, para mostrar o efeito.</figcaption></figure>
+<p>Corrige um recorte pronto, sem rodar a IA de novo. O visor muda na hora. Segure <b>Antes</b> (tecla <kbd>\</kbd>) para comparar. Os arquivos só mudam quando você clica em <b>Aplicar ao clipe</b>, e o recorte original nunca é apagado.</p>
+<div class="t"><table><tr><th>Controle</th><th>Para quê</th></tr>
+<tr><td>Despill</td><td>Tira o reflexo verde ou azul da pele e do cabelo.</td></tr>
+<tr><td>Contrair / expandir</td><td>Negativo come a borda; positivo devolve.</td></tr>
+<tr><td>Suavizar borda</td><td>Desfoca só o contorno. Use pouco.</td></tr>
+<tr><td>Ponto preto</td><td>Aumente se o fundo ficou com uma névoa.</td></tr>
+<tr><td>Ponto branco</td><td>Diminua se a pessoa ficou meio transparente por dentro.</td></tr>
+<tr><td>Gama</td><td>Engrossa ou afina as partes semitransparentes.</td></tr>
+<tr><td>Limpar pontos soltos</td><td>Apaga pontinhos isolados no fundo.</td></tr>
+<tr><td>Fechar furos</td><td>Tapa buracos pequenos dentro da pessoa.</td></tr>
+<tr><td>Suavização temporal</td><td>Reduz a tremida entre quadros. Demais cria rastro.</td></tr>
+<tr><td>Recuperar cor original</td><td>Devolve a cor do vídeo ao interior, longe da borda.</td></tr>
+<tr><td>Estender cor na borda</td><td>Troca a cor da borda pela de dentro, contra halos.</td></tr>
+<tr><td>Brilho da borda</td><td>Clareia ou escurece só a borda, para casar com o fundo.</td></tr></table></div>
+<p>Salve um conjunto como <b>predefinição</b>. Para levar os ajustes a outro clipe, copie com <kbd>Ctrl+Shift+C</kbd> e cole com o botão direito na lista. A seta ao lado do controle volta ao padrão.</p>
+
+<h2 id="mascara">Máscara</h2>
+<figure><img src="img/pt_BR/mascara.webp" width="1280" height="760" alt="Tela Máscara com os passos Selecione e Destino"></figure>
+<p>Você marca a pessoa ou o objeto num quadro, e o app acompanha pelo clipe.</p>
+<ol><li>Selecione o clipe e clique em <b>Começar a marcar</b>. Na primeira vez ele baixa o modelo de seleção (cerca de 0,9 GB).</li>
+<li>Vá a um quadro em que tudo apareça bem. <b>Clique</b> no que fica. <b>Clique com o botão direito</b> no que sai. Há também a <b>Caixa</b> e o <b>Laço</b>.</li>
+<li>Clique em <b>Rastrear clipe</b> e percorra o resultado. Onde errar, corrija com mais um clique e rastreie de novo.</li>
+<li>Em <b>Destino</b>, marque o que quer:
+<ul><li><b>Guia para o Recortar</b>: ajuda o recorte. É o que se usa quando saiu vazio.</li>
+<li><b>Máscara de lixo</b>: cobre com a cor do fundo tudo que está longe da pessoa.</li>
+<li><b>Alfa final</b>: recorta sem precisar de fundo verde.</li>
+<li><b>Formas para o Fusion</b>: máscaras editáveis à mão.</li></ul></li>
+<li>Aplique e clique em <b>Recortar este clipe</b>.</li></ol>
+<p><b>Mais de um objeto</b>: abra essa seção e adicione um para cada pessoa. <b>Bordas</b> do Alfa final: suaves (MatAnyone 2) para cabelo, mais finas (VideoMaMa) e lentas, ou duras e rápidas. As duas primeiras são só para uso não comercial.</p>
+
+<h2 id="remover">Remover</h2>
+<figure><img src="img/pt_BR/remover.webp" width="1280" height="760" alt="Tela Remover com três passos"></figure>
+<ol><li><b>Selecione o que remover</b> e clique em <b>Rastrear clipe</b>. Faltou a sombra? Pinte com o pincel (<kbd>N</kbd>); a borracha é <kbd>E</kbd>.</li>
+<li><b>Remova</b>, com o método certo:
+<div class="t"><table><tr><th>Situação</th><th>Método</th></tr>
+<tr><td>A câmera está parada e o fundo aparece em algum momento</td><td><b>Câmera parada</b>. O mais fiel e rápido, sem IA.</td></tr>
+<tr><td>A câmera se move e o fundo aparece em outros quadros</td><td><b>Câmera em movimento</b> (ProPainter).</td></tr>
+<tr><td>O fundo nunca aparece</td><td><b>O fundo nunca aparece</b> (MiniMax). A IA inventa um; confira bem.</td></tr></table></div>
+Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede o tempo.</li>
+<li><b>Salve o clipe limpo</b>. Ele vai para <code>out_clipe/clipe_clean.mov</code> e entra na lista. O vídeo não leva o som.</li></ol>
+<p>Os dois métodos com IA pedem um download e são só para uso não comercial. Eles pedem memória: 8 GB para 480p, 16 GB para 720p.</p>
+
+<h2 id="treinar">Treinar</h2>
+<figure><img src="img/pt_BR/treinar.webp" width="1280" height="760" alt="Tela Treinar"></figure>
+<p>Você retoca alguns quadros à mão, em qualquer programa, e o app aprende a repetir o retoque no clipe inteiro. Serve para beleza, limpeza de pele e correções repetidas.</p>
+<ol><li>Exporte de 5 a 20 quadros variados do clipe em PNG. Retoque uma cópia. <b>Os nomes têm de ser iguais</b> nas duas pastas.</li>
+<li>Escolha as pastas <b>Antes</b> e <b>Depois</b> e onde guardar o modelo. Clique em <b>Treinar</b>.</li>
+<li><b>Quando parar?</b> Quando a imagem da direita (a tentativa) parecer com a do meio (o seu retoque) e a curva ficar plana. O modelo é salvo e o treino pode continuar depois.</li>
+<li>Escolha o clipe e clique em <b>Aplicar ao clipe</b>.</li></ol>
+<p>Trabalha em 8 bits: não aceita EXR nem DPX. <b>Usar em outro programa</b> exporta o modelo para Nuke e Flame.</p>
+
+<h2 id="memoria">Memória da GPU</h2>
+<p><b>Deixe em Automático.</b> Mude só se faltar memória ou se quiser mais estabilidade.</p>
+<ul><li><b>Janela temporal</b>: quantos quadros ele olha juntos. Mais quadros, mais estável e mais memória.</li>
+<li><b>Modo de pouca memória</b>: usa o disco no lugar da placa. Mais lento.</li>
+<li><b>Memória compartilhada</b>: quando a placa enche, usa a memória do computador. Não para, mas pode ficar muito lento.</li></ul>
+
+<h2 id="config">Configurações</h2>
+<figure><img src="img/pt_BR/config.webp" width="1280" height="760" alt="Tela Configurações"></figure>
+<ul><li><b>Idioma</b>: segue o sistema ou fixa um dos nove. O app reinicia. Este manual existe em português e inglês.</li>
+<li><b>Pasta do motor</b> e <b>Cache temporário</b>: mude se o disco principal estiver cheio.</li>
+<li><b>GPU</b>: Automático acerta quase sempre.</li>
+<li><b>Modelos da tela Máscara</b> (opcional): bordas suaves e SAM 3. O SAM 3 pede uma conta grátis no Hugging Face e a liberação da Meta; crie a chave lá e cole em <b>Chave de acesso do SAM 3</b>.</li>
+<li><b>Ferramentas</b>: atualizar o motor, limpar o cache, abrir a pasta.</li></ul>
+
+<h2 id="atalhos">Atalhos</h2>
+<p>No Mac, <kbd>Ctrl</kbd> é <kbd>⌘</kbd>.</p>
+<div class="t"><table><tr><th>Tecla</th><th>Faz</th></tr>
+<tr><td><kbd>F1</kbd></td><td>Abre este manual</td></tr>
+<tr><td><kbd>Ctrl+O</kbd> · <kbd>Ctrl+Shift+O</kbd></td><td>Adiciona arquivos · uma pasta</td></tr>
+<tr><td><kbd>Ctrl+Enter</kbd> · <kbd>Esc</kbd></td><td>Recorta ou aplica · para</td></tr>
+<tr><td><kbd>T</kbd> · <kbd>Shift+T</kbd></td><td>Testa este quadro · os quadros marcados</td></tr>
+<tr><td><kbd>Espaço</kbd> · <kbd>←</kbd> <kbd>→</kbd> · <kbd>Home</kbd> <kbd>End</kbd></td><td>Reproduz · um quadro · começo e fim</td></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> · <kbd>F</kbd></td><td>Único, Cortina, Lado a lado · encaixar</td></tr>
+<tr><td><kbd>\</kbd> (segurar)</td><td>Mostra sem o ajuste</td></tr>
+<tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>Em Recortar: próximo quadro para conferir · visto · comparar com os vizinhos</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Desfaz · refaz (no Ajuste fino)</td></tr>
+<tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Máscara e Remover: ponto, caixa, laço</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remover: pincel, borracha · começo e fim do trecho</td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td>Abre o registro</td></tr></table></div>
+
+<h2 id="qual">Plugins: efeito ou app, qual usar</h2>
+<p>Há dois plugins em cada programa; Photoshop e Flame têm só o segundo. <b>Comece pelo efeito.</b> Use o <b>CorridorKey App</b> quando precisar de Ajuste fino ou Máscara. Os dois usam o mesmo motor: o app precisa estar instalado e ter sido aberto uma vez.</p>
+<div class="t"><table><tr><th></th><th>CorridorKey (efeito)</th><th>CorridorKey App</th></tr>
+<tr><td>Onde trabalha</td><td>Dentro do programa</td><td>Abre a janela do app e traz o resultado de volta</td></tr>
+<tr><td>Bom para</td><td>Recorte direto</td><td>Ajuste fino e Máscara com visor grande</td></tr>
+<tr><td>Resolve</td><td>Effects › OpenFX › Keying › CorridorKey</td><td>Página Edit: Workspace › Scripts › CorridorKey App</td></tr>
+<tr><td>Nuke</td><td><kbd>Tab</kbd> e digite CorridorKey</td><td>Menu CorridorKey</td></tr>
+<tr><td>After Effects</td><td>Efeito › Keying › CorridorKey</td><td>Janela › CorridorKey App.jsx</td></tr>
+<tr><td>Premiere Pro</td><td>Efeitos de vídeo › Keying › CorridorKey</td><td>Janela › Plug-ins UXP › CorridorKey App</td></tr>
+<tr><td>Photoshop, Flame</td><td>não há</td><td>há</td></tr></table></div>
+<figure><img src="img/pt_BR/plugin.webp" width="1280" height="760" alt="App aberto pelo Resolve, com o botão Recortar e enviar"><figcaption>O app aberto por um programa. <b>Recortar e enviar</b> devolve o resultado sozinho; fechar a janela cancela.</figcaption></figure>
+
+<h2 id="pinst">Instalar e atualizar os plugins</h2>
+<ol><li>Feche o programa (Resolve, After…).</li><li>No app: <b>Configurações › Plugins</b>, botão <b>Instalar</b> ou <b>Atualizar</b> do programa.</li><li>Abra o programa de novo.</li></ol>
+<p>Para tirar, <b>Desinstalar</b>. Se um arquivo seu precisar mudar, o app guarda antes uma cópia <code>.ck2-backup</code>.</p>
+
+<h2 id="resolve">DaVinci Resolve</h2>
+<h3>Efeito</h3>
+<ol><li>Arraste <b>CorridorKey</b> para o clipe (página Edit) ou para um nó (Color, Fusion).</li>
+<li>No Inspetor, clique em <b>Recortar clipe</b>.</li>
+<li>O visor mostra <b>LENDO QUADROS</b>. Deixe o nó no visor, em resolução total (sem proxy). Se aparecer <b>DÊ PLAY NO CLIPE INTEIRO UMA VEZ</b>, reproduza o clipe do começo ao fim.</li>
+<li>O recorte segue em segundo plano, com barra. Você pode continuar trabalhando.</li></ol>
+<div class="n"><b>Não exporte antes do “✓” no Estado.</b> O vídeo sairia com o fundo verde.</div>
+<ul><li><b>Saída</b>: Recorte, Alfa, Cor original, Conferir sobre xadrez, Original. No Resolve as opções dos menus aparecem em inglês.</li>
+<li><b>Despill</b> vale no próximo recorte: mude e clique em Recortar clipe outra vez.</li>
+<li>Na página Color, para usar a transparência: botão direito no fundo › <b>Add Alpha Output</b> e ligue a saída azul do nó.</li>
+<li>Exportar com transparência: Saída em Recorte, Deliver › QuickTime › ProRes 4444 › <b>Export Alpha</b>.</li></ul>
+<h3>Os outros nós</h3>
+<ul><li><b>CorridorKey Hint</b>: a guia, dentro do Fusion. Ligue o clipe no Hint e no CorridorKey; ligue a saída do Hint na entrada <b>Hint</b>. Clique em <b>Marcar o que fica…</b>, depois <b>Rastrear clipe</b>, espere o ✓ e só então recorte.</li>
+<li><b>CorridorKey Roto</b>: recorta sem fundo verde. Pede os modelos da tela Máscara.</li>
+<li><b>CorridorKey Pass</b>: mostra outra saída do mesmo recorte. Digite nele o <b>Nome do recorte</b> que está em Avançado no nó principal.</li></ul>
+<h3>Disco</h3>
+<p>Cada recorte fica guardado em <code>%LOCALAPPDATA%\corridorkey-ofx</code> (Windows). <b>Avançado › Apagar recorte…</b> libera o espaço: clique duas vezes, porque não dá para desfazer. O projeto levado a outro computador precisa recortar de novo.</p>
+<h3>CorridorKey App</h3>
+<p>Na página Edit, selecione o clipe e abra Workspace › Scripts › CorridorKey App. O resultado entra na primeira trilha livre acima, e o original é desativado. Precisa do Python 3 instalado, velocidade normal e a mesma taxa de quadros da linha do tempo.</p>
+
+<h2 id="nuke">Nuke</h2>
+<ul><li><b>Efeito</b>: igual ao do Resolve. O clipe trabalha em linear de cena e o alfa é <b>direto</b>: ponha um <b>Premult</b> antes do Merge.</li>
+<li>Se um quadro tiver outro tamanho, o nó avisa: ponha um Crop ou um Reformat antes dele.</li>
+<li><b>Recortar o Read selecionado…</b> (menu CorridorKey): confira os Quadros (1001-1240) e a pasta. Voltam dois Reads ligados por Copy e Premult.</li>
+<li><b>Remover com uma máscara…</b>: selecione a imagem e a máscara (branco = apagar). A Resolução de trabalho é a altura em pixels usada pela IA.</li></ul>
+
+<h2 id="after">After Effects</h2>
+<h3>Efeito</h3>
+<ol><li>Selecione a camada e aplique Efeito › Keying › CorridorKey.</li><li>Clique em <b>Recortar clipe</b>. A barra aparece no próprio efeito.</li><li>No fim, a imagem troca sozinha.</li></ol>
+<ul><li>Recorta o <b>arquivo</b> da camada. Pré-composição, sólido e imagem parada não são recortados; o estado explica.</li>
+<li>Uma sequência de imagens precisa estar sozinha na pasta.</li>
+<li>“Despill mudou” quer dizer: clique em Recortar clipe de novo.</li>
+<li>Com gerenciamento de cor ligado, use a saída <b>Original com o alfa</b>.</li>
+<li><b>Abrir no CorridorKey</b> leva o clipe ao Ajuste fino do app.</li>
+<li>Em <b>Avançado</b>: Guia, memória, <b>Exportar › EXRs...</b> e <b>Apagar recorte…</b></li></ul>
+<h3>CorridorKey App</h3>
+<p>Uma vez só: Preferências › Scripts e expressões › <b>Permitir que scripts gravem arquivos e acessem a rede</b>. Depois abra Janela › CorridorKey App.jsx, selecione a camada e clique em <b>Recortar camada selecionada</b>.</p>
+
+<h2 id="premiere">Premiere Pro</h2>
+<h3>Efeito</h3>
+<ol><li>Aplique Efeitos de vídeo › Keying › CorridorKey.</li>
+<li>Clique em <b>Recortar clipe</b>. <b>O Premiere não diz ao efeito qual é o arquivo, então ele pergunta.</b> Escolha o mesmo vídeo da linha do tempo. Não lembra onde está? Botão direito no clipe › <b>Revelar no Explorer</b>.</li>
+<li>Uma janelinha mostra o andamento. No fim, clique em <b>Detalhes</b> para atualizar a imagem.</li></ol>
+<p>Trocou a mídia do clipe? Recorte de novo. Clipe aninhado, multicâmera e remapeamento com quadros-chave não foram testados.</p>
+<h3>CorridorKey App</h3>
+<p>Uma vez só: Configurações › Plugins › <b>Ativar modo de desenvolvedor</b>, e instale o arquivo <code>CorridorKey.ccx</code> da pasta <code>.ck2-gui/premiere</code>. Na primeira vez o Premiere pede uma permissão. <b>Uma janela preta fica aberta até o fim: não feche.</b> Só vídeos em velocidade normal.</p>
+
+<h2 id="photoshop">Photoshop</h2>
+<p>Arquivo › Scripts › Procurar… e escolha <code>CorridorKey.jsx</code> na pasta <code>.ck2-gui/photoshop</code>. Decida o que recortar (camada ou imagem inteira) e o que volta (camada nova ou máscara numa cópia). O original só fica escondido. Funciona de 640×360 a 6000×4000; amplie antes uma imagem menor.</p>
+
+<h2 id="flame">Flame</h2>
+<p>No Media Panel, botão direito no clipe › CorridorKey › Key. Voltam dois clipes, primeiro plano e alfa. O clipe precisa ser linear de cena ou vídeo (Rec.709): converta um clipe log antes. O resultado não traz timecode nem sobras.</p>
+
+<h2 id="pmsg">Mensagens dos plugins</h2>
+<div class="t"><table><tr><th>Mensagem</th><th>O que fazer</th></tr>
+<tr><td>O motor CorridorKey 2.0 não foi encontrado</td><td>Abra o app uma vez, instale o motor e reinstale o plugin.</td></tr>
+<tr><td>USE RESOLUÇÃO TOTAL (SEM PROXY) PARA LER OS QUADROS</td><td>Desligue o proxy e a resolução reduzida do visor.</td></tr>
+<tr><td>RECORTE NÃO ENCONTRADO (CACHE APAGADO?)</td><td>O recorte guardado sumiu. Clique em Recortar clipe.</td></tr>
+<tr><td>ESTE QUADRO ESTÁ FORA DO TRECHO RECORTADO</td><td>Você alongou o clipe depois. Recorte de novo.</td></tr>
+<tr><td>Na fila: há outro recorte em andamento</td><td>É só esperar: começa sozinho.</td></tr>
+<tr><td>O recorte falhou</td><td>O Estado mostra o caminho do registro. Falta de memória é a causa mais comum: feche outros programas e use <b>Modo de pouca memória</b>, em Avançado.</td></tr></table></div>
+
+<h2 id="naotestado">O que não foi testado</h2>
+<div class="t"><table><tr><th>Programa</th><th>Situação</th></tr>
+<tr><td>Nuke 17.1, Windows</td><td>O nó e o script fizeram recortes reais em modo terminal. A janela foi vista poucas vezes.</td></tr>
+<tr><td>Resolve 21.2, After e Premiere, Windows</td><td>Abertos no programa real. Os grupos e nomes desta versão ainda não foram conferidos na tela.</td></tr>
+<tr><td>Photoshop, Flame</td><td>Nunca abertos no programa real; só em simulação.</td></tr>
+<tr><td>Mac e Linux</td><td>Os plugins desta versão não foram testados neles.</td></tr></table></div>
+
+<h2 id="problemas">Problemas comuns</h2>
+<ul><li><b>O botão azul está cinza</b>: passe o mouse sobre ele; a dica diz o que falta.</li>
+<li><b>Muito lento</b>: veja se a memória da GPU está cheia na barra de baixo. Feche o Resolve ou o After durante o recorte.</li>
+<li><b>Disco cheio</b>: Configurações › <b>Limpar cache temporário</b>.</li>
+<li><b>Relatar erro</b> (ícone de balão, no canto): guarda os registros num zip na área de trabalho e abre um relato no GitHub. O relato é público: confira antes de enviar.</li></ul>
+
+<h2 id="licencas">Licenças</h2>
+<div class="t"><table><tr><th>Parte</th><th>Uso</th></tr>
+<tr><td>CorridorKey 2.0 (recorte)</td><td>Livre, inclusive em trabalho pago. Empresa que fatura mais de US$ 20 milhões por ano precisa de licença paga.</td></tr>
+<tr><td>SAM 2.1, TuNet</td><td>Livre.</td></tr><tr><td>SAM 3</td><td>Licença da Meta, com liberação.</td></tr>
+<tr><td>MatAnyone 2, VideoMaMa, ProPainter, MiniMax</td><td><b>Só uso não comercial.</b></td></tr></table></div>
+<p>O app mostra um selo ao lado de cada parte com condições. Clique em <b>Ver licença</b> para o texto. Este resumo não substitui a licença.</p>
+
+<h2 id="glossario">Glossário</h2>
+<div class="t"><table>
+<tr><td><b>Alfa</b></td><td>O mapa de transparência: branco fica, preto some, cinza é meio transparente.</td></tr>
+<tr><td><b>Recorte</b></td><td>A imagem já com o fundo transparente.</td></tr>
+<tr><td><b>Despill</b></td><td>Tirar o reflexo do fundo verde ou azul da pessoa.</td></tr>
+<tr><td><b>Guia</b></td><td>Alfa aproximado que diz ao app o que manter.</td></tr>
+<tr><td><b>Máscara de lixo</b></td><td>Cobre o que não interessa, longe da pessoa.</td></tr>
+<tr><td><b>Alfa direto</b></td><td>A cor não foi multiplicada pela transparência. Alguns programas pedem Premult.</td></tr>
+<tr><td><b>Linear, EXR</b></td><td>Formato de cor e de arquivo para composição, sem perder altas luzes.</td></tr>
+<tr><td><b>Janela temporal</b></td><td>Quantos quadros a IA olha juntos.</td></tr>
+<tr><td><b>Motor</b></td><td>A parte com a IA, instalada em Configurações.</td></tr></table></div>
+</main></body></html>

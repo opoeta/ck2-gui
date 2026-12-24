@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CorridorKey manual</title><link rel="stylesheet" href="style.css"></head><body>
+<nav aria-label="Contents"><b>Start</b>
+<a href="#rapido">Your first key in 4 steps</a><a href="#oque">What it is and what it needs</a><a href="#instalar">Install</a><a href="#janela">The window</a>
+<b>The app</b>
+<a href="#recortar">Key</a><a href="#arquivos">The files you get</a><a href="#conferir">Check</a><a href="#errado">When it goes wrong</a><a href="#guia">Hint</a><a href="#ajuste">Fine adjust</a><a href="#mascara">Mask</a><a href="#remover">Remove</a><a href="#treinar">Train</a><a href="#memoria">GPU memory</a><a href="#config">Settings</a><a href="#atalhos">Shortcuts</a>
+<b>Plugins</b>
+<a href="#qual">Effect or app: which one</a><a href="#pinst">Install and update</a><a href="#resolve">DaVinci Resolve</a><a href="#nuke">Nuke</a><a href="#after">After Effects</a><a href="#premiere">Premiere Pro</a><a href="#photoshop">Photoshop</a><a href="#flame">Flame</a><a href="#pmsg">Plugin messages</a><a href="#naotestado">What wasn't tested</a>
+<b>Reference</b><a href="#problemas">Common problems</a><a href="#licencas">Licences</a><a href="#glossario">Glossary</a></nav>
+<main>
+<h1>CorridorKey manual</h1>
+<p>Removes the green or blue background of a video with artificial intelligence, on your own computer. This manual opens with <kbd>F1</kbd> and works offline.</p>
+
+<h2 id="rapido">Your first key in 4 steps</h2>
+<ol><li><b>Drop the video</b> on the Clips list, on the left.</li>
+<li>Press <b>Key all clips</b>. Format and folder are already chosen.</li>
+<li><b>Check</b> it in the viewer. The checkerboard is what became transparent. <b>Curtain</b> compares before and after.</li>
+<li>Press <b>Open folder</b> (the folder icon beside the blue button). The files are in <code>out_clip-name</code>, next to the video.</li></ol>
+<p>Came out empty, or took the wrong thing? See <a href="#errado">When it goes wrong</a>. To see the tour again, press <b>?</b> in the left corner, then <b>Guided tour</b>.</p>
+
+<h2 id="oque">What it is and what it needs</h2>
+<p>CorridorKey studies the video frame by frame and makes the <a href="#glossario">alpha</a>: the map of what stays and what goes. It was made for what a common chroma key tends to lose: hair, motion blur and see-through areas.</p>
+<div class="t"><table><tr><th>Item</th><th>Needs</th></tr>
+<tr><td>System</td><td>Windows, Linux, or a Mac with Apple Silicon (macOS 14 or newer). Intel Macs don't work.</td></tr>
+<tr><td>Graphics card</td><td>Recommended: NVIDIA RTX. AMD, Intel Arc and Apple are supported but little tested. Without a card it works, very slowly.</td></tr>
+<tr><td>Disk</td><td>About 12 GB for the engine, plus room for the results.</td></tr>
+<tr><td>Internet</td><td>Only to install the engine and the optional models. Your videos don't leave the computer.</td></tr></table></div>
+
+<h2 id="instalar">Install and open for the first time</h2>
+<ol><li>Open the app. Without the engine it goes straight to <b>Settings</b>.</li>
+<li>Press <b>Install now</b>. It is a download of about 12 GB.</li>
+<li>When it ends, go to <b>Key</b>. The guided tour shows once.</li></ol>
+<p>If something fails, <b>Details of the engine</b> shows the step. Fix the cause (almost always internet or a full disk) and press again: it goes on with what is missing. Once installed, the same button is called <b>Install / repair everything</b>.</p>
+
+<h2 id="janela">The window</h2>
+<figure><div class="shot"><img src="img/en/janela.webp" width="1280" height="760" alt="App window with a keyed clip">
+<i style="left:3%;top:20%">1</i><i style="left:15%;top:22%">2</i><i style="left:50%;top:75%">3</i><i style="left:88%;top:38%">4</i><i style="left:95%;top:70%">5</i><i style="left:35%;top:98%">6</i></div><figcaption>The Key screen after a key.</figcaption></figure>
+<div class="t"><table>
+<tr><td>1</td><td><b>Screens</b></td><td>Key, Mask, Remove, Train and Settings. At the bottom: help (?) and report a bug.</td></tr>
+<tr><td>2</td><td><b>Clips</b></td><td>The same list in Key, Mask and Remove.</td></tr>
+<tr><td>3</td><td><b>Viewer</b></td><td>The picture and the timeline. In narrow windows the buttons on top show only the icon.</td></tr>
+<tr><td>4</td><td><b>Inspector</b></td><td>The settings, in three tabs: Keyer, Fine adjust and Output.</td></tr>
+<tr><td>5</td><td><b>Delivery</b></td><td>Format, folder, status and the blue button. <b>The blue button is always the next step.</b></td></tr>
+<tr><td>6</td><td><b>Log</b></td><td>The detailed history (<kbd>Ctrl+L</kbd>). On the right, the state of the card.</td></tr></table></div>
+
+<h2 id="recortar">Key</h2>
+<ol><li><b>Add the clips.</b> Videos (mp4, mov, mkv), camera RAW (R3D, BRAW), EXR, PNG or JPG sequences, or a folder with several.</li>
+<li>Test first if you like: <b>Test this frame</b> (<kbd>T</kbd>) keys only the frame on screen and doesn't change the outputs.</li>
+<li>Choose the <b>Format</b>:
+<ul><li><b>MP4 video (light, 8-bit)</b>: to check, and for everyday work. The cutout with transparency comes out as ProRes 4444 (.mov).</li>
+<li><b>EXR sequence (best quality)</b>: for compositing in Nuke, Fusion or After. Takes much more disk.</li></ul></li>
+<li>Press <b>Key all clips</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> stops.</li></ol>
+<p><b>Range</b>: turn off <b>Whole clip</b> to key only a part. The clip then shows <b>Keyed, only a part</b>; that is a notice, not an error.</p>
+<p><b>Camera RAW</b>: the app asks for the range, the size and the colour before it converts. Some formats use DaVinci Resolve Studio, which has to be open.</p>
+
+<h2 id="arquivos">The files you get</h2>
+<p>They are in <code>out_clip-name</code>, next to the video, or in the folder you choose. Tick the ones you want in <b>Inspector › Output</b>.</p>
+<div class="t"><table><tr><th>File</th><th>What it is</th><th>What for</th></tr>
+<tr><td><code>_cutout</code></td><td><b>Cutout</b>: picture with transparency (straight alpha)</td><td>The simplest use: put it over the new background.</td></tr>
+<tr><td><code>_alpha</code></td><td><b>Alpha</b>: white stays, black goes</td><td>Use as a mask or luma matte.</td></tr>
+<tr><td><code>_fg</code></td><td><b>Foreground</b>: the colour without the green</td><td>Composite by hand with the alpha.</td></tr>
+<tr><td><code>_raw_fg</code></td><td><b>Foreground, no despill</b>: the green is still there</td><td>Do your own despill.</td></tr>
+<tr><td><code>_checker_comp</code></td><td><b>Checkerboard preview</b></td><td>Only to look at, or to show someone.</td></tr>
+<tr><td><code>_refined</code></td><td>The same ones, with Fine adjust</td><td>Use these if you made adjustments.</td></tr></table></div>
+<h3>Using the cutout in each program</h3>
+<ul><li><b>Resolve</b>: import <code>_cutout.mov</code> and put it on the upper track.</li>
+<li><b>After and Premiere</b>: import <code>_cutout.mov</code>. If it asks for the kind of alpha, choose <b>straight</b> (unmatted).</li>
+<li><b>Nuke</b>: read the cutout and put a <b>Premult</b> before the Merge.</li></ul>
+
+<h2 id="conferir">Check</h2>
+<figure><img src="img/en/cortina.webp" width="1280" height="760" alt="Curtain mode: original on the left, cutout on the right"><figcaption>Curtain: drag the line to compare.</figcaption></figure>
+<ul><li><b>Single</b>, <b>Curtain</b> and <b>Side by side</b>: keys <kbd>1</kbd>, <kbd>2</kbd> and <kbd>3</kbd>.</li>
+<li>The first menu chooses the picture: input, cutout, alpha. The second changes the background: checkerboard, black, white, a colour or a picture of yours. Check over a background close to the final one.</li>
+<li>The mouse wheel zooms; <kbd>F</kbd> fits.</li>
+<li><b>Frames to check</b> (in Fine adjust) marks the frames that differ from their neighbours. It is a suggestion: it doesn't find defects that last three frames or more. <kbd>N</kbd> goes to the next, <kbd>X</kbd> marks as seen.</li></ul>
+
+<h2 id="errado">When it goes wrong</h2>
+<figure><img src="img/en/vazio.webp" width="1280" height="760" alt="Clip that came out empty, with the button Mark the subject on the Mask screen"><figcaption>Came out empty: the blue button takes you to the next step.</figcaption></figure>
+<div class="t"><table><tr><th>What you see</th><th>What to do</th></tr>
+<tr><td><b>Came out empty</b></td><td>Press <b>Mark the subject on the Mask screen</b>, mark the person, track and press <b>Key this clip</b>. See <a href="#mascara">Mask</a>.</td></tr>
+<tr><td>Something stayed that should go (tripod, crew, edge of the cloth)</td><td>On the Mask screen, mark the person and choose <b>Garbage matte</b>.</td></tr>
+<tr><td>A piece of the person is missing</td><td>Mark them on the Mask screen and use <b>Hint for the Key screen</b>.</td></tr>
+<tr><td>Green outline</td><td><b>Fine adjust</b>: raise <b>Despill</b>; then take <b>Shrink / grow</b> down a little.</td></tr>
+<tr><td>Edge flickers</td><td><b>Fine adjust</b>: <b>Temporal smoothing</b>. A longer temporal window, in GPU memory, helps too.</td></tr>
+<tr><td><b>Keyed, only a part</b></td><td>Only a range was done. In <b>Range</b>, turn on <b>Whole clip</b> and key again.</td></tr>
+<tr><td><b>Settings changed</b></td><td>You changed something after the key. Press the blue button to do it again.</td></tr>
+<tr><td><b>Failed</b>, out of memory</td><td>Close other programs that use the card. Then, in <b>GPU memory</b>, use Manual with fewer frames, or the low-memory mode.</td></tr></table></div>
+
+<h2 id="guia">Hint</h2>
+<p>A hint is a black-and-white picture that tells the app what to keep: white stays, black goes. <b>Most of the time you don't need one.</b> Use it when the key comes out empty or takes the wrong thing.</p>
+<ul><li>The easy way: <b>Make or redo the hint on the Mask screen</b>.</li>
+<li>Already made one in another program? Choose the file in <b>Hint (optional)</b>. A video <code>clip_AlphaHint.mp4</code> next to the clip is found by itself.</li>
+<li><b>Hint trust</b>: 0.95 for a clean hint, 0.75 for a rough one, 0.5 for a loose one.</li>
+<li><b>Reuse the last matte as the next hint</b>: makes the result steadier. Turn it off if an error drags along the frames.</li></ul>
+
+<h2 id="ajuste">Fine adjust</h2>
+<figure><img src="img/en/ajuste.webp" width="1280" height="760" alt="Fine adjust tab with the edge shrunk"><figcaption>Shrink / grow at -3 px: the loose hair is gone. Exaggerated on purpose, to show the effect.</figcaption></figure>
+<p>Corrects a finished key without running the AI again. The viewer changes at once. Hold <b>Before</b> (the <kbd>\</kbd> key) to compare. The files change only when you press <b>Apply to clip</b>, and the original key is never deleted.</p>
+<div class="t"><table><tr><th>Control</th><th>What for</th></tr>
+<tr><td>Despill</td><td>Takes the green or blue reflection off skin and hair.</td></tr>
+<tr><td>Shrink / grow</td><td>Negative eats the edge; positive gives it back.</td></tr>
+<tr><td>Soften edge</td><td>Blurs only the outline. Use little.</td></tr>
+<tr><td>Black point</td><td>Raise it if the background kept a haze.</td></tr>
+<tr><td>White point</td><td>Lower it if the person is a little see-through inside.</td></tr>
+<tr><td>Gamma</td><td>Thickens or thins the half-transparent parts.</td></tr>
+<tr><td>Remove specks</td><td>Erases loose dots in the background.</td></tr>
+<tr><td>Fill holes</td><td>Closes small holes inside the person.</td></tr>
+<tr><td>Temporal smoothing</td><td>Less flicker between frames. Too much leaves a trail.</td></tr>
+<tr><td>Restore source color</td><td>Gives the inside the video's own colour, away from the edge.</td></tr>
+<tr><td>Extend edge color</td><td>Replaces the colour of the edge with the one inside, against halos.</td></tr>
+<tr><td>Edge brightness</td><td>Lightens or darkens only the edge, to match the background.</td></tr></table></div>
+<p>Save a set as a <b>preset</b>. To take the adjustments to another clip, copy with <kbd>Ctrl+Shift+C</kbd> and paste with the right button on the list. The arrow beside a control puts the default back.</p>
+
+<h2 id="mascara">Mask</h2>
+<figure><img src="img/en/mascara.webp" width="1280" height="760" alt="Mask screen with the steps Select and Destination"></figure>
+<p>You mark the person or the object on one frame, and the app follows it through the clip.</p>
+<ol><li>Select the clip and press <b>Start marking</b>. The first time, it downloads the selection model (about 0.9 GB).</li>
+<li>Go to a frame where everything shows well. <b>Click</b> what stays. <b>Right-click</b> what goes. There are also a <b>Box</b> and a <b>Lasso</b>.</li>
+<li>Press <b>Track clip</b> and go through the result. Where it is wrong, correct with another click and track again.</li>
+<li>In <b>Destination</b>, tick what you want:
+<ul><li><b>Hint for the Key screen</b>: helps the key. This is the one for a key that came out empty.</li>
+<li><b>Garbage matte</b>: covers everything far from the person with the background colour.</li>
+<li><b>Final matte</b>: cuts out without a green screen.</li>
+<li><b>Shapes for Fusion</b>: masks you can edit by hand.</li></ul></li>
+<li>Apply, then press <b>Key this clip</b>.</li></ol>
+<p><b>More than one object</b>: open that section and add one for each person. <b>Edges</b> of the Final matte: soft (MatAnyone 2) for hair, finest (VideoMaMa) and slower, or solid and fast. The first two are for non-commercial use only.</p>
+
+<h2 id="remover">Remove</h2>
+<figure><img src="img/en/remover.webp" width="1280" height="760" alt="Remove screen with three steps"></figure>
+<ol><li><b>Select what to remove</b> and press <b>Track clip</b>. The shadow is missing? Paint it with the brush (<kbd>N</kbd>); the eraser is <kbd>E</kbd>.</li>
+<li><b>Remove</b>, with the right method:
+<div class="t"><table><tr><th>Situation</th><th>Method</th></tr>
+<tr><td>The camera stands still and the background shows at some moment</td><td><b>Still camera</b>. The truest and fastest, without AI.</td></tr>
+<tr><td>The camera moves and the background shows in other frames</td><td><b>Moving camera</b> (ProPainter).</td></tr>
+<tr><td>The background never shows</td><td><b>Background never seen</b> (MiniMax). The AI makes one up; check it well.</td></tr></table></div>
+Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures the time.</li>
+<li><b>Save clean clip</b>. It goes to <code>out_clip/clip_clean.mov</code> and into the list. The video has no sound.</li></ol>
+<p>The two methods with AI need a download and are for non-commercial use only. They need memory: 8 GB for 480p, 16 GB for 720p.</p>
+
+<h2 id="treinar">Train</h2>
+<figure><img src="img/en/treinar.webp" width="1280" height="760" alt="Train screen"></figure>
+<p>You retouch some frames by hand, in any program, and the app learns to repeat it on the whole clip. Good for beauty work, skin clean-up and repeated corrections.</p>
+<ol><li>Export 5 to 20 varied frames of the clip as PNG. Retouch a copy. <b>The names must be the same</b> in both folders.</li>
+<li>Choose the folders <b>Original</b> and <b>Finished</b>, and where to keep the model. Press <b>Train</b>.</li>
+<li><b>When to stop?</b> When the picture on the right (the attempt) looks like the one in the middle (your retouch) and the curve goes flat. The model is saved and training can go on later.</li>
+<li>Choose the clip and press <b>Apply to clip</b>.</li></ol>
+<p>It works in 8 bits: no EXR or DPX. <b>Use in another program</b> exports the model for Nuke and Flame.</p>
+
+<h2 id="memoria">GPU memory</h2>
+<p><b>Leave it on Automatic.</b> Change it only if memory runs out or you want a steadier result.</p>
+<ul><li><b>Temporal window</b>: how many frames it looks at together. More frames, steadier and more memory.</li>
+<li><b>Low-memory mode</b>: uses the disk in place of the card. Slower.</li>
+<li><b>Shared GPU memory</b>: when the card is full, uses the computer's memory. It doesn't stop, but can get very slow.</li></ul>
+
+<h2 id="config">Settings</h2>
+<figure><img src="img/en/config.webp" width="1280" height="760" alt="Settings screen"></figure>
+<ul><li><b>Language</b>: follows the system, or one of nine. The app restarts. This manual exists in Portuguese and English.</li>
+<li><b>Engine folder</b> and <b>Temp cache</b>: change them if the main disk is full.</li>
+<li><b>GPU</b>: Automatic is almost always right.</li>
+<li><b>Roto models</b> (optional): soft edges and SAM 3. SAM 3 needs a free Hugging Face account and access granted by Meta; create the key there and paste it in <b>Hugging Face token</b>.</li>
+<li><b>Tools</b>: update the engine, clear the cache, open the folder.</li></ul>
+
+<h2 id="atalhos">Shortcuts</h2>
+<p>On a Mac, <kbd>Ctrl</kbd> is <kbd>⌘</kbd>.</p>
+<div class="t"><table><tr><th>Key</th><th>Does</th></tr>
+<tr><td><kbd>F1</kbd></td><td>Opens this manual</td></tr>
+<tr><td><kbd>Ctrl+O</kbd> · <kbd>Ctrl+Shift+O</kbd></td><td>Adds files · a folder</td></tr>
+<tr><td><kbd>Ctrl+Enter</kbd> · <kbd>Esc</kbd></td><td>Keys or applies · stops</td></tr>
+<tr><td><kbd>T</kbd> · <kbd>Shift+T</kbd></td><td>Tests this frame · the marked frames</td></tr>
+<tr><td><kbd>Space</kbd> · <kbd>←</kbd> <kbd>→</kbd> · <kbd>Home</kbd> <kbd>End</kbd></td><td>Plays · one frame · start and end</td></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> · <kbd>F</kbd></td><td>Single, Curtain, Side by side · fit</td></tr>
+<tr><td><kbd>\</kbd> (hold)</td><td>Shows it without the adjustment</td></tr>
+<tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>In Key: next frame to check · seen · compare with the neighbours</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Undo · redo (in Fine adjust)</td></tr>
+<tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Mask and Remove: point, box, lasso</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remove: brush, eraser · start and end of the range</td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td>Opens the log</td></tr></table></div>
+
+<h2 id="qual">Plugins: effect or app, which one</h2>
+<p>Each program has two plugins; Photoshop and Flame have only the second. <b>Start with the effect.</b> Use <b>CorridorKey App</b> when you need Fine adjust or Mask. Both use the same engine: the app has to be installed and opened once.</p>
+<div class="t"><table><tr><th></th><th>CorridorKey (effect)</th><th>CorridorKey App</th></tr>
+<tr><td>Where it works</td><td>Inside the program</td><td>Opens the app's window and brings the result back</td></tr>
+<tr><td>Good for</td><td>A straight key</td><td>Fine adjust and Mask, with a large viewer</td></tr>
+<tr><td>Resolve</td><td>Effects › OpenFX › Keying › CorridorKey</td><td>Edit page: Workspace › Scripts › CorridorKey App</td></tr>
+<tr><td>Nuke</td><td><kbd>Tab</kbd> and type CorridorKey</td><td>CorridorKey menu</td></tr>
+<tr><td>After Effects</td><td>Effect › Keying › CorridorKey</td><td>Window › CorridorKey App.jsx</td></tr>
+<tr><td>Premiere Pro</td><td>Video Effects › Keying › CorridorKey</td><td>Window › UXP Plugins › CorridorKey App</td></tr>
+<tr><td>Photoshop, Flame</td><td>none</td><td>yes</td></tr></table></div>
+<figure><img src="img/en/plugin.webp" width="1280" height="760" alt="App opened by Resolve, with the button Key and send"><figcaption>The app opened by a program. <b>Key and send</b> returns the result by itself; closing the window cancels.</figcaption></figure>
+
+<h2 id="pinst">Install and update the plugins</h2>
+<ol><li>Close the program (Resolve, After…).</li><li>In the app: <b>Settings › Plugins</b>, button <b>Install</b> or <b>Update</b> of the program.</li><li>Open the program again.</li></ol>
+<p>To take it out, <b>Uninstall</b>. If a file of yours has to change, the app first keeps a copy, <code>.ck2-backup</code>.</p>
+
+<h2 id="resolve">DaVinci Resolve</h2>
+<h3>Effect</h3>
+<ol><li>Drag <b>CorridorKey</b> onto the clip (Edit page) or a node (Color, Fusion).</li>
+<li>In the Inspector, press <b>Key clip</b>.</li>
+<li>The viewer shows <b>READING FRAMES</b>. Keep the node in the viewer, at full resolution (no proxy). If you see <b>PLAY THE WHOLE CLIP ONCE</b>, play the clip from start to end.</li>
+<li>Keying goes on in the background, with a bar. You can keep working.</li></ol>
+<div class="n"><b>Don't export before the “✓” in Status.</b> The video would come out with the green background.</div>
+<ul><li><b>Output</b>: Cutout, Matte, Foreground, Checker preview, Source.</li>
+<li><b>Despill</b> counts for the next key: change it and press Key clip again.</li>
+<li>On the Color page, to use the transparency: right-click the background › <b>Add Alpha Output</b> and connect the node's blue output.</li>
+<li>To export with transparency: Output on Cutout, Deliver › QuickTime › ProRes 4444 › <b>Export Alpha</b>.</li></ul>
+<h3>The other nodes</h3>
+<ul><li><b>CorridorKey Hint</b>: the hint, inside Fusion. Connect the clip to Hint and to CorridorKey; connect the output of Hint to the <b>Hint</b> input. Press <b>Pick…</b>, then <b>Track clip</b>, wait for the ✓ and only then key.</li>
+<li><b>CorridorKey Roto</b>: cuts out without a green screen. Needs the Roto models.</li>
+<li><b>CorridorKey Pass</b>: shows another output of the same key. Type in it the <b>Key name</b> found in Advanced on the main node.</li></ul>
+<h3>Disk</h3>
+<p>Each key is kept in <code>%LOCALAPPDATA%\corridorkey-ofx</code> (Windows). <b>Advanced › Delete key…</b> frees the space: press it twice, because it can't be undone. A project taken to another computer has to be keyed again.</p>
+<h3>CorridorKey App</h3>
+<p>On the Edit page, select the clip and open Workspace › Scripts › CorridorKey App. The result goes on the first free track above, and the original is disabled. It needs Python 3 installed, normal speed and the same frame rate as the timeline.</p>
+
+<h2 id="nuke">Nuke</h2>
+<ul><li><b>Effect</b>: the same as in Resolve. The clip works in scene-linear and the alpha is <b>straight</b>: put a <b>Premult</b> before the Merge.</li>
+<li>If a frame has another size, the node says so: put a Crop or a Reformat before it.</li>
+<li><b>Key selected Read…</b> (CorridorKey menu): check the Frames (1001-1240) and the folder. Two Reads come back, joined by Copy and Premult.</li>
+<li><b>Remove with a mask…</b>: select the plate and the mask (white = erase). Working resolution is the height in pixels the AI uses.</li></ul>
+
+<h2 id="after">After Effects</h2>
+<h3>Effect</h3>
+<ol><li>Select the layer and apply Effect › Keying › CorridorKey.</li><li>Press <b>Key clip</b>. The bar shows in the effect itself.</li><li>At the end, the picture changes by itself.</li></ol>
+<ul><li>It keys the layer's <b>file</b>. Precomps, solids and stills aren't keyed; the status explains.</li>
+<li>An image sequence has to be alone in its folder.</li>
+<li>“Despill changed” means: press Key clip again.</li>
+<li>With colour management on, use the output <b>Original with the alpha</b>.</li>
+<li><b>Open in CorridorKey</b> takes the clip to the app's Fine adjust.</li>
+<li>In <b>Advanced</b>: Hint, memory, <b>Export › EXRs...</b> and <b>Delete key…</b></li></ul>
+<h3>CorridorKey App</h3>
+<p>Only once: Preferences › Scripting &amp; Expressions › <b>Allow Scripts to Write Files and Access Network</b>. Then open Window › CorridorKey App.jsx, select the layer and press <b>Key selected layer</b>.</p>
+
+<h2 id="premiere">Premiere Pro</h2>
+<h3>Effect</h3>
+<ol><li>Apply Video Effects › Keying › CorridorKey.</li>
+<li>Press <b>Key clip</b>. <b>Premiere doesn't tell the effect which file it is, so it asks.</b> Choose the same video as in the timeline. Don't remember where it is? Right-click the clip › <b>Reveal in Explorer</b>.</li>
+<li>A small window shows the progress. At the end, press <b>Details</b> to refresh the picture.</li></ol>
+<p>Replaced the clip's media? Key again. Nested clips, multicam and speed ramps with keyframes weren't tested.</p>
+<h3>CorridorKey App</h3>
+<p>Only once: Settings › Plugins › <b>Enable developer mode</b>, and install the file <code>CorridorKey.ccx</code> in the folder <code>.ck2-gui/premiere</code>. The first time, Premiere asks for a permission. <b>A black window stays open until the end: don't close it.</b> Only videos at normal speed.</p>
+
+<h2 id="photoshop">Photoshop</h2>
+<p>File › Scripts › Browse… and choose <code>CorridorKey.jsx</code> in the folder <code>.ck2-gui/photoshop</code>. Decide what to key (the layer or the whole picture) and what comes back (a new layer, or a mask on a copy). The original is only hidden. Works from 640×360 to 6000×4000; enlarge a smaller picture first.</p>
+
+<h2 id="flame">Flame</h2>
+<p>In the Media Panel, right-click the clip › CorridorKey › Key. Two clips come back, foreground and matte. The clip has to be scene-linear or video (Rec.709): convert a log clip first. The result has no timecode and no handles.</p>
+
+<h2 id="pmsg">Plugin messages</h2>
+<div class="t"><table><tr><th>Message</th><th>What to do</th></tr>
+<tr><td>CorridorKey 2.0 engine not found</td><td>Open the app once, install the engine and install the plugin again.</td></tr>
+<tr><td>SET PLAYBACK TO FULL RESOLUTION (PROXY OFF) TO CAPTURE</td><td>Turn off the proxy and the reduced viewer resolution.</td></tr>
+<tr><td>KEY MISSING (CACHE CLEARED?)</td><td>The stored key is gone. Press Key clip.</td></tr>
+<tr><td>THIS FRAME IS OUTSIDE THE KEYED RANGE</td><td>You made the clip longer afterwards. Key again.</td></tr>
+<tr><td>Waiting: another key is running</td><td>Just wait: it starts by itself.</td></tr>
+<tr><td>Keying failed</td><td>Status shows the path of the log. Lack of memory is the most common cause: close other programs and use <b>Low-VRAM mode</b>, in Advanced.</td></tr></table></div>
+
+<h2 id="naotestado">What wasn't tested</h2>
+<div class="t"><table><tr><th>Program</th><th>State</th></tr>
+<tr><td>Nuke 17.1, Windows</td><td>The node and the script made real keys in terminal mode. The window was seen only a few times.</td></tr>
+<tr><td>Resolve 21.2, After and Premiere, Windows</td><td>Opened in the real program. The groups and names of this version haven't been checked on screen yet.</td></tr>
+<tr><td>Photoshop, Flame</td><td>Never opened in the real program; only in simulation.</td></tr>
+<tr><td>Mac and Linux</td><td>The plugins of this version weren't tested there.</td></tr></table></div>
+
+<h2 id="problemas">Common problems</h2>
+<ul><li><b>The blue button is grey</b>: hold the mouse over it; the tip says what is missing.</li>
+<li><b>Very slow</b>: see in the bottom bar if the GPU memory is full. Close Resolve or After while keying.</li>
+<li><b>Disk full</b>: Settings › <b>Clear temp cache</b>.</li>
+<li><b>Report a bug</b> (balloon icon, in the corner): keeps the logs in a zip on the desktop and opens a GitHub issue. The issue is public: check it before you submit.</li></ul>
+
+<h2 id="licencas">Licences</h2>
+<div class="t"><table><tr><th>Part</th><th>Use</th></tr>
+<tr><td>CorridorKey 2.0 (key)</td><td>Free, paid work included. A company with a revenue over US$20 million a year needs paid seats.</td></tr>
+<tr><td>SAM 2.1, TuNet</td><td>Free.</td></tr><tr><td>SAM 3</td><td>Meta's licence, with access granted.</td></tr>
+<tr><td>MatAnyone 2, VideoMaMa, ProPainter, MiniMax</td><td><b>Non-commercial use only.</b></td></tr></table></div>
+<p>The app shows a tag beside each part that has conditions. Press <b>View licence</b> for the text. This summary doesn't replace the licence.</p>
+
+<h2 id="glossario">Glossary</h2>
+<div class="t"><table>
+<tr><td><b>Alpha, matte</b></td><td>The map of transparency: white stays, black goes, grey is half see-through.</td></tr>
+<tr><td><b>Cutout</b></td><td>The picture with the background already transparent.</td></tr>
+<tr><td><b>Despill</b></td><td>Taking the reflection of the green or blue background off the person.</td></tr>
+<tr><td><b>Hint</b></td><td>A rough alpha that tells the app what to keep.</td></tr>
+<tr><td><b>Garbage matte</b></td><td>Covers what doesn't matter, far from the person.</td></tr>
+<tr><td><b>Straight alpha</b></td><td>The colour wasn't multiplied by the transparency. Some programs need a Premult.</td></tr>
+<tr><td><b>Linear, EXR</b></td><td>Colour and file format for compositing, without losing highlights.</td></tr>
+<tr><td><b>Temporal window</b></td><td>How many frames the AI looks at together.</td></tr>
+<tr><td><b>Engine</b></td><td>The part with the AI, installed in Settings.</td></tr></table></div>
+</main></body></html>

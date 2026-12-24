@@ -136,8 +136,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   try { lang = ck2.parse(await read(home + "/cli.json")).language || "en"; } catch (e) { /* no app yet: English */ }
   $("go").textContent = T("Key selected clip");
   $("stop").textContent = T("Cancel");
-  $("info").textContent = T("Opens the CorridorKey window. Premiere asks for permission to open the command file; " +
-                            "a terminal window stays open until the end.");
+  $("info").textContent = T("Opens the CorridorKey window. The first time, Premiere asks for permission. A black window stays open until the end: don't close it.");
   $("go").addEventListener("click", key);
   $("stop").addEventListener("click", () => fs.writeFile(dir + "/cancel.txt", "cancel", { encoding: "utf-8" }));
 });

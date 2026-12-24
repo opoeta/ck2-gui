@@ -96,8 +96,11 @@ switch). The plugins speak the same language.
 
 The `plugins/` folder holds one script or panel per program. Each sends the selected clip to
 this app and brings the result back. Install them from **Settings → Plugins that open CorridorKey**; see
-[plugins/README.md](plugins/README.md) for how to use each one. Only the Nuke one (17.1) was
-tested in the real program so far. A TuNet model exported for Nuke was also rendered there.
+[plugins/README.md](plugins/README.md) for how to use each one. The ones for Nuke, Resolve,
+After Effects and Premiere were opened in the real programs on Windows; Flame and Photoshop only ran against stand-ins. A TuNet model exported for Nuke was also rendered there.
+
+The user manual ([Portuguese](manual/pt_BR.html), [English](manual/en.html)) explains the app and every plugin. It is
+in the package, and opens from the help button (**?**) or F1; the guided tour is in the same menu.
 
 ### Other programs: the command line
 

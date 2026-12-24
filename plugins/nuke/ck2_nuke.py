@@ -198,6 +198,6 @@ def remove_selected():
     plate = next((n for n in nodes if n.Class() == "Read"), nodes[-1])
     mask = next((n for n in nodes if n is not plate), plate)
     a = _ask(t("CorridorKey: remove from {name}, mask {mask}", name=plate.name(), mask=mask.name()), plate,
-             [(t("Working height (lines)"), 480), (t("Grow mask (pixels)"), 8)])
+             [(t("Working resolution (height in pixels)"), 480), (t("Grow mask (pixels)"), 8)])
     if a:
         remove(plate, mask, a[0], a[1], a[2], a[3][0], a[3][1])
