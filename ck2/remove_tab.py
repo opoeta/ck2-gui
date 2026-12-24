@@ -780,7 +780,7 @@ class RemoveTab(RotoTab):
             self._fill = clean.load_fill(self.dir / "fill")
             if r.get("ok"):
                 self.apply_status.setText("")
-                self.log.line(f"Removed on frames {first + 1}-{last + 1} in {r['seconds']} s")
+                self.log.line(tr("Removed on frames {a}–{b} in {s} s.", a=first + 1, b=last + 1, s=r["seconds"]))
                 if test:
                     self.testing = first, last
             else:
@@ -838,7 +838,7 @@ class RemoveTab(RotoTab):
                     self.s.set("remove/pace_write", round(r["ms"] / 1000 / max(1, r["frames"]), 4))
                     self._saved = settings, out
                     self.apply_status.setText("")
-                    self.log.line(f"Cleaned clip: {out}")
+                    self.log.line(tr("Cleaned clip: {path}", path=out))
                     if self.to_queue.isChecked():
                         self.key.add_paths([out])
             self._update_enabled()

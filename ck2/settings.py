@@ -32,6 +32,9 @@ else:
     DEFAULT_TEMP = Path.home() / ".cache" / "corridorkey-tmp"
 
 
+TEMP_NAME = "corridorkey-tmp"  # the app's own folder inside the one that was chosen: "Clear" empties nothing else
+
+
 class AppSettings:
     def __init__(self):
         self.q = QSettings("ck2-gui", "ck2-gui")
@@ -73,7 +76,8 @@ class AppSettings:
 
     @property
     def temp_dir(self) -> Path:
-        return Path(self.get("temp_dir", str(DEFAULT_TEMP))).expanduser()
+        d = Path(self.get("temp_dir", str(DEFAULT_TEMP))).expanduser()
+        return d if d == DEFAULT_TEMP or d.name == TEMP_NAME else d / TEMP_NAME
 
     @temp_dir.setter
     def temp_dir(self, p):

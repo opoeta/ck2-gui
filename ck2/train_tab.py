@@ -394,6 +394,8 @@ class TrainTab(QWidget):
             b.setAccessibleName(tr("{field} {button}", field=label, button=text))
             b.clicked.connect(lambda _=False, file=file: pick(file))
             row.addWidget(b)
+        if key == "train/model":
+            self._model_row = [row.itemAt(i).widget() for i in range(row.count())]
         form.addRow(ui.muted(label.rstrip(":："), wrap=False))  # above: a path needs the pane's whole width
         form.addRow(row)
         return edit
@@ -404,6 +406,7 @@ class TrainTab(QWidget):
             box.addItem(text.format(v), v)
         box.setCurrentIndex(max(0, box.findData(self.s.get(key, values[0]))))
         box.setToolTip(tip)
+        box.setAccessibleName(label.rstrip(":："))
         lbl = ui.label(label)
         lbl.setToolTip(tip)
         form.addRow(lbl, box)
@@ -488,6 +491,8 @@ class TrainTab(QWidget):
         self.start_btn.setToolTip(tr("Resume training") if trained else tr("Start training"))
         self.start_btn.setEnabled(installed and not busy)
         self.stop_btn.setEnabled(busy)
+        for w in self._model_row:  # what runs works in this folder
+            w.setEnabled(not busy)
         self.bar.setVisible(busy)
         if not busy:
             self._saving = False
@@ -570,7 +575,7 @@ class TrainTab(QWidget):
         except OSError as e:
             self._say("err", tr("The model folder could not be written: {error}", error=e))
             return
-        self._then = self._cmd(tunet_jobs.train_cmd(engine, model))
+        self._then, self._dir = self._cmd(tunet_jobs.train_cmd(engine, model)), model
         self._say("run", tr("Checking the frames…"))
         self._run("prepare", self._cmd(tunet_jobs.prepare_cmd(engine, original, finished, model, res, batch)))
 
@@ -604,7 +609,7 @@ class TrainTab(QWidget):
         if not self.busy:
             return
         if self.phase == "train" and not self._saving:
-            tunet_jobs.stop_training(self._model_dir())  # it saves first, then ends
+            tunet_jobs.stop_training(self._dir)  # it saves first, then ends
             self._saving = True
             self.stop_btn.setText(tr("Force stop"))
             self._say("run", tr("Saving a last checkpoint…"))

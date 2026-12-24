@@ -135,18 +135,24 @@ class Roto:
         self.frames = sorted(Path(frames_dir).glob("*.jpg"))
         if not self.frames:
             raise ValueError(f"no frames in {frames_dir}")
-        imgs = []
-        for p in self.frames:  # one at a time: only SAM's own size (short side 1024) stays in memory
-            with Image.open(p) as im:
-                self.size = im.size  # masks are made at this size (Roto: the clip's full resolution)
-                small, self.sam_scale = M.sam_copy(im.convert("RGB"))
-            imgs.append(small)
-        self.sam_size = imgs[0].size
         self.objects = {}
-        self.session = self.proc.init_video_session(
-            video=imgs, inference_device=self.device, video_storage_device="cpu",
-            dtype=self.dtype)
-        del imgs
+        self.session = None  # the clip of before leaves the memory first
+        s = self.proc.init_video_session(inference_device=self.device, video_storage_device="cpu", dtype=self.dtype)
+        n = len(self.frames)
+        for at in range(0, n, 16):  # the whole clip at once took 15 GB of the card's memory for 855 frames
+            imgs = []
+            for p in self.frames[at:at + 16]:
+                with Image.open(p) as im:
+                    self.size = im.size  # masks are made at this size (Roto: the clip's full resolution)
+                    small, self.sam_scale = M.sam_copy(im.convert("RGB"))
+                imgs.append(small)
+            made = self.proc.video_processor(videos=imgs, device=self.device, return_tensors="pt").pixel_values_videos[0]
+            for f in made.to("cpu", dtype=self.dtype):
+                s.add_new_frame(f)
+            reply(progress=min(at + 16, n), total=n)
+        self.sam_size = imgs[0].size
+        s.video_width, s.video_height = self.sam_size
+        self.session = s
         return {"frames": len(self.frames), "w": self.size[0], "h": self.size[1]}
 
     # ------------------------------------------------------------ prompting

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import ui
+from . import raw, ui
 from .i18n import tr
 from .jobs import FRAME_EXT, LINEAR_TO_SRGB
 from .ui import C
@@ -291,6 +291,8 @@ class Canvas(QWidget):
         self.handle.hide()
         self._chk = _checker()
         self._drag = None  # "wipe", or the last mouse position while panning
+        self._over: QPointF | None = None  # where the mouse is
+        self.setMouseTracking(True)
 
     # ---- geometry
 
@@ -364,6 +366,25 @@ class Canvas(QWidget):
         p.drawRoundedRect(r, 3, 3)
         p.setPen(QColor(color or (C["onacc"] if accent else "#FFFFFF")))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+
+    def pixel(self, at: QPointF) -> tuple[str, QRectF]:
+        """The values of the pixel there, 0 to 1 as on the screen (EXR: with the sRGB curve), and its picture's place."""
+        pane, areas = self.pane, self.areas()
+        slots = pane.order() if pane.mode == "three" else (0, 1) if pane.mode == "side" else (1,)
+        for slot, area in zip(slots, areas):
+            fr = self.frame_rect(area)
+            if not (fr & area if len(areas) > 1 else fr).contains(at):
+                continue
+            if pane.mode == "wipe" and at.x() < fr.left() + fr.width() * pane.wipe:
+                slot = 0
+            img = pane.img[slot]
+            if img is None:
+                break
+            x, y = ((at.x() - fr.left()) / fr.width() * img.width(), (at.y() - fr.top()) / fr.height() * img.height())
+            c = img.pixelColor(min(int(x), img.width() - 1), min(int(y), img.height() - 1))
+            text = f"R {c.redF():.2f}  G {c.greenF():.2f}  B {c.blueF():.2f}"
+            return (f"A {c.alphaF():.2f}  ·  " if img.hasAlphaChannel() else "") + text, fr & area
+        return "", QRectF()
 
     def _check(self, p: QPainter, fr: QRectF, row: int = 0):
         """Why the frame is worth a look, and about where."""
@@ -483,6 +504,9 @@ class Canvas(QWidget):
             self._check(p, fr, row=int(pane.mode == "wipe"))
             if cur is not None and cur.at is not None:
                 self._tag(p, tr("Test: the clip's outputs are not changed"), vis, bottom=True)
+        if self._over is not None:
+            text, there = self.pixel(self._over)
+            self._tag(p, text, there & QRectF(self.rect()), right=True, bottom=True)
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(C["acc"]), 1))
@@ -504,13 +528,18 @@ class Canvas(QWidget):
         elif self.pane.zoom:
             self._drag = e.position()
 
+    def leaveEvent(self, e):
+        self._over = None
+        self.update()
+
     def mouseMoveEvent(self, e):
+        self._over = e.position()
+        self.update()
         if isinstance(self._drag, str):
             self.drag_wipe(e.position().x())
         elif self._drag is not None:
             self.pane.pan += e.position() - self._drag
             self._drag = e.position()
-            self.update()
 
     def mouseReleaseEvent(self, e):
         self._drag = None
@@ -804,7 +833,9 @@ class PreviewPane(QWidget):
         f.setWeight(QFont.Weight.DemiBold)
         big.setFont(f)
         box.addWidget(big, 0, Qt.AlignmentFlag.AlignHCenter)
-        desc = ui.muted(tr("Videos (mp4, mov, mkv), camera RAW through DaVinci Resolve, EXR, PNG or JPG "
+        desc = ui.muted(tr("Videos (mp4, mov, mkv), camera RAW (R3D, BRAW), EXR, PNG or JPG sequences, or a batch folder.")
+                        if raw.reader(Path("x.r3d")) else
+                        tr("Videos (mp4, mov, mkv), camera RAW through DaVinci Resolve, EXR, PNG or JPG "
                            "sequences, or a batch folder."))
         desc.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         desc.setFixedWidth(400)
@@ -873,8 +904,17 @@ class PreviewPane(QWidget):
                 b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             b.setToolTip((b.text() + ": " if tight else "") + tr("Key {n}", n=n))
         if tight:  # the names left room for the lists' own
-            for c, w in zip(combos, (156, 118, 92)):
-                c.setFixedWidth(w)
+            need = 28 + sum(b.sizeHint().width() for b in modes if not b.isHidden()) + sum(
+                8 + (w.minimumWidth() or w.sizeHint().width()) for w in rest if not w.isHidden())
+        room = self.width() - need
+        for c in combos:  # as wide as the longest item, where there is room
+            if c.isHidden():
+                continue
+            text = max((c.fontMetrics().horizontalAdvance(c.itemText(i)) for i in range(c.count())), default=0) + 34
+            more = max(0, min(text, 200) - c.minimumWidth())
+            more = max(0, min(more, room))
+            c.setFixedWidth(c.minimumWidth() + more)
+            room -= more
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

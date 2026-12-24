@@ -70,10 +70,12 @@ class RotoWorker(QProcess):
         self.readyReadStandardError.connect(
             lambda: self.log.emit(bytes(self.readAllStandardError()).decode(errors="replace")))
         self.finished.connect(lambda *_: self._on_exit())
+        self.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._on_exit())
         self._buf = ""
         self._queue: list[tuple[dict, object]] = []
         self._pending = None
         self.ready = False
+        self.ending = False  # stopped by this app, it didn't break
         self.model = None
         self.device = "?"
         self.session_dir = None
@@ -90,7 +92,7 @@ class RotoWorker(QProcess):
                 env.insert(k, os.environ[k])
         self.setProcessEnvironment(env)
         self.setWorkingDirectory(str(cwd))
-        self.ready = False
+        self.ready = self.ending = False
         self.model = None
         self.start(str(python), list(args))
 
@@ -108,6 +110,9 @@ class RotoWorker(QProcess):
         return any(c.get("cmd") in cmds for c, _ in ([self._pending] if self._pending else []) + self._queue)
 
     def send(self, cb=None, **cmd):
+        if not self.running():  # it could not start, or it just ended
+            QTimer.singleShot(0, self, lambda: cb and cb({"ok": False, "error": "stopped"}))
+            return
         self._queue.append((cmd, cb))
         self._pump()
 
@@ -146,7 +151,8 @@ class RotoWorker(QProcess):
                     self.settled.emit()
 
     def _on_exit(self):
-        pending = [self._pending] if self._pending else []
+        # one that ends before it is ready answers what waits for it too
+        pending = ([self._pending] if self._pending else []) + ([] if self.ready else self._queue)
         self._pending, self._queue, self.ready, self.model = None, [], False, None
         self.session_dir = None
         for _cmd, cb in pending:
@@ -158,6 +164,7 @@ class RotoWorker(QProcess):
     def stop_worker(self, wait_ms=3000):
         if not self.running():
             return
+        self.ending = True
         if self.ready and self._pending is None:
             self.write(b'{"cmd": "quit"}\n')
             if self.waitForFinished(wait_ms):
@@ -725,6 +732,7 @@ class RotoTab(QWidget):
         self.load_btn.clicked.connect(lambda: self.open_clip(force=self.nframes > 0))
         self.model_combo = ui.Combo()
         self._narrow(self.model_combo)
+        self.model_combo.setAccessibleName(tr("Model:").rstrip(":："))
         for mid, text in MODELS:
             self.model_combo.addItem(tr(text), mid)
         default = "facebook/sam2.1-hiera-large" if BACKEND == "cuda" else "facebook/sam2.1-hiera-base-plus"
@@ -738,6 +746,7 @@ class RotoTab(QWidget):
         f = self._step(pl, tr(self.GROUP_TEXT))
         self.obj_combo = ui.Combo()
         self._narrow(self.obj_combo)
+        self.obj_combo.setAccessibleName(tr("Object:").rstrip(":："))
         self.obj_combo.currentIndexChanged.connect(self._obj_changed)
         f.addRow(ui.label(tr("Object:"), 84), self.obj_combo)
         b_add = self.b_add = QPushButton(tr("Add object"))
@@ -768,7 +777,7 @@ class RotoTab(QWidget):
         f.addRow(self.hold)
         self.track_btn = QPushButton(tr("Track clip"))
         self.track_btn.setIcon(ui.icon("play", ui.C["t1"]))
-        self.track_btn.setToolTip(tr("Follow the selection through every frame of the clip."))
+        self._track_tip = tr("Follow the selection through every frame of the clip.")
         self.track_btn.clicked.connect(lambda: self.track())
         self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setIcon(ui.icon("stop", ui.C["t1"]))
@@ -979,6 +988,8 @@ class RotoTab(QWidget):
         working = self.working()
         for w in (self.track_btn, self.clear_btn, self.reset_btn):  # a clip being saved reads the masks
             w.setEnabled(has and not why and not working and not self.worker.busy())
+        self.track_btn.setToolTip(tr("SAM is getting ready: this button lights up when it is.")
+                                  if has and not why and not working and self.worker.busy() else self._track_tip)
         self.undo_btn.setEnabled(has and bool(self.undo) and not working)
         for sec in self.steps[3:]:
             sec.body.setEnabled(has)
@@ -1047,12 +1058,13 @@ class RotoTab(QWidget):
         def done(r):
             if r.get("ok"):
                 self.worker.model = mid
-                self.log.line(f"SAM ready on {r.get('device')} ({r.get('dtype')}).")
+                self.log.line(tr("SAM ready on {device}.", device=f"{r.get('device')} ({r.get('dtype')})"))
                 self.worker.session_dir = None
                 then()
             else:
                 err = str(r.get("error", ""))
                 self.track_status.setText(
+                    tr("Stopped.") if err == "stopped" and self.worker.ending else
                     tr("This model needs a Hugging Face token. Add it in Settings → Engine, then "
                        "restart the app.") if "gated" in err or "token" in err else
                     tr("The model did not load. Check your internet connection, then press Reload clip. "
@@ -1063,7 +1075,7 @@ class RotoTab(QWidget):
 
     def _on_worker_died(self):
         self._prompt_busy = False
-        self.log.line("[worker] stopped.")
+        self.log.line(tr("The tracking process ended."))
         self._update_enabled()
 
     def _stop_work(self):
@@ -1079,7 +1091,7 @@ class RotoTab(QWidget):
         """Free GPU memory (called before CorridorKey keying starts)."""
         self.asked = None
         if self.worker.running():
-            self.log.line("Releasing SAM to free the GPU memory.")
+            self.log.line(tr("SAM closed, to free the GPU memory."))
             self.worker.stop_worker()
         for w in self.drawers:
             w.stop_worker()  # their frames take memory the engine can use
@@ -1095,7 +1107,7 @@ class RotoTab(QWidget):
         folder in the queue if that ever bites."""
         name = folder or self.FOLDER
         new = jobs.job_out_dir(j, self.key.run_settings()) / (j.work_name + name)
-        old = [j.source.parent / (j.name + name)] if j.work_name == j.name else []
+        old = [j.source.parent / (j.name + name)] if j.work_name == j.name and not j.twin else []
         return next((d for d in (*old, new, jobs.default_out_dir(j, None) / new.name) if d.is_dir()), new)
 
     def _source(self, j: Job) -> Path:
@@ -1167,6 +1179,7 @@ class RotoTab(QWidget):
         self.log.line(tr("Reading the frames of the clip…"))
         p = QProcess(self)
         p.finished.connect(lambda code, _s: self._extracted(code, p, then))
+        p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._extracted(None, p, then))
         self._extract = p
         p.start("ffmpeg", args)
 
@@ -1176,8 +1189,9 @@ class RotoTab(QWidget):
         frames, part = self.dir / "frames", self.dir / "frames.part"
         if code != 0:
             shutil.rmtree(part, ignore_errors=True)
-            self.log.line(f"[error] ffmpeg: {err[-400:]}")
-            text = tr("Stopped.") if self._stopped_by_user else tr("This clip could not be read. Check that the file still exists and is a video or "
+            self.log.line(f"[error] ffmpeg: {err[-400:] or p.errorString()}")
+            text = tr("ffmpeg is missing. Open Settings and run step 1, Helper tools.") if code is None else \
+                tr("Stopped.") if self._stopped_by_user else tr("This clip could not be read. Check that the file still exists and is a video or "
                       "an image sequence. Details are in the log.")
             self.track_status.setText(text)
             self.apply_status.setText(text)
@@ -1536,6 +1550,8 @@ class RotoTab(QWidget):
         """A step of a longer job failed or was stopped."""
 
     def _on_progress(self, i, n):
+        if self.worker.doing(("open",)):
+            self.track_status.setText(tr("Preparing the frames for SAM: {i} of {n}…", i=i, n=n))
         self.prog.setRange(0, n)
         self.prog.setValue(i)
 
@@ -1772,7 +1788,7 @@ class RotoTab(QWidget):
                 self.edges_used = st.get("edges", "")
                 first = sorted(int(fr) for o in self.prompts.values() for fr in o)
                 self.frame = first[0] if first else 0
-                self.log.line(f"Restored the selection from {f.name}.")
+                self.log.line(tr("Selection restored from {file}.", file=f.name))
             except (OSError, ValueError):
                 pass
         return st

@@ -28,7 +28,7 @@ from .host_panel import HostPanel
 from .plugins_panel import PluginsPanel
 from .roto_models import RotoModelsPanel
 from .procs import Cmd, CommandRunner, LogView, ask
-from .settings import AppSettings
+from .settings import DEFAULT_TEMP, AppSettings
 
 NEED_GB = {"mlx": 8, "mps": 10}  # the others: 12
 
@@ -61,6 +61,7 @@ class SetupTab(QWidget):
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
         self.s = settings
+        self.hosted = False  # set by the window: a plugin opened it and waits for its answer
         self.can_restart = lambda: True  # the window says when another screen is working
         self.runner = CommandRunner(self)
         self.checker = CommandRunner(self)
@@ -429,7 +430,7 @@ class SetupTab(QWidget):
 
         self.temp_edit = QLineEdit(str(self.s.temp_dir))
         self.temp_edit.editingFinished.connect(
-            lambda: setattr(self.s, "temp_dir", self.temp_edit.text().strip()))
+            lambda: self._set_temp(self.temp_edit.text().strip()))
         self.temp_edit.setAccessibleName(tr("Temp cache"))
         form.addRow(ui.label(tr("Temp cache:")),
                     field(self.temp_edit, tr("Choose temp cache folder"), self._browse_temp))
@@ -444,6 +445,7 @@ class SetupTab(QWidget):
 
         if not IS_MAC:
             self.gpu_combo = ui.Combo()
+            self.gpu_combo.setAccessibleName(tr("GPU:").rstrip(":："))
             self.gpu_combo.addItem(tr("Automatic ({gpu})", gpu=tr(gpu.GPUS[gpu.detect()][0])), "auto")
             for key in gpu.choices():
                 self.gpu_combo.addItem(tr(gpu.GPUS[key][0]), key)
@@ -641,18 +643,24 @@ class SetupTab(QWidget):
         self.lang_row.setVisible(changed)
         self._lang_tick.start() if changed else self._lang_tick.stop()
         if changed:
-            self.lang_note.set("warn", tr("The language changes when the app restarts.") if free else
+            self.restart_btn.setVisible(not self.hosted)
+            self.lang_note.set("warn", tr("This window was opened by another program. The change takes effect the next "
+                                          "time CorridorKey opens.") if self.hosted else tr("The language changes when the app restarts.") if free else
                                tr("The language changes when the app restarts. Wait for the work in "
                                   "progress to end, or stop it, then restart."))
             self.restart_btn.setEnabled(free)
 
     def _restart(self):
         if self.can_restart():  # never in the middle of a key
-            QProcess.startDetached(sys.executable, sys.argv)
+            cmd = tools.gui_cmd(*sys.argv[1:])
+            QProcess.startDetached(cmd[0], cmd[1:])
             QApplication.quit()
 
     def _offer_restart(self, title: str, text: str):
-        if not self.can_restart():
+        if self.hosted:  # a new window would not be the one the plugin waits for
+            QMessageBox.information(self, title, tr("This window was opened by another program. The change takes effect "
+                                                    "the next time CorridorKey opens."))
+        elif not self.can_restart():
             QMessageBox.information(self, title, text + "\n\n" + tr("Restart the app when the work in "
                                                                     "progress has ended."))
         elif ask(self, title, text, tr("Restart now"), tr("Later")):
@@ -685,8 +693,11 @@ class SetupTab(QWidget):
     def _browse_temp(self):
         d = QFileDialog.getExistingDirectory(self, tr("Temp cache folder"), str(self.s.temp_dir))
         if d:
-            self.temp_edit.setText(d)
-            self.s.temp_dir = d
+            self._set_temp(d)
+
+    def _set_temp(self, d: str):
+        self.s.temp_dir = d or str(DEFAULT_TEMP)
+        self.temp_edit.setText(str(self.s.temp_dir))  # with the app's own folder at its end
 
     def _open(self, p: Path):
         if p.exists():
@@ -707,12 +718,17 @@ class SetupTab(QWidget):
 
     def _clear_temp(self):
         t = self.s.temp_dir
+        if not self.can_restart():
+            QMessageBox.information(self, tr("Clear the temp cache?"), tr(
+                "Something is still working, and it keeps its files there. Wait for it to end, or stop it first."))
+            return
         if not t.exists():
             self.log.line(tr("The temp cache {folder} is already empty.", folder=t))
             return
         size = sum(f.stat().st_size for f in t.rglob("*") if f.is_file()) / 2**30
         if not ask(self, tr("Clear the temp cache?"),
-                   tr("This deletes all files in {folder} ({size} GB).", folder=t, size=f"{size:.2f}"),
+                   tr("This deletes all files in {folder} ({size} GB).", folder=t, size=f"{size:.2f}") + "\n\n"
+                   + tr("Don't do it while a plugin in another program is keying."),
                    tr("Clear cache"), tr("Cancel")):
             return
         shutil.rmtree(t, ignore_errors=True)

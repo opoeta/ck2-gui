@@ -46,6 +46,7 @@ class LogView(QPlainTextEdit):
         super().__init__(parent)
         self.marked: set[str] = set()  # advice lines, shown in the warning colour
         self.last_line = ""
+        self.last_raw = True  # a program's output counts as the last line too, not only line()
         self.setReadOnly(True)
         self.setAccessibleName(tr("Log"))
         self.setMaximumBlockCount(5000)
@@ -82,7 +83,7 @@ class LogView(QPlainTextEdit):
                        QTextCursor.MoveMode.KeepAnchor)
         c.insertText(text)
 
-    def feed(self, text: str):
+    def feed(self, text: str, own: bool = False):
         text = ANSI_RE.sub("", text).replace("\r\n", "\n")
         if "\r" not in text:  # progress bars would bloat the file
             self._to_file(text)
@@ -103,7 +104,7 @@ class LogView(QPlainTextEdit):
         sb = self.verticalScrollBar()
         sb.setValue(sb.maximum())
         shown = self._cur.strip() or next((x.strip() for x in reversed(parts) if x.strip()), "")
-        if shown and shown != self.last_line:
+        if shown and shown != self.last_line and (own or self.last_raw):
             self.last_line = shown.rsplit("\r", 1)[-1]
             self.last.emit(self.last_line)
 
@@ -112,7 +113,7 @@ class LogView(QPlainTextEdit):
             self.marked.add(text)
         if self._cur:
             self.feed("\n")
-        self.feed(text + "\n")
+        self.feed(text + "\n", own=True)
 
 
 class CommandRunner(QObject):

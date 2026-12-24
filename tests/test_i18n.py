@@ -20,7 +20,11 @@ SHOWN = {"setText", "setToolTip", "QLabel", "QPushButton", "QCheckBox", "QRadioB
          "addButton", "information", "warning", "ask", "setFormat", "set_message"}
 # pt_BR uses the words of Brazilian post-production. These stay English only where a program shows them itself.
 LOOSE = re.compile(r"\b(hints?|key|keyed|keying|frames?|mattes?|logs?|queued)\b", re.I)
-KEPT = {"e.g. I pressed Key clip in Resolve's Fusion page, played the clip, and the viewer stayed at CAPTURING 192/231…"}  # names a button of the Resolve plugin
+KEPT = {"e.g. I pressed Key clip in Resolve's Fusion page, played the clip, and the viewer stayed at CAPTURING 192/231…",  # names a button of the Resolve plugin
+        # menus that stay in English there
+        "As an effect, without this window: Effect > Keying > CorridorKey",
+        "As an effect, without this window: Effects panel > Video Effects > Keying > CorridorKey",
+        "In Resolve: Color page > Effects > Keying > CorridorKey"}
 
 
 def name_of(call: ast.Call) -> str:

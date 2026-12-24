@@ -90,6 +90,7 @@ class GpuMonitor(QLabel):
             return
         p = QProcess(self)
         p.finished.connect(self._done)
+        p.errorOccurred.connect(lambda e: e == QProcess.ProcessError.FailedToStart and self._done(-1, None))
         self._p = p
         p.start("nvidia-smi", ["--query-gpu=name,memory.used,memory.total,utilization.gpu,"
                                "temperature.gpu", "--format=csv,noheader,nounits"])
@@ -101,12 +102,17 @@ class GpuMonitor(QLabel):
         if code != 0 or not out:
             self.setText(tr("GPU readout unavailable"))
             return
-        name, used, total, util, temp = [x.strip() for x in out.splitlines()[0].split(",")]
+        name, used, total, util, temp = (["", *(x.strip() for x in out.splitlines()[0].split(","))] + [""] * 5)[1:6]
         name = name.replace("NVIDIA GeForce ", "")
-        temp = temp.split(".")[0]  # some drivers give decimals
-        self.setText(tr("{name}  ·  GPU memory {used}/{total} GB  ·  {load}%  ·  {temp}°C", name=name,
-                        used=f"{int(used) / 1024:.1f}", total=f"{int(total) / 1024:.1f}", load=util,
-                        temp=temp))
+        try:
+            used, total = (f"{int(x) / 1024:.1f}" for x in (used, total))
+        except ValueError:  # "[N/A]": a virtual GPU, or a driver that doesn't tell
+            self.setText(f"{name}  ·  " + tr("GPU readout unavailable") if name else tr("GPU readout unavailable"))
+            return
+        # some drivers give a temperature with decimals, or none
+        util, temp = (x.split(".")[0] if x[:1].isdigit() else "–" for x in (util, temp))
+        self.setText(tr("{name}  ·  GPU memory {used}/{total} GB  ·  {load}%  ·  {temp}°C", name=name, used=used,
+                        total=total, load=util, temp=temp))
 
 
 class MainWindow(QMainWindow):
@@ -161,7 +167,8 @@ class MainWindow(QMainWindow):
             self.train.run_started.connect(t.release)
             t.request_setup.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         self.key.others_working = self._busy_sam
-        self.setup.can_restart = lambda: not (self.key.busy or self.setup.busy or self._busy_sam())
+        self.setup.can_restart = lambda: not (self.key.working or self.setup.busy or self._busy_sam())
+        self.setup.hosted = bool(host)
         self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
         self.mask.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.mask.refresh_clips)
@@ -206,6 +213,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(ui.line(vertical=True))
         bl.addWidget(gpu)
         for t in self._screens():
+            t.log.last_raw = t is self.setup  # elsewhere only the app's own lines: the engine's stay in the log
             t.log.last.connect(lambda line, t=t: self.tabs.currentWidget() is t and self.last_lbl.setText(line))
             t.log_panel.closed.connect(lambda: self.log_btn.setChecked(False))
         self.key.log_wanted.connect(lambda: self.log_btn.setChecked(True))

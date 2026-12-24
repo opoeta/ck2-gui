@@ -44,9 +44,11 @@ class HostPanel(QGroupBox):
                 text, color = tr("{program} was not found on this computer.", program=h["name"]), DIM
             lines = [f"<b>{h['name']}</b>", f"<span style='color:{color}'>{html.escape(text)}</span>"]
             if there and host not in hp.TESTED:
-                note = tr("Not tested in {program} yet.", program=h["name"])
+                note = tr("Not tested in {program} yet. If it doesn't open, use Report a bug.", program=h["name"])
                 lines.append(f"<span style='color:{DIM}'>{html.escape(note)}</span>")
             steps = self.todo.get(host) or ([tr(h["use"])] if state else [])
+            if there and "effect" in h and hp.effect_there():
+                steps = [*steps, tr(h["effect"])]
             lines += [html.escape(s).replace("\n", "<br>") for s in steps]
             lbl = QLabel("<br>".join(lines))
             lbl.setTextFormat(Qt.TextFormat.RichText)

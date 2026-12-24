@@ -132,11 +132,12 @@ class Job:
     made: list[str] | None = None  # the recipe() its outputs were made with
     refine: dict = field(default_factory=dict)  # fine adjust: only what differs from refine.DEFAULT
     marks: list[int] | None = None  # the three frames of the test; None = the default ones
+    name: str = ""             # set once: a file that goes away later doesn't change it
+    twin: int = 0              # n: another clip in the queue has its name and folder, so this one gets out_<name>_n
     replaces: Job | None = field(default=None, repr=False, compare=False)  # another part of the RAW, still in the queue
 
-    @property
-    def name(self) -> str:
-        return self.source.stem if self.source.is_file() else self.source.name
+    def __post_init__(self):
+        self.name = self.name or (self.source.stem if self.source.is_file() else self.source.name)
 
     @property
     def raw_choice(self) -> tuple[int, tuple[int, int] | None, bool]:
@@ -167,6 +168,21 @@ def _frames_in(d: Path) -> list[Path]:
                       if p.is_file() and p.suffix.lower() in FRAME_EXT)
     except OSError:
         return []
+
+
+def missing_frames(files: list[Path]) -> tuple[int, str]:
+    """How many numbers a sequence skips, and which ("3, 4, 6–9"). (0, "") also for one that isn't numbered, or
+    that skips evenly (every second frame, time stamps)."""
+    found = [re.fullmatch(r"(.*?)(\d+)", f.stem) for f in files if not is_hint_name(f.name)]
+    if len(found) < 2 or None in found or len({m[1] for m in found}) > 1:
+        return 0, ""
+    nums = sorted({int(m[2]) for m in found})
+    steps = [b - a for a, b in zip(nums, nums[1:])]
+    if not steps or max(steps) == 1 or len(steps) > 1 and min(steps) == max(steps):
+        return 0, ""
+    holes = [(a + 1, b - 1) for a, b in zip(nums, nums[1:]) if b - a > 1]
+    which = ", ".join(f"{a}" if a == b else f"{a}–{b}" for a, b in holes[:6]) + ("…" if len(holes) > 6 else "")
+    return sum(b - a + 1 for a, b in holes), which
 
 
 def _subdir(d: Path, name: str) -> Path | None:
@@ -306,11 +322,16 @@ class RunSettings:
 
 def default_out_dir(job: Job, out_parent: Path | None) -> Path:
     parent = out_parent if out_parent else job.source.parent
-    return parent / f"out_{job.name}"
+    return parent / (f"out_{job.name}" + (f"_{job.twin}" if job.twin else ""))
 
 
 def job_out_dir(job: Job, s: RunSettings) -> Path:
     return job.out_dir or default_out_dir(job, s.out_parent)
+
+
+def out_key(job: Job, s: RunSettings) -> tuple[str, str]:
+    """Clips with the same one write the same files."""
+    return os.path.normcase(os.path.abspath(job_out_dir(job, s))), os.path.normcase(raw_clip_name(job.input))
 
 
 # ---------------------------------------------------------------- GPU memory

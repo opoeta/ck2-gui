@@ -182,7 +182,7 @@ def test_wrap():
 
 
 def frames(folder: Path, n=3) -> Path:
-    folder.mkdir()
+    folder.mkdir(parents=True)
     for i in range(n):
         im = QImage(8, 8, QImage.Format.Format_RGB32)
         im.fill(0xFF00B000 + i)
@@ -322,6 +322,9 @@ def test_outdated(td, K, s):
     k._cur, k._cur_settings, k._run_list = j, k.run_settings(), []
     j.status = "running"
     k._on_job_finished(True)
+    out = jobs.job_out_dir(j, k.run_settings())
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{j.name}_alpha.mp4").touch()  # keyed is what has its files there
     row = k.jobs.index(j)
     assert k.clip_state(j) == ("ok", "Keyed") and k.start_btn.text() == "Key again", (k.clip_state(j), k.start_btn.text())
     k.hint_q.setValue(90.5)
@@ -352,6 +355,57 @@ def test_outdated(td, K, s):
     empty(k)
     k.save_settings()
     k.shutdown()
+
+
+def test_folders(td, K, s):
+    """Two clips with one name, a result that is gone, a sequence with holes, a temp folder that is the user's."""
+    f = lambda *n: [Path(f"a.{i:04d}.exr") for i in n]  # noqa: E731
+    assert jobs.missing_frames(f(1, 2, 3)) == (0, "") and jobs.missing_frames(f(1, 3, 5)) == (0, "")
+    assert jobs.missing_frames(f(1, 2, 5, 6, 8)) == (3, "3–4, 7") and jobs.missing_frames(f(4)) == (0, "")
+    assert jobs.missing_frames([Path("a.exr"), Path("b.exr")]) == (0, "")
+
+    k = K.KeyTab(s)
+    row = len(k.jobs)
+    k._set_out_parent(str(td / "saida"), True)
+    k.add_paths([frames(td / "cena1" / "shot")])
+    k.add_paths([frames(td / "cena2" / "shot")])
+    a, b = k.jobs[row:]
+    where = lambda j: jobs.job_out_dir(j, k.run_settings())  # noqa: E731
+    assert where(a).name == "out_shot" and where(b).name == "out_shot_2", (where(a), where(b))
+    k.list.setCurrentRow(row)
+    where(b).mkdir(parents=True)
+    (where(b) / "shot_alpha.mp4").touch()
+    a.status = b.status = "done"
+    a.made = b.made = jobs.build_args(b, k.run_settings(), td)
+    k._save_queue()
+    k.save_settings()
+    k.shutdown()
+    k = K.KeyTab(s)
+    a, b = k.jobs[row:]
+    assert (a.status, b.status) == ("queued", "done") and where(b).name == "out_shot_2"  # a's files are not there
+    k._set_out_parent(str(td / "outra"), True)
+    k._out_picked()
+    assert b.status == "queued"
+    k._set_out_parent(str(td / "saida"), True)
+    k._out_picked()
+    assert b.status == "done"
+    clip = td / "some.mp4"
+    clip.touch()
+    gone = jobs.Job(clip, clip, "video")
+    clip.unlink()
+    assert gone.name == "some"
+    k._set_out_parent("", False)
+    k._out_picked()
+    empty(k)
+    k.save_settings()
+    k.shutdown()
+
+    old, mine = s.temp_dir, td / "documentos"
+    s.temp_dir = mine
+    assert s.temp_dir == mine / "corridorkey-tmp"
+    s.temp_dir = s.temp_dir
+    assert s.temp_dir == mine / "corridorkey-tmp"
+    s.temp_dir = old
 
 
 def empty(k):
@@ -1125,6 +1179,7 @@ with tempfile.TemporaryDirectory() as td:
     test_frame(td, K, s)
     test_host(td, K, s)
     test_outdated(td, K, s)
+    test_folders(td, K, s)
     test_fine(td, K, s)
     test_check(td, K, s)
     test_licenses(td, K, s)

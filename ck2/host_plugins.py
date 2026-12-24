@@ -24,16 +24,25 @@ HOSTS = {
     "flame": {"name": "Autodesk Flame", "os": ("macos", "linux"),
               "use": N_("Restart Flame, right-click a clip in the Media Panel > CorridorKey > Key")},
     "aftereffects": {"name": "Adobe After Effects", "os": ("windows", "macos"),
-                     "use": N_("Restart After Effects, then Window > CorridorKey.jsx")},
+                     "use": N_("Restart After Effects, then Window > CorridorKey.jsx"),
+                     "effect": N_("As an effect, without this window: Effect > Keying > CorridorKey")},
     "premiere": {"name": "Adobe Premiere Pro", "os": ("windows", "macos"),
-                 "use": N_("Window > UXP Plugins > CorridorKey")},
+                 "use": N_("Window > UXP Plugins > CorridorKey"),
+                 "effect": N_("As an effect, without this window: Effects panel > Video Effects > Keying > CorridorKey")},
     "photoshop": {"name": "Adobe Photoshop", "os": ("windows", "macos"),
                   "use": N_("File > Scripts > Browse…, then choose CorridorKey.jsx in the folder .ck2-gui/photoshop of "
                             "your user folder")},
     "resolve": {"name": "DaVinci Resolve", "os": ("windows", "macos", "linux"),
                 "use": N_("On the Edit page: Workspace > Scripts > CorridorKey")},
 }
-TESTED = {"nuke"}  # opened in the real program; the others only ran against stand-ins
+TESTED = {"nuke", "resolve"}  # opened in the real program; the others only ran against stand-ins
+
+
+def effect_there() -> bool:
+    """CorridorKey as an effect of After Effects and Premiere (a separate plugin) is installed."""
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    return any(p.exists() for p in (Path(pf, "Adobe/Common/Plug-ins/7.0/MediaCore/CorridorKey.aex"),
+                                    Path("/Library/Application Support/Adobe/Common/Plug-ins/7.0/MediaCore/CorridorKey.plugin")))
 
 
 class HostError(Exception):

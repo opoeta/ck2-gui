@@ -26,6 +26,10 @@ N_("Key, Hint (SAM click-to-track helper matte), Roto (SAM 2/3 + MatAnyone 2 sof
    "Pass nodes, plus a multi-output Fusion macro.")
 
 
+WHERE = {"DaVinci Resolve": N_("In Resolve: Color page > Effects > Keying > CorridorKey"),
+         "Nuke": N_("In Nuke: Tab key in the node graph, then CorridorKey")}  # by a word of the manifest's "app"
+
+
 class _Fetcher(QObject):
     done = Signal(object, str)  # plugins, error
 
@@ -117,7 +121,7 @@ class PluginsPanel(QGroupBox):
                 state = "✓ " + tr("Installed: {have}. Update available: {latest}.", have=have, latest=latest)
                 col = WARN
             elif inst:
-                state = "✓ " + (tr("Installed: {have}.", have=have) if have else tr("Installed."))
+                state = "✓ " + (tr("Installed: {have}.", have=have) if have else tr("Installed, but not from this screen."))
                 col = OK
             else:
                 state = (tr("Latest version: {latest}", latest=latest) if latest
@@ -125,10 +129,11 @@ class PluginsPanel(QGroupBox):
                 col = DIM
             name, app, about = m.get("name", p["repo"]), m.get("app", ""), m.get("description", "")
             host = tr("for {app}", app=tr(app))
+            where = "".join("<br>" + html.escape(tr(v)) for k, v in WHERE.items() if k in app) if inst else ""
             text = QLabel(f"<b>{html.escape(tr(name))}</b>"
                           f"  <span style='color:{DIM}'>{html.escape(host)}</span><br>"
                           f"<span style='color:{DIM}'>{html.escape(tr(about))}</span><br>"
-                          f"<span style='color:{col}'>{html.escape(state)}</span>")
+                          f"<span style='color:{col}'>{html.escape(state)}</span>{where}")
             text.setTextFormat(Qt.TextFormat.RichText)
             text.setWordWrap(True)
             self.grid.addWidget(text, i * 3, 0)
@@ -191,6 +196,11 @@ class PluginsPanel(QGroupBox):
         values, why = self.engine_values()
         if values is None:
             QMessageBox.information(self, tr("Install plugin"), why)
+            return
+        if dp.is_installed(p) and not ask(
+                self, tr("Replace the installed plugin?"),
+                tr("This downloads version {version} from GitHub and puts it in place of the installed one, which may be "
+                   "newer.", version=p.get("version") or p.get("branch", "")), tr("Replace"), tr("Cancel")):
             return
         dest = dp.local_dir(p["repo"])
         name = p["manifest"].get("name", p["repo"])
