@@ -16,6 +16,7 @@ datas = [
     (str(ROOT / "ck2" / "ck2_compat.py"), "ck2"),    # copied into the engine's environment
     (str(ROOT / "ck2" / "roto_worker.py"), "ck2"),
     (str(ROOT / "ck2" / "cv2_paths.py"), "ck2"),  # imported by refine.py, and copied into the engine's start-up hook
+    (str(ROOT / "ck2" / "empty_hints.py"), "ck2"),  # copied into that hook too
     (str(ROOT / "ck2" / "refine.py"), "ck2"),  # run by the engine's own Python
     (str(ROOT / "ck2" / "still.py"), "ck2"),  # run by the engine's own Python
     (str(ROOT / "ck2" / "clean.py"), "ck2"),

@@ -189,7 +189,30 @@ def test_files():
             out.unlink()
 
 
+def test_empty():
+    """A matte with nobody in any frame has no neighbour that stands out: it is told apart."""
+    frames = [np.zeros((H, W), np.float32)] * 8
+    assert run(frames)["empty"] and not C.judge(run(frames)["scores"], run(frames)["typical"])
+    some = [f.copy() for f in frames]
+    some[4][400:500, 800:900] = 1
+    assert not run(some)["empty"]
+
+
+def test_no_hint():
+    """The engine's start-up hook: an empty matte is no hint (0), and with none at all the model decides (-1)."""
+    import torch
+
+    import empty_hints as E
+    hint, q = torch.zeros(1, 3, 1, 64, 64), torch.full((1, 3), .95)
+    assert E.drop_empty(hint, q).tolist() == [[-1] * 3]
+    hint[0, 1, 0, 10:30, 10:30] = 1
+    assert [round(v, 2) for v in E.drop_empty(hint, q)[0].tolist()] == [0, .95, 0]
+    assert E.drop_empty(hint * 0, q * 0 - 1).tolist() == [[-1] * 3]
+
+
 test_rule()
+test_empty()
+test_no_hint()
 test_clean()
 test_defects()
 test_gaps()

@@ -1104,5 +1104,6 @@
  "Exported to {path}": "{path}に書き出しました",
  "Restore the default ({value})": "既定値に戻す（{value}）",
  "Open the log folder": "ログフォルダーを開く",
- "Close the log": "ログを閉じる"
+ "Close the log": "ログを閉じる",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}：マットが最初から最後まで黒です。マスク画面で被写体を指定し、ヒントとして使ってください。"
 }

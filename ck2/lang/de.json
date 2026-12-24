@@ -1104,5 +1104,6 @@
  "Exported to {path}": "Exportiert nach {path}",
  "Restore the default ({value})": "Standardwert wiederherstellen ({value})",
  "Open the log folder": "Protokollordner öffnen",
- "Close the log": "Protokoll schließen"
+ "Close the log": "Protokoll schließen",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}: Die Matte ist von Anfang bis Ende schwarz. Markieren Sie das Motiv auf der Seite „Maske“ und verwenden Sie es als Hinweis."
 }

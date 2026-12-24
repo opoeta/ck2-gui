@@ -25,7 +25,8 @@ with tempfile.TemporaryDirectory() as td:
         return argv[argv.index(flag) + 1] if flag in argv else None
 
     argv, env = engine_args()
-    assert not {"--hann_chunk", "--low_vram", "--hint_quality"} & set(argv) and env["CK2_NO_SHARED_VRAM"] == "1"
+    assert not {"--hann_chunk", "--low_vram", "--hint_quality", "--carry_hint_quality"} & set(argv)
+    assert env["CK2_NO_SHARED_VRAM"] == env["CK2_EMPTY_HINTS"] == "1"
     argv, env = engine_args("--low_vram")
     assert (after(argv, "--hann_chunk"), after(argv, "--hann_stride")) == ("48", "24") and "--low_vram" in argv
     argv, env = engine_args("--window", "1", "--shared_vram")
@@ -36,4 +37,7 @@ with tempfile.TemporaryDirectory() as td:
     assert after(argv, "--hint_quality") == after(argv, "--carry_hint_quality") == "0.600"
     argv, env = engine_args("--hint_video", str(td), "--window", "80", "--low_vram")
     assert after(argv, "--hint_video") == str(td.resolve()) and after(argv, "--hint_quality") == "0.950" and after(argv, "--hann_stride") == "40"
+    assert "CK2_EMPTY_HINTS" not in env  # black frames of the user's own hint count
+    s = jobs.RunSettings(carry_hint=False, temp_dir=td)
+    assert "--no_carry_hint" in jobs.build_args(jobs.jobs_from_paths([clip])[0], s, td)  # without a hint too
 print("ok")

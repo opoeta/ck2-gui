@@ -1104,5 +1104,6 @@
  "Exported to {path}": "{path}에 내보냄",
  "Restore the default ({value})": "기본값으로 되돌리기({value})",
  "Open the log folder": "로그 폴더 열기",
- "Close the log": "로그 닫기"
+ "Close the log": "로그 닫기",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}: 매트가 처음부터 끝까지 검은색입니다. 마스크 화면에서 피사체를 지정해 힌트로 사용하세요."
 }

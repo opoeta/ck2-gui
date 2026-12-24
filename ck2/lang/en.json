@@ -1104,5 +1104,6 @@
  "Exported to {path}": "Exported to {path}",
  "Restore the default ({value})": "Restore the default ({value})",
  "Open the log folder": "Open the log folder",
- "Close the log": "Close the log"
+ "Close the log": "Close the log",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint."
 }

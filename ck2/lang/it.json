@@ -1104,5 +1104,6 @@
  "Exported to {path}": "Esportato in {path}",
  "Restore the default ({value})": "Ripristina il valore predefinito ({value})",
  "Open the log folder": "Apri la cartella dei registri",
- "Close the log": "Chiudi il registro"
+ "Close the log": "Chiudi il registro",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}: il mascherino è nero dall'inizio alla fine. Segnare il soggetto nella schermata Maschera e usarlo come suggerimento."
 }

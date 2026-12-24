@@ -200,7 +200,8 @@ def measure(frames, pool, count: int = 0, say=lambda i, n: None) -> dict:
     for i in new:
         s[i - 1:i + 1] = 0  # the ends of a scene, like the ends of the clip: half of their neighbours show something else
     typical = np.percentile(np.abs(s), 75, axis=0).tolist()
-    return dict(count=len(feat), scale=scale, scores=s.tolist(), typical=typical, cuts=new,
+    empty = max(f[0] for f in feat) < 2e-4 * pixels  # nobody in any frame, which no neighbour gives away
+    return dict(count=len(feat), empty=empty, scale=scale, scores=s.tolist(), typical=typical, cuts=new,
                 boxes={i: b for i, (why, v) in judge(s.tolist(), typical, "high").items()
                        if (b := boxes[i][why if why != "area" else "less" if v < 0 else "more"])})
 

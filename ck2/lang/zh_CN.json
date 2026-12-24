@@ -1104,5 +1104,6 @@
  "Exported to {path}": "已导出到 {path}",
  "Restore the default ({value})": "恢复默认值（{value}）",
  "Open the log folder": "打开日志文件夹",
- "Close the log": "关闭日志"
+ "Close the log": "关闭日志",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name}：遮罩从头到尾都是黑的。请在“遮罩”界面标记主体，并用作引导。"
 }

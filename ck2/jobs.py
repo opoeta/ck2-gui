@@ -378,7 +378,8 @@ def engine_hook(shared: bool, hook_dir: Path) -> dict[str, str]:
     from .tools import resource_root
     hook_dir.mkdir(parents=True, exist_ok=True)
     f = hook_dir / "sitecustomize.py"
-    text = VRAM_HOOK + (resource_root() / "ck2" / "cv2_paths.py").read_text(encoding="utf-8") + PATHS_HOOK
+    text = VRAM_HOOK + (resource_root() / "ck2" / "cv2_paths.py").read_text(encoding="utf-8") + PATHS_HOOK \
+        + (resource_root() / "ck2" / "empty_hints.py").read_text(encoding="utf-8")
     if not f.exists() or f.read_text(encoding="utf-8") != text:
         f.write_text(text, encoding="utf-8")
     old = os.environ.get("PYTHONPATH", "")
@@ -415,10 +416,10 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
         a += ["--hint_video", str(job.hint_path)]
     if job.hint_mode in ("first", "video") and job.hint_path:
         a += ["--hint_quality", f"{s.hint_quality:.3f}"]
-        if s.carry_hint:
-            a += ["--carry_hint_quality", f"{s.carry_hint_quality:.3f}"]
-        else:
-            a.append("--no_carry_hint")
+    if not s.carry_hint:  # without a hint too: each part of the clip starts with the last one's matte
+        a.append("--no_carry_hint")
+    elif "--hint_quality" in a or abs(s.carry_hint_quality - .95) > 1e-6:  # the engine's own value goes unsaid
+        a += ["--carry_hint_quality", f"{s.carry_hint_quality:.3f}"]
 
     outputs = [o for o in ALL_OUTPUTS if o in s.outputs] or ["alpha", "fg"]
     a += ["--outputs", *outputs]
@@ -462,6 +463,8 @@ def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str
         env.update(CK2_GPU_DEVICE=BACKEND, PYTORCH_ENABLE_MPS_FALLBACK="1")
         args = [str(APPLE_GPU_WRAPPER), str(engine), "infer", *args[1:]]  # the wrapper runs infer.py
     env.update(engine_hook(s.shared_vram or WRAPPED, s.temp_dir / "ck2_vram_hook"))
+    if job.hint_mode != "video":  # a black frame of the user's hint video means "nobody here"
+        env["CK2_EMPTY_HINTS"] = "1"
     return [str(venv_python(engine)), *args], env
 
 

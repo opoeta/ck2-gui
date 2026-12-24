@@ -1045,6 +1045,9 @@ class KeyTab(QWidget):
             self.status_line.set("warn", self.clip_data(j)[4])
             return
         found = self._found(j) if j and j.status == "done" else None
+        if found is not None and self._disk(j)["check"].get("empty"):
+            self.status_line.set("warn", self._empty_text(j))
+            return
         if found and not all(c.seen for c, *_ in found):
             total, seen = self._disk(j)["check"]["count"], sum(c.seen for c, *_ in found)
             self.status_line.set("warn", tr("Keyed. <b>Frames to check: {n} of {total}</b> (seen: {seen}).", n=len(found),
@@ -2025,6 +2028,11 @@ class KeyTab(QWidget):
 
     # ---------------------------------------------------------------- frames to check
 
+    @staticmethod
+    def _empty_text(j: Job) -> str:
+        return tr("{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the "
+                  "hint.", name=j.name)
+
     def _found(self, j: Job) -> list[tuple[Check, str, str]] | None:
         """The clip's frames that stand out at the sensitivity of now, each with its reason and value. None: not checked."""
         d = self._disk(j)["check"] if FINE else None
@@ -2113,7 +2121,10 @@ class KeyTab(QWidget):
             else:
                 self.log.line(tr("Frames to check in {name}: {n} of {total} (measured in {s} s).", name=j.name, n=len(found),
                                  total=self._disk(j)["check"]["count"], s=round(time.monotonic() - now[1])))
-                if found and self._sel() is j and not self._running and self._test is None and not self._fail:
+                empty = self._disk(j)["check"].get("empty")
+                if empty:
+                    self.log.line("[warn] " + self._empty_text(j))
+                if (found or empty) and self._sel() is j and not self._running and self._test is None and not self._fail:
                     self._idle_status()
         self._check_next()
 

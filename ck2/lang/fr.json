@@ -1104,5 +1104,6 @@
  "Exported to {path}": "Exporté vers {path}",
  "Restore the default ({value})": "Rétablir la valeur par défaut ({value})",
  "Open the log folder": "Ouvrir le dossier des journaux",
- "Close the log": "Fermer le journal"
+ "Close the log": "Fermer le journal",
+ "{name}: the matte is black from start to end. Mark the subject in the Mask screen and use it as the hint.": "{name} : le cache est noir du début à la fin. Marquez le sujet dans l'écran Masque et utilisez-le comme guide."
 }
