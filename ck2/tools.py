@@ -27,12 +27,7 @@ IS_MAC = platform.system() == "Darwin"
 IS_LINUX = not IS_WIN and not IS_MAC
 FROZEN = bool(getattr(sys, "frozen", False))   # PyInstaller build (.exe / AppImage / .app)
 
-GITHUB_OWNER = "roosaramendis"
-# Overridable for testing against a local stand-in for GitHub.
-GITHUB_API = os.environ.get("CK2_GITHUB_API", "https://api.github.com").rstrip("/")
-GITHUB_RAW = os.environ.get("CK2_GITHUB_RAW", "https://raw.githubusercontent.com").rstrip("/")
-APP_REPO = "ck2-gui"
-PLUGIN_PREFIX = "ck2-"
+ISSUES_URL = "https://github.com/opoeta/ck2-gui/issues"
 USER_AGENT = "ck2-gui"
 
 # ---------------------------------------------------------------- folders
@@ -199,17 +194,6 @@ def _ssl_context():
         return ssl.create_default_context()
 
 
-def http_get(url: str, timeout: float = 30, accept: str | None = None) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
-                                               **({"Accept": accept} if accept else {})})
-    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as r:
-        return r.read()
-
-
-def http_json(url: str, timeout: float = 30):
-    return json.loads(http_get(url, timeout, "application/vnd.github+json"))
-
-
 def download(url: str, dest: Path, label: str = ""):
     """Download with a progress line (\\r updates, shown nicely in the app's log)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -349,14 +333,12 @@ def fetch_ffmpeg():
 
 # ---------------------------------------------------------------- engine without git
 
-def fetch_repo_zip(repo_url: str, dest: Path, branch: str = ""):
-    """Download a GitHub repo as a zip and unpack it into dest (keeps files that
-    aren't in the repo, e.g. venv/ and downloaded weights). Without a branch,
-    HEAD gives the repo's default branch, whatever its name."""
+def fetch_repo_zip(repo_url: str, commit: str, dest: Path):
+    """Download one version of a GitHub repo as a zip and unpack it into dest (keeps files that
+    aren't in the repo, e.g. venv/ and downloaded weights)."""
     repo_url = repo_url.rstrip("/").removesuffix(".git")
     arc = data_dir() / "downloads" / (repo_url.rsplit("/", 1)[1] + ".zip")
-    ref = f"refs/heads/{branch}" if branch else "HEAD"
-    download(f"{repo_url}/archive/{ref}.zip", arc)
+    download(f"{repo_url}/archive/{commit}.zip", arc)
     print(f"Unpacking into {dest}…", flush=True)
     unpack(arc, dest, strip_top=True)
     arc.unlink(missing_ok=True)
@@ -392,7 +374,7 @@ def run_task(args: list[str]) -> int:
             fetch_uv()
             fetch_ffmpeg()
         elif name == "fetch-repo":
-            fetch_repo_zip(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else "")
+            fetch_repo_zip(rest[0], rest[1], Path(rest[2]))
         elif name == "fetch-extra":
             from . import removal
             removal.install(Path(rest[1]), rest[0])
@@ -401,9 +383,6 @@ def run_task(args: list[str]) -> int:
             gpu.install_compat(Path(rest[0]))
         elif name == "fix-reqs":
             print("Wrote", requirements_without_git(Path(rest[0])))
-        elif name == "plugin":
-            from . import dcc_plugins
-            return dcc_plugins.task(rest)
         else:
             print(f"unknown task {name}", file=sys.stderr)
             return 2

@@ -10,3 +10,6 @@ packaging/ck2-gui.png
 packaging/ck2-gui-256.png
 packaging/ck2-gui.ico
 packaging/ck2-gui.icns
+# made by packaging/build_effect.sh; the Windows one is kept here
+effect/prebuilt/CorridorKey2-ofx-linux.zip
+effect/prebuilt/CorridorKey2-ofx-macos.zip

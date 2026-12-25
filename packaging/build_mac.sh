@@ -50,6 +50,16 @@ if [ "$MODE" != --plugins ]; then
     QT_QPA_PLATFORM=offscreen "$WORK/venv/bin/python" packaging/make_icons.py
     "$WORK/venv/bin/python" packaging/vendor.py
 
+    say "The effect for Resolve and Nuke"
+    if xcode-select -p >/dev/null 2>&1; then
+        "$UV" pip install --quiet --python "$WORK/venv/bin/python" cmake
+        PATH="$WORK/venv/bin:$PATH" bash packaging/build_effect.sh
+    elif [ "$MODE" = --dmg ]; then
+        die "Apple's compiler is missing. Run: xcode-select --install"
+    else
+        echo "Left out: it needs Apple's compiler. Run 'xcode-select --install', then this script again."
+    fi
+
     say "Building the app"
     "$WORK/venv/bin/pyinstaller" --noconfirm --log-level WARN --distpath dist --workpath "$WORK/pyi" packaging/ck2-gui.spec
     BUILT="$ROOT/dist/$NAME"

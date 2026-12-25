@@ -1033,6 +1033,10 @@ class KeyTab(QWidget):
     def _is_empty(self, j: Job) -> bool:
         return j.status == "done" and (j.empty or bool(FINE and (self._disk(j)["check"] or {}).get("empty")))
 
+    def _was_empty(self, j: Job) -> bool:
+        """Files of an earlier key are there, black from start to end: on screen they would pass for this clip's result."""
+        return bool(FINE and j.status not in ("done", "running") and (self._disk(j)["check"] or {}).get("empty"))
+
     def clip_state(self, j: Job) -> tuple[str, str]:
         icon, text = STATUS["changed" if self._outdated(j) else "empty" if self._is_empty(j) else
                             "part" if self._part_of(j, self.clip_data(j)[0]) else j.status]
@@ -1098,6 +1102,9 @@ class KeyTab(QWidget):
         found = self._found(j) if j and j.status == "done" else None
         if j and self._is_empty(j):
             self._say_empty(j)
+            return
+        if j and self._was_empty(j):
+            self.status_line.set("warn", tr("An earlier key of this clip came out empty, so it isn't shown. Key the clip again."))
             return
         if found and not all(c.seen for c, *_ in found):
             total, seen = self._disk(j)["check"]["count"], sum(c.seen for c, *_ in found)
@@ -1856,8 +1863,9 @@ class KeyTab(QWidget):
         src = [Src(N_("Input"), j.input, j.kind == "frames" and s.frame_linear)]
         if j.hint_mode != "none" and j.hint_path:
             src.append(Src(N_("Hint"), j.hint_path))
-        src += self._outputs(jobs.job_out_dir(j, s), j.input, OUTPUT_VIEW)
-        pair = self._disk(j)["pair"] if FINE else None
+        old = self._was_empty(j)
+        src += [] if old else self._outputs(jobs.job_out_dir(j, s), j.input, OUTPUT_VIEW)
+        pair = self._disk(j)["pair"] if FINE and not old else None
         if pair:
             src += [self._fine_src(FINE_VIEW[k], k, pair, jobs.refine_source(j, s)) for k in FINE_VIEW]
         if j is self._test_job:

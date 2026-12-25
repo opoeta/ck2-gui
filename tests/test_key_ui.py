@@ -657,6 +657,21 @@ def test_check(td, K, s):
     (out / "check_alpha.mp4").write_bytes(b"keyed again")
     k._select_job(k.list.currentRow())
     assert k.preview.checks == [] and k.fine.check_btn.text() == "Check this clip"
+    # files of an earlier key that are black from start to end don't pass for a result, but they do count once keyed
+    fine = lambda: [x for x in k.preview.sources() if x.fine]  # noqa: E731
+    j = k.jobs[k.list.currentRow()]
+    j.status = "queued"
+    k._select_job(k.list.currentRow())
+    assert fine()
+    record = dict(stamp=jobs.stamp(out / "check_alpha.mp4"), count=60, scale=1, scores=[[0, -.001, 0, 0]] * 60,
+                  typical=[0] * 4, cuts=[], boxes={})  # as the first ones were: they don't say it is empty
+    Path(job["out"]).write_text(json.dumps(record), encoding="utf-8")
+    k._select_job(k.list.currentRow())
+    k._idle_status()
+    assert not fine() and "came out empty" in k.status.text() and not k.fine.note.isHidden()
+    j.status = "done"
+    k._select_job(k.list.currentRow())
+    assert fine() and k._is_empty(j)
     empty(k)
     k.shutdown()
 

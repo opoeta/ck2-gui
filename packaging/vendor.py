@@ -47,7 +47,7 @@ def pack(card: str):
     PACK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         req = Path(td) / "requirements.txt"
-        tools.download(f"{jobs.REPO_URL.replace('github.com', 'raw.githubusercontent.com')}/HEAD/requirements.txt",
+        tools.download(f"{jobs.REPO_URL.replace('github.com', 'raw.githubusercontent.com')}/{jobs.REPO_COMMIT}/requirements.txt",
                        req, "the engine's package list")
         req = tools.requirements_without_git(Path(td))
         spec = gpu.GPUS[card]

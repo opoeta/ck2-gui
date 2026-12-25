@@ -164,8 +164,8 @@ class SetupTab(QWidget):
                 return []
             eng.parent.mkdir(parents=True, exist_ok=True)
             if is_git and shutil.which("git"):
-                return [Cmd(["git", "-C", str(eng), "pull", "--ff-only"])]
-            return [Cmd(tools.self_cmd("fetch-repo", jobs.REPO_URL, str(eng)))]
+                return [Cmd(["git", "-C", str(eng), "pull", "--ff-only", jobs.REPO_URL, jobs.REPO_COMMIT])]
+            return [Cmd(tools.self_cmd("fetch-repo", jobs.REPO_URL, jobs.REPO_COMMIT, str(eng)))]
 
         def venv_check():
             if not self.py.exists():
@@ -271,8 +271,8 @@ class SetupTab(QWidget):
                 return []
             eng.parent.mkdir(parents=True, exist_ok=True)
             if (eng / ".git").exists() and shutil.which("git"):
-                return [Cmd(["git", "-C", str(eng), "pull", "--ff-only"])]
-            return [Cmd(tools.self_cmd("fetch-repo", jobs.MLX_REPO_URL, str(eng)))]
+                return [Cmd(["git", "-C", str(eng), "pull", "--ff-only", jobs.MLX_REPO_URL, jobs.MLX_REPO_COMMIT])]
+            return [Cmd(tools.self_cmd("fetch-repo", jobs.MLX_REPO_URL, jobs.MLX_REPO_COMMIT, str(eng)))]
 
         def venv_check():
             if not self.py.exists():
@@ -768,11 +768,12 @@ class SetupTab(QWidget):
             return
         self._set_busy(True)
         self._extra_cb = lambda ok: (self._set_busy(False), self.refresh_fast())
+        url, commit = ((jobs.MLX_REPO_URL, jobs.MLX_REPO_COMMIT) if BACKEND == "mlx"
+                       else (jobs.REPO_URL, jobs.REPO_COMMIT))
         if (eng / ".git").exists() and shutil.which("git"):
-            self.runner.run([Cmd(["git", "-C", str(eng), "pull", "--ff-only"])])
-        else:  # downloaded as a zip: download the latest zip over it (keeps venv + weights)
-            url = jobs.MLX_REPO_URL if BACKEND == "mlx" else jobs.REPO_URL
-            self.runner.run([Cmd(tools.self_cmd("fetch-repo", url, str(eng)))])
+            self.runner.run([Cmd(["git", "-C", str(eng), "pull", "--ff-only", url, commit])])
+        else:  # downloaded as a zip: put the tested version over it (keeps venv + weights)
+            self.runner.run([Cmd(tools.self_cmd("fetch-repo", url, commit, str(eng)))])
 
     def _clear_temp(self):
         t = self.s.temp_dir

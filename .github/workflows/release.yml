@@ -56,6 +56,10 @@ jobs:
         if: matrix.name != 'macos'
         run: python packaging/vendor.py
 
+      - name: The effect for Resolve and Nuke (the Windows one is in the repository)
+        if: matrix.name == 'linux'
+        run: bash packaging/build_effect.sh
+
       - name: PyInstaller
         if: matrix.name != 'macos'
         run: pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/ck2-gui.spec
@@ -87,6 +91,7 @@ jobs:
           else T="dist/ck2-gui/ck2-task"; fi
           rc=0; "$T" --task nonexistent-task-name || rc=$?
           test $rc -eq 2
+          test -n "$(find dist -name 'CorridorKey2-ofx-${{ matrix.name }}.zip')"
 
       - name: AppImage (Linux)
         if: matrix.name == 'linux'

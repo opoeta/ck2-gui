@@ -81,15 +81,13 @@ def summary(settings) -> str:
 
 
 def _summary(settings) -> str:
-    inst = dcc_plugins.installed()
-    plugins = ", ".join(f"{k} {v.get('version', '?')}" for k, v in inst.items()) or "none"
     eng = settings.engine_dir
     return "\n".join([
         f"- ck2-gui: {__version__}" + (" (installed app)" if tools.FROZEN else " (from source)"),
         f"- System: {os_info()}",
         f"- GPU: {gpu_info()}",
         f"- Engine: {BACKEND} at `{eng}` – {settings.problem() or 'ready'}",
-        f"- Plugins: {plugins}",
+        f"- Effect for Resolve and Nuke: {dcc_plugins.state() or 'not installed'}",
         f"- Python {platform.python_version()}, Qt {qVersion()}",
     ])
 
@@ -160,10 +158,9 @@ class BugReportDialog(QDialog):
         lay.addWidget(intro)
         form = QFormLayout()
         self.part = QComboBox()
-        self.part.addItem(tr("This app (CorridorKey 2.0)"), tools.APP_REPO)
-        for p in dcc_plugins.cached_catalog()[0]:
-            name = p["manifest"].get("name", p["repo"])
-            self.part.addItem(tr(name), p["repo"])
+        self.part.addItem(tr("This app (CorridorKey 2.0)"), "app")
+        if dcc_plugins.state():
+            self.part.addItem(tr("CorridorKey for DaVinci Resolve and Nuke"), "effect")
         form.addRow(tr("Problem is in:"), self.part)
         lay.addLayout(form)
         lay.addWidget(QLabel(tr("What happened, and what did you expect?")))
@@ -181,10 +178,9 @@ class BugReportDialog(QDialog):
 
     def go(self):
         desc = self.desc.toPlainText().strip() or "(no description)"
-        repo = self.part.currentData()
         info = summary(self.s)
         # The most relevant log lines straight into the issue.
-        if repo == tools.APP_REPO:
+        if self.part.currentData() == "app":
             lines = []
             for name, text in self.logs.items():
                 tail = [l for l in text.splitlines() if l.strip()][-25:]
@@ -200,7 +196,7 @@ class BugReportDialog(QDialog):
             return (f"**What happened**\n\n{desc}\n\n**System**\n{info}\n\n"
                     f"**Logs**\nFull logs: drag `{zip_path.name}` (it was just saved to "
                     f"{zip_path.parent.name}) into this issue.\n\n```\n{log}\n```\n")
-        base = f"https://github.com/{tools.GITHUB_OWNER}/{repo}/issues/new?"
+        base = f"{tools.ISSUES_URL}/new?"
         log = log_part
         while True:
             url = base + urllib.parse.urlencode({"title": title, "body": body(log), "labels": "bug"})

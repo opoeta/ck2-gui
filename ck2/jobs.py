@@ -25,10 +25,14 @@ from pathlib import Path
 
 from .i18n import N_, tr
 
+# The engines' licence forbids passing copies on, so they come from their authors, always in the version this app was
+# tested with: a change of theirs can't break it. Move the commit only after testing the new one.
 REPO_URL = "https://github.com/nikopueringer/CorridorKey2.0"
+REPO_COMMIT = "485f5e9ab759ead6138cc990776184b59d6ea971"
 PYTHON_VERSION = "3.12"
 
 MLX_REPO_URL = "https://github.com/peterteravskis/corridorkey-v2-mlx"
+MLX_REPO_COMMIT = "74065491ebd2eddea494ab34c15a6d84d7415353"
 MLX_HF_REPO = {"fp32": "cdelta/CorridorKey-v2-MLX-fp32",
                "fp16": "cdelta/CorridorKey-v2-MLX-fp16",
                "q8": "cdelta/CorridorKey-v2-MLX-8bit"}
@@ -679,7 +683,12 @@ def check_read(out_dir: Path, clip: str) -> dict | None:
     """None: not measured yet, or the clip was keyed again since."""
     try:
         d = json.loads(check_file(out_dir, clip).read_text(encoding="utf-8"))
-        return d if d["stamp"] == stamp(find_existing_outputs(out_dir, clip)["alpha"]) else None
+        if d["stamp"] != stamp(find_existing_outputs(out_dir, clip)["alpha"]):
+            return None
+        # shortcut: the first records don't say it, and a black matte is what never changes at all; a still picture made
+        # into a clip would pass for one too, until it is keyed again
+        d.setdefault("empty", all(abs(x) < .002 for s in d["scores"] for x in s))
+        return d
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

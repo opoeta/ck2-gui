@@ -30,7 +30,7 @@ The Settings screen finds the card and installs PyTorch for it. Every card gets 
 ## Install
 
 Download the file for your system from the
-[releases page](https://github.com/roosaramendis/ck2-gui/releases):
+[releases page](https://github.com/opoeta/ck2-gui/releases):
 
 | System | File | How |
 |---|---|---|
@@ -109,11 +109,10 @@ with one JSON message per line. See [docs/CLI.md](docs/CLI.md).
 
 ### The built-in plugin (effect)
 
-**Settings → Built-in plugin (effect)** lists the CorridorKey plugins published as
-`github.com/roosaramendis/ck2-*` repos (today: DaVinci Resolve). **Install** downloads
-the latest release, installs it for your system and connects it to the engine; it
-asks once for your password (Windows: "allow changes"). **Update** appears when a new
-release is out.
+**Settings → Built-in plugin (effect)** installs the CorridorKey effect for DaVinci Resolve and Nuke. It comes
+inside the app (source in [effect/](effect/README.md)) and is always the version made for it. **Install** puts it in the
+system folder both programs read and connects it to the engine; it asks once for your password (Windows: "allow
+changes"). **Update** appears when the app has a newer one than the one installed.
 
 ### Report a bug
 
@@ -123,7 +122,7 @@ pre-filled GitHub issue: describe the problem, drag the zip in, press Submit.
 ### Run from source (developers)
 
 ```sh
-git clone https://github.com/roosaramendis/ck2-gui && cd ck2-gui
+git clone https://github.com/opoeta/ck2-gui && cd ck2-gui
 ./ck2-gui            # Linux/macOS, needs uv
 ck2-gui.bat          # Windows, needs uv
 ```
@@ -270,7 +269,9 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 - `ck2-gui`, `ck2-gui.bat` – run from source (`uv run --script`)
 - `packaging/` – PyInstaller spec, Inno Setup script (Windows), AppImage builder, icons
 - `ck2/tools.py` – app folders, downloads uv/ffmpeg/engine (no package manager), `--task` mode
-- `ck2/dcc_plugins.py`, `ck2/plugins_panel.py` – DCC plugins from github.com/roosaramendis/ck2-*
+- `effect/` – the OpenFX effect for Resolve and Nuke: C++ source and installers. `packaging/build_effect.sh` builds it
+  for Linux and macOS; `effect/prebuilt/` has the Windows one, compiled with Visual Studio
+- `ck2/dcc_plugins.py`, `ck2/plugins_panel.py` – install that effect
 - `ck2/bugreport.py` – Report a bug
 - `ck2_gui.py` – entry point (PEP 723 header pulls in PySide6)
 - `ck2/jobs.py` – clip and hint discovery, both engines' arguments, Mac size fitting and

@@ -31,6 +31,15 @@ datas = [
     (str(ROOT / "plugins"), "plugins"),                  # Nuke, Flame, Adobe, Resolve: ck2/host_plugins.py
     (str(ROOT / "ck2-gui.svg"), "."),
 ]
+# The effect for Resolve and Nuke, installed by ck2/plugins_panel.py: packaging/build_effect.sh makes the zip.
+effect = ROOT / "effect"
+ready = effect / "prebuilt" / f"CorridorKey2-ofx-{'windows' if IS_WIN else 'macos' if IS_MAC else 'linux'}.zip"
+if ready.is_file():
+    datas += [(str(ready), "effect/prebuilt"), (str(effect / "support"), "effect/support"),
+              (str(effect / "fusion"), "effect/fusion"), (str(effect / "LICENSE"), "effect"),
+              (str(effect / ("install.ps1" if IS_WIN else "install.sh")), "effect")]
+else:
+    print(f"WARNING: {ready} is missing: this app goes without the effect for Resolve and Nuke")
 if (ROOT / "packaging" / "vendor").is_dir():         # uv, ffmpeg, Python 3.12: packaging/vendor.py
     datas.append((str(ROOT / "packaging" / "vendor"), "vendor"))
 hidden = ["ck2.dcc_plugins", "ck2.bugreport", "ck2.plugins_panel", "ck2.host_plugins", "certifi"]
