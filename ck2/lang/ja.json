@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "アプリ内で使えるキーイング、ヒント、ロトのエフェクトです。キーイングは一度だけ計算して保存されるので、再生は軽快です。",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "このアプリに含まれています。インストールすると、相手のアプリに追加され、エンジンに接続されます。",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "このクリップの以前のキーイング結果は空だったため、表示していません。もう一度キーイングしてください。",
- "Only these frames of this clip are keyed. I and O set the ends.": "このクリップのこの範囲のフレームだけをキーイングします。I と O で始点と終点を設定します。",
  "Make the hint from the screen's colour": "背景の色からヒントを作成",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "AIを使わず数秒で作成します。被写体の周囲がすべてグリーンまたはブルーバックの場合に使います。ほかの物が写っている場合はマスク画面を使ってください。",
  "Making the hint…": "ヒントを作成中…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "ビューアでグリーンまたはブルーの背景をクリックしてください。",
  "White stays, black goes. Click again to take another point.": "白は残り、黒は消えます。もう一度クリックすると別の点を選べます。",
  "Make the hint": "ヒントを作成",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "その点は緑や青が足りません。被写体の後ろの背景をクリックしてください。"
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "その点は緑や青が足りません。被写体の後ろの背景をクリックしてください。",
+ "Ranges": "範囲",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "範囲内のフレームだけをキーイングします。I で表示中のフレームから開始、O で終了、D で削除します。複数設定できます。",
+ "Finished in {time}": "{time} で完了",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "範囲 {i}/{n}。範囲と範囲の間のフレームは空になります。",
+ "{n} ranges": "{n} 個の範囲",
+ "about {left} left": "残り約 {left}",
+ "A range to key starts at this frame (I)": "このフレームからキーイング範囲を開始 (I)",
+ "The range ends at this frame (O)": "このフレームで範囲を終了 (O)",
+ "Remove the range on this frame (D)": "このフレームの範囲を削除 (D)"
 }

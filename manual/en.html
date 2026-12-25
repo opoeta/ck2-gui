@@ -51,7 +51,8 @@
 <ul><li><b>MP4 video (light, 8-bit)</b>: to check, and for everyday work. The cutout with transparency comes out as ProRes 4444 (.mov).</li>
 <li><b>EXR sequence (best quality)</b>: for compositing in Nuke, Fusion or After. Takes much more disk.</li></ul></li>
 <li>Press <b>Key all clips</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> stops.</li></ol>
-<p><b>Range</b>: to key only a part, stop at its first frame and press <kbd>I</kbd>; stop at the last and press <kbd>O</kbd>. The green brackets on the timeline show what will be keyed. Each clip has its own range; <b>Whole clip</b> goes back to all of it. The files begin at the first frame of the range.</p>
+<p><b>Ranges</b>: to key only a part, stop at its first frame and press <kbd>I</kbd>; stop at the last and press <kbd>O</kbd>. Do it again for other ranges; <kbd>D</kbd> removes the one on screen. The three buttons beside play do the same. The green brackets on the timeline show what will be keyed: drag them to adjust. Each clip has its own; <b>Whole clip</b> removes them all. You get one file, from the start of the first range to the end of the last, with the frames between them empty. A first-frame hint is only for the first range. On a Mac with Apple Silicon the engine also keys the frames between the ranges.</p>
+<p><b>How long it takes</b>: the bar at the bottom shows, on every screen, the stage, the frames done, the percentage and the time left. When it says <b>Finished</b>, it is done.</p>
 <p><b>Camera RAW</b>: the app asks for the range, the size and the colour before it converts. Some formats use DaVinci Resolve Studio, which has to be open.</p>
 
 <h2 id="arquivos">The files you get</h2>
@@ -175,7 +176,7 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 <tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>In Key: next frame to check · seen · compare with the neighbours</td></tr>
 <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Undo · redo (in Fine adjust)</td></tr>
 <tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Mask and Remove: point, box, lasso</td></tr>
-<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remove: brush, eraser · Key and Remove: start and end of the range</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd> · <kbd>D</kbd></td><td>Remove: brush, eraser · Key and Remove: start and end of the range · Key: remove the range</td></tr>
 <tr><td><kbd>Ctrl+L</kbd></td><td>Opens the log</td></tr></table></div>
 
 <h2 id="qual">Plugins: effect or app, which one</h2>

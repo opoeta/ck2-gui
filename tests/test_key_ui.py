@@ -247,7 +247,7 @@ def test_span(td, K, s):
     k._span_end(False)
     k.preview.frame = 6
     k._span_end(True)
-    assert j.span == [3, 6] and k.span.value() == (3, 6) and k.preview.span == (3, 6) and k.whole.isEnabled()
+    assert j.span == [3, 6] and k.span.value() == (3, 6) and k.preview.spans == [[3, 6]] and k.whole.isEnabled()
     assert "4–7" in k.clip_meta(j, 10) and k._marks(j) == [3, 4, 6]
     argv, env = jobs.key_cmd(j, rs, td)
     assert argv[argv.index("--num_frames") + 1] == "4" and env["CK2_FIRST_FRAME"] == "3"
@@ -272,14 +272,43 @@ def test_span(td, K, s):
     pane.resize(480, 700)  # too narrow for the names: the list
     pane._fit_bar()
     assert pane.views.isHidden() and not pane.combo.isHidden() and pane.combo.currentText().endswith("Foreground")
-    k._set_span(0, 9)
+    k._set_spans([[0, 9]])
     assert j.span is None and jobs.recipe(j, rs) == whole and k._outdated(j)
     assert jobs.keyed(j, rs) == (3, 4)  # the files are still of the range
     k.preview.frame = 8
     k._span_end(False)
     k.preview.frame = 2
     k._span_end(True)
-    assert j.span == [2, 2]  # the other end goes along
+    assert j.spans == [[0, 2], [8, 9]]  # O outside, with none before it: from the start
+    for at, last in ((8, True), (4, False), (5, True)):  # I between two starts another one, up to the next
+        k.preview.goto(at)
+        k._span_end(last)
+    assert j.spans == [[0, 2], [4, 5], [8, 8]] and k.preview.spans == j.spans
+    assert k.span.value() == (4, 5) and "3" in k.span_note.text() and k.preview.drop_btn.isEnabled()
+    assert k._marks(j) == [0, 2, 5] and "6" in k.clip_meta(j, 10)
+    strip = k.preview.strip
+    strip.resize(1020, 54)  # 100 px a frame
+    assert strip._edge_at(412) == (1, False) and strip._edge_at(607) == (1, True) and strip._edge_at(450) is None
+    k._span_drag(1, True, 9)
+    assert j.spans[1] == [4, 7]  # as far as the next one
+    k._span_drag(1, True, 5)
+    k._save_queue()
+    again = K.KeyTab(s)
+    assert again.jobs[0].spans == [[0, 2], [4, 5], [8, 8]]
+    again.shutdown()
+    j.made = jobs.recipe(j, rs)
+    assert jobs.keyed_parts(j) == [[0, 2], [4, 5], [8, 8]] and jobs.keyed(j, rs) == (0, 9)
+    k.preview.goto(4)
+    k.preview.span_drop.emit()
+    assert j.spans == [[0, 2], [8, 8]] and not k.preview.drop_btn.isEnabled()
+    k._set_range(1, 9)  # over another one: they become one
+    assert j.spans == [[1, 9]], j.spans
+    k._running = True
+    k._span_end(True)
+    k._running = False
+    assert j.spans == [[1, 9]]
+    k.whole.click()
+    assert j.spans is None
     k.shutdown()
 
 

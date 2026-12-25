@@ -115,6 +115,13 @@ def test_clean():
         assert r["cuts"] == ([20] if name.startswith("cut") else []), (name, r["cuts"])
 
 
+def test_parts():
+    """Ranges with black between them: the black isn't a cut, and the clip's own rhythm is that of the ranges."""
+    gap = np.zeros_like(SCENES["walk"](0))
+    r = run([SCENES["walk"](i) if i < 16 or i > 30 else gap for i in range(N)], parts=[[0, 15], [31, N - 1]])
+    assert not C.judge(r["scores"], r["typical"]) and r["cuts"] == [] and max(r["typical"]) > 0, r
+
+
 def test_defects():
     for name in ("still", "walk"):
         good = [SCENES[name](i) for i in range(N)]
@@ -216,6 +223,7 @@ test_rule()
 test_empty()
 test_no_hint()
 test_clean()
+test_parts()
 test_defects()
 test_gaps()
 test_short_and_big()

@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "在该程序内使用的抠像、引导和 Roto 效果。抠像只计算一次并保存，因此播放很流畅。",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "它已包含在本应用中。安装会把它放入该程序并连接到您的引擎。",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "此片段之前的抠像结果为空，因此不显示。请重新抠像。",
- "Only these frames of this clip are keyed. I and O set the ends.": "只对此片段的这些帧抠像。按 I 和 O 设置起点和终点。",
  "Make the hint from the screen's colour": "用背景颜色制作引导",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "不用 AI，几秒完成。适用于主体四周全是绿幕或蓝幕的画面；如果画面里还有其他东西，请使用“遮罩”页面。",
  "Making the hint…": "正在制作引导…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "请在查看器中点击绿色或蓝色背景。",
  "White stays, black goes. Click again to take another point.": "白色保留，黑色去除。再次点击可换一个取色点。",
  "Make the hint": "制作引导",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "该点不够绿或不够蓝。请点击主体后面的背景。"
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "该点不够绿或不够蓝。请点击主体后面的背景。",
+ "Ranges": "范围",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "只抠选范围内的帧。I 在当前帧开始，O 结束，D 删除。可以设置多个。",
+ "Finished in {time}": "用时 {time} 完成",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "范围 {i}/{n}。范围之间的帧输出为空。",
+ "{n} ranges": "{n} 个范围",
+ "about {left} left": "约剩 {left}",
+ "A range to key starts at this frame (I)": "要抠像的范围从此帧开始 (I)",
+ "The range ends at this frame (O)": "范围在此帧结束 (O)",
+ "Remove the range on this frame (D)": "删除此帧所在的范围 (D)"
 }

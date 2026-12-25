@@ -583,6 +583,7 @@ class Strip(QWidget):
     """Frames across the clip and where the playhead is. Click or drag to move it, or a test frame's number."""
     sought = Signal(int)
     marked = Signal(int, int)  # test frame 0–2 goes to this frame
+    ranged = Signal(int, bool, int)  # the start, or (True) the end, of range k goes to this frame
 
     def __init__(self, pane):
         super().__init__(pane)
@@ -594,6 +595,8 @@ class Strip(QWidget):
         self.thumbs: list[QImage | None] = [None] * STRIP
         self.marks: list[int] = []  # the test frames, while they are being chosen
         self._mark = None  # the one the mouse holds
+        self._edge = None  # or (range, is it its end)
+        self.setMouseTracking(True)
 
     def _x(self, frame: int) -> float:
         return 10 + (self.width() - 20) * (frame + 0.5) / max(1, self.pane.count)
@@ -622,12 +625,16 @@ class Strip(QWidget):
                 x = self._x(c.frame)
                 p.fillRect(QRectF(x - 2.5, 1, 5, self.height() - 3), QColor("#000000"))
                 p.fillRect(QRectF(x - 1.5, 1, 3, self.height() - 3), QColor("#8A7038" if c.seen else C["warn"]))
-            if self.pane.span:
-                a, b = (r.left() + r.width() * k / self.pane.count for k in (self.pane.span[0], self.pane.span[1] + 1))
-                for x0, x1 in ((r.left(), a), (b, r.right())):
-                    p.fillRect(QRectF(x0, r.top(), x1 - x0, r.height()), QColor(0, 0, 0, 175))
-                for x, d in ((a, 1), (b, -1)):  # a bracket at each end
-                    p.fillRect(QRectF(x - 1.5, 1, 3, self.height() - 3), QColor(C["ok"]))
+            left = r.left()
+            for k in range(len(self.pane.spans)):
+                a, b = self._edges(k)
+                p.fillRect(QRectF(left, r.top(), max(0, a - left), r.height()), QColor(0, 0, 0, 175))
+                left = b
+            if self.pane.spans:
+                p.fillRect(QRectF(left, r.top(), max(0, r.right() - left), r.height()), QColor(0, 0, 0, 175))
+            for k in range(len(self.pane.spans)):
+                for x, d in zip(self._edges(k), (1, -1)):  # a bracket at each end
+                    p.fillRect(QRectF(x - (0 if d > 0 else 3), 1, 3, self.height() - 3), QColor(C["ok"]))
                     for y in (1, self.height() - 5):
                         p.fillRect(QRectF(min(x, x + 7 * d), y, 7, 3), QColor(C["ok"]))
             x = r.left() + r.width() * ((self.pane.frame + 0.5) / self.pane.count)
@@ -654,11 +661,28 @@ class Strip(QWidget):
             p.setPen(QPen(QColor(C["acc"]), 1))
             p.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
+    def _edges(self, k: int) -> tuple[float, float]:
+        a, b = self.pane.spans[k]
+        return tuple(10 + (self.width() - 20) * i / max(1, self.pane.count) for i in (a, b + 1))
+
+    def _edge_at(self, x: float):
+        """The bracket under the mouse. Each is held from its own range's side, so that two that touch come apart."""
+        for k in range(len(self.pane.spans) if self.pane.spans_free else 0):
+            a, b = self._edges(k)
+            half = max(3, (b - a) / 2)
+            if a - 3 <= x <= a + min(8, half):
+                return k, False
+            if b - min(8, half) <= x <= b + 3:
+                return k, True
+        return None
+
     def _seek(self, x: float):
         if self.pane.count:
             f = (x - 10) / max(1, self.width() - 20)
             i = max(0, min(self.pane.count - 1, int(f * self.pane.count)))
-            if self._mark is None:
+            if self._edge:
+                self.ranged.emit(*self._edge, i)
+            elif self._mark is None:
                 self.sought.emit(i)
             else:
                 self.marked.emit(self._mark, i)
@@ -668,14 +692,18 @@ class Strip(QWidget):
         x, y = e.position().x(), e.position().y()
         near = [k for k, i in enumerate(self.marks) if y < 18 and abs(x - self._x(i)) < 10]
         self._mark = min(near, key=lambda k: abs(x - self._x(self.marks[k]))) if near else None
-        if self._mark is None:
+        self._edge = self._edge_at(x) if self._mark is None and self.pane.count else None
+        if self._mark is None and self._edge is None:
             self._seek(x)
 
     def mouseMoveEvent(self, e):
-        self._seek(e.position().x())
+        if e.buttons():
+            self._seek(e.position().x())
+        else:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if self._edge_at(e.position().x()) else Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, e):
-        self._mark = None
+        self._mark = self._edge = None
 
 
 class PreviewPane(QWidget):
@@ -686,6 +714,7 @@ class PreviewPane(QWidget):
     moved = Signal(int)  # the playhead is on this frame
     played = Signal()  # playing went on, started or stopped
     span_end = Signal(bool)  # I or O: the range to key starts, or (True) ends, at this frame
+    span_drop = Signal()  # D: the range on this frame isn't one any more
     color_picked = Signal(list)  # red, green and blue of the clip where it was clicked, 0 to 1
     seen = Signal(int)  # this frame to check was looked at (or not, after all)
 
@@ -703,7 +732,8 @@ class PreviewPane(QWidget):
         self.refine = None  # set by the screen: (slot, Src, its frame, before, small, answer(QImage | None, text))
         self._asked: list[object | None] = [None] * 3  # the newest request to it, for each slot
         self._walk: set[int] | None = None  # playing frames that refine.py draws: the slots still to come
-        self.span: tuple[int, int] | None = None  # the range to key, on the timeline
+        self.spans: list[list[int]] = []  # the ranges to key, on the timeline
+        self.spans_free = False  # they can be changed now
         self.picking = False  # the next click takes a colour
         self.adjusts = False  # the fine adjust changes something
         self.before = False  # held: the engine's result without the adjustments
@@ -819,6 +849,19 @@ class PreviewPane(QWidget):
             h.addWidget(b)
             self._nav.append(b)
         self.play_btn = self._nav[2]
+        self.range_btns = QWidget()  # of a screen that keys: offer_ranges()
+        n = QHBoxLayout(self.range_btns)
+        n.setContentsMargins(10, 0, 0, 0)
+        n.setSpacing(2)
+        for name, tip, fn in (("mark_in", tr("A range to key starts at this frame (I)"), lambda: self.span_end.emit(False)),
+                              ("mark_out", tr("The range ends at this frame (O)"), lambda: self.span_end.emit(True)),
+                              ("mark_off", tr("Remove the range on this frame (D)"), self.span_drop.emit)):
+            b = ui.IconButton(name, tip, px=20)
+            b.clicked.connect(fn)
+            n.addWidget(b)
+        self.drop_btn = b
+        self.range_btns.hide()
+        h.addWidget(self.range_btns)
         h.addStretch()
         self.meta = ui.Elided()
         self.meta.setObjectName("muted")
@@ -1062,9 +1105,11 @@ class PreviewPane(QWidget):
     def sources(self) -> list[Src]:
         return self._sources
 
-    def set_span(self, span):
-        """The range to key, or None for the whole clip."""
-        self.span = tuple(span) if span else None
+    def set_spans(self, spans, free: bool = True):
+        """The ranges to key, or None for the whole clip."""
+        self.spans, self.spans_free = spans or [], free
+        self.range_btns.setEnabled(free and self.count > 0)
+        self.drop_btn.setEnabled(any(a <= self.frame <= b for a, b in self.spans))
         self.strip.update()
 
     def pick_color(self, on: bool):
@@ -1321,7 +1366,7 @@ class PreviewPane(QWidget):
               Qt.Key.Key_End: lambda: self.goto(self.count - 1), Qt.Key.Key_1: lambda: self.set_mode("single"),
               Qt.Key.Key_2: lambda: self.set_mode("wipe"), Qt.Key.Key_3: lambda: self.set_mode("side"),
               Qt.Key.Key_F: self.fit, Qt.Key.Key_I: lambda: self.span_end.emit(False),
-              Qt.Key.Key_O: lambda: self.span_end.emit(True),
+              Qt.Key.Key_O: lambda: self.span_end.emit(True), Qt.Key.Key_D: self.span_drop.emit,
               Qt.Key.Key_T: lambda: self.test_btn.isEnabled() and self.test_frame.emit()}.get(e.key())
         if fn:
             fn()

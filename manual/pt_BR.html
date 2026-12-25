@@ -51,7 +51,8 @@
 <ul><li><b>Vídeo MP4 (leve, 8 bits)</b>: para conferir e para trabalhos comuns. O recorte com transparência sai em ProRes 4444 (.mov).</li>
 <li><b>Sequência EXR (qualidade máxima)</b>: para composição em Nuke, Fusion ou After. Ocupa muito mais disco.</li></ul></li>
 <li>Clique em <b>Recortar todos os clipes</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> para.</li></ol>
-<p><b>Trecho</b>: para recortar só parte, pare no primeiro quadro e tecle <kbd>I</kbd>; pare no último e tecle <kbd>O</kbd>. Os colchetes verdes na linha do tempo mostram o que será recortado. Cada clipe tem o seu trecho; <b>Clipe inteiro</b> volta ao normal. Os arquivos começam no primeiro quadro do trecho.</p>
+<p><b>Trechos</b>: para recortar só parte, pare no primeiro quadro e tecle <kbd>I</kbd>; pare no último e tecle <kbd>O</kbd>. Repita para marcar outros trechos; <kbd>D</kbd> remove o do quadro na tela. Os três botões ao lado do play fazem o mesmo. Os colchetes verdes na linha do tempo mostram o que será recortado: arraste-os para ajustar. Cada clipe tem os seus; <b>Clipe inteiro</b> remove todos. Sai um arquivo só, do começo do primeiro trecho ao fim do último, com os quadros entre eles vazios. A guia do primeiro quadro vale só para o primeiro trecho. No Mac com Apple Silicon, o motor recorta também os quadros entre os trechos.</p>
+<p><b>Quanto falta</b>: a barra de baixo mostra, em qualquer tela, a etapa, os quadros prontos, a porcentagem e o tempo que falta. Quando ela diz <b>Pronto</b>, acabou.</p>
 <p><b>RAW de câmera</b>: o app pergunta o trecho, o tamanho e a cor antes de converter. Alguns formatos usam o DaVinci Resolve Studio, que precisa estar aberto.</p>
 
 <h2 id="arquivos">Os arquivos que saem</h2>
@@ -175,7 +176,7 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 <tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>Em Recortar: próximo quadro para conferir · visto · comparar com os vizinhos</td></tr>
 <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Desfaz · refaz (no Ajuste fino)</td></tr>
 <tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Máscara e Remover: ponto, caixa, laço</td></tr>
-<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remover: pincel, borracha · Recortar e Remover: começo e fim do trecho</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd> · <kbd>D</kbd></td><td>Remover: pincel, borracha · Recortar e Remover: começo e fim do trecho · Recortar: remover o trecho</td></tr>
 <tr><td><kbd>Ctrl+L</kbd></td><td>Abre o registro</td></tr></table></div>
 
 <h2 id="qual">Plugins: efeito ou app, qual usar</h2>

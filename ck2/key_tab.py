@@ -211,6 +211,7 @@ class KeyTab(QWidget):
     log_wanted = Signal()          # something failed: the log should be on screen
     jobs_changed = Signal()
     run_started = Signal()
+    now = Signal(str)  # what runs, how far it is and how long it still takes, for the bar at the bottom
     sent = Signal()  # the cutout went back to the program that opened this window
 
     def __init__(self, settings: AppSettings, parent=None, host: dict | None = None):
@@ -218,6 +219,8 @@ class KeyTab(QWidget):
         super().__init__(parent)
         self.s, self.host = settings, host
         self._since, self._told = 0.0, {}
+        self._ended = ""  # how the last run ended, while nothing runs
+        self._measured = (0, 0)  # frames of the check that runs
         self._clock = QTimer(self, interval=1000)  # the time under the bar, while something runs
         self._clock.timeout.connect(self._show_time)
         self._began = self._part = 0.0
@@ -443,6 +446,9 @@ class KeyTab(QWidget):
         self.preview.refine = self._draw_fine
         self.preview.seen.connect(self._check_seen)
         self.preview.span_end.connect(self._span_end)
+        self.preview.span_drop.connect(self._span_drop)
+        self.preview.strip.ranged.connect(self._span_drag)
+        self.preview.range_btns.setVisible(not self.host)
         self.preview.moved.connect(self._show_span)  # how long the clip is comes later than the clip
         self.preview.color_picked.connect(lambda c: self.screen_panel.pick(c))
         QApplication.instance().focusChanged.connect(self._let_go)
@@ -548,14 +554,17 @@ class KeyTab(QWidget):
             self.screen.setToolTip(tr("Which colour the despill removes"))
             f.addRow(lab(tr("Screen:")), self.screen)
 
-        g, f = section("range", tr("Range"), False)
+        g, f = section("range", tr("Ranges"), False)
         self.span = Frames(tr("Range"))
-        self.span.setToolTip(tr("Only these frames of this clip are keyed. I and O set the ends."))
+        self.span.setToolTip(tr("Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D "
+                                "removes it. There can be several."))
         self.span.asked.connect(self._span_end)
-        self.span.changed.connect(lambda: self._set_span(*self.span.value()))
+        self.span.changed.connect(lambda: self._set_range(*self.span.value()))
         f.addRow(self.span)
+        self.span_note = ui.muted()
+        f.addRow(self.span_note)
         self.whole = QPushButton(tr("Whole clip"))
-        self.whole.clicked.connect(lambda: self._set_span(0, self.preview.count - 1))
+        self.whole.clicked.connect(lambda: self._set_spans([]))
         f.addRow(self.whole)
         g.setVisible(not self.host)  # a plugin says itself how much it wants
         self._clip_widgets += [self.span, self.whole]
@@ -977,7 +986,7 @@ class KeyTab(QWidget):
         s["frames"].set_summary(f"{self.fps.value():g} fps")
         s["raw"].set_summary(self._raw_summary(j))
         s["memory"].set_summary("" if MLX else tr("Automatic") if self.mem_auto.isChecked() else tr("Manual"))
-        s["range"].set_summary(tr("frames {a}–{b}", a=j.span[0] + 1, b=j.span[1] + 1) if j and j.span else tr("Whole clip"))
+        s["range"].set_summary(self._spans_text(j) if j and j.spans else tr("Whole clip"))
 
     # ================================================================ the queue's rows
 
@@ -1040,8 +1049,7 @@ class KeyTab(QWidget):
         if part:
             count = tr("{n} of {total} frames", n=part, total=frames)
         if j.span:
-            count = tr("frames {a}–{b} of {total}", a=j.span[0] + 1, b=j.span[1] + 1, total=frames) if frames else \
-                tr("frames {a}–{b}", a=j.span[0] + 1, b=j.span[1] + 1)
+            count = self._spans_text(j, frames)
         elif span:
             total = self._raw_spans().get(str(j.source), [0, 0, 0])[2]
             count = tr("frames {a}–{b} of {total}", a=span[0], b=span[1], total=total) if total else \
@@ -1049,6 +1057,15 @@ class KeyTab(QWidget):
         if self.clip_data(j)[3]:
             count = tr("{n} frames, {missing} missing", n=frames, missing=self.clip_data(j)[3])
         return " · ".join(x for x in (count, tr("with fine adjust") if j.refine else kind) if x)
+
+    @staticmethod
+    def _spans_text(j: Job, frames: int = 0) -> str:
+        if len(j.spans) > 1:
+            return tr("{n} ranges", n=len(j.spans)) + ", " + (
+                tr("{n} of {total} frames", n=sum(b - a + 1 for a, b in j.spans), total=frames) if frames else
+                ", ".join(f"{a + 1}–{b + 1}" for a, b in j.spans))
+        a, b = (x + 1 for x in j.span)
+        return tr("frames {a}–{b} of {total}", a=a, b=b, total=frames) if frames else tr("frames {a}–{b}", a=a, b=b)
 
     def _part_of(self, j: Job, frames: int) -> int:
         """How many frames were keyed, if that isn't the whole clip; else 0."""
@@ -1320,7 +1337,8 @@ class KeyTab(QWidget):
         self.s.set("key/queue_twin", json.dumps({str(j.input): j.twin for j in self.jobs if j.twin}))
         self.s.set("key/queue_fine", json.dumps({str(j.input): {"refine": j.refine, "marks": j.marks} for j in self.jobs
                                                  if j.refine or j.marks}))
-        self.s.set("key/queue_span", json.dumps({str(j.input): j.span for j in self.jobs if j.span}))
+        self.s.set("key/queue_span", json.dumps({str(j.input): j.span for j in self.jobs if j.span}))  # an older version reads it
+        self.s.set("key/queue_spans", json.dumps({str(j.input): j.spans for j in self.jobs if j.spans}))
 
     def _load_queue(self):
         try:
@@ -1328,7 +1346,8 @@ class KeyTab(QWidget):
             made = json.loads(self.s.get("key/queue_made", "{}"))
             fine = json.loads(self.s.get("key/queue_fine", "{}"))
             twins = json.loads(self.s.get("key/queue_twin", "{}"))
-            spans = json.loads(self.s.get("key/queue_span", "{}"))
+            spans = {k: [v] for k, v in json.loads(self.s.get("key/queue_span", "{}")).items()}
+            spans.update(json.loads(self.s.get("key/queue_spans", "{}")))
         except ValueError:
             return
         for d in saved:
@@ -1338,7 +1357,7 @@ class KeyTab(QWidget):
                                  path=j.input))
                 continue
             j.status = "queued" if j.status == "running" else j.status
-            j.made, j.twin, j.span = made.get(str(j.input)), twins.get(str(j.input), 0), spans.get(str(j.input))
+            j.made, j.twin, j.spans = made.get(str(j.input)), twins.get(str(j.input), 0), spans.get(str(j.input))
             j.refine, j.marks = (fine.get(str(j.input), {}).get(k, v) for k, v in (("refine", {}), ("marks", None)))
             if FINE and j.made and "--despill_strength" in j.made:
                 # the despill used to be the engine's: what the clip had is a fine adjust now, not a reason to key again
@@ -1659,6 +1678,24 @@ class KeyTab(QWidget):
         left = round(self._ends - now)
         self.time_lbl.setText(tr("{time} · about {left} left in this clip", time=clock(now - self._began), left=clock(left))
                               if left > 0 else clock(now - self._began))
+        self._say_now()
+
+    def _say_now(self):
+        """One line for every screen: the stage, the window, the frame, the part done and the time; or how it ended."""
+        if self._running and self._cur is None and self._test is None:
+            return  # between two clips
+        if self._running or self._test is not None:
+            done, total = self._engine_at.at_frame
+            parts = [self.status.text(), self.progress.text() if self.progress.maximum() else "",
+                     tr("{n} of {total} frames", n=done, total=total) if total else "", self.time_lbl.text()]
+        elif self._check:
+            i, n = self._measured
+            left = (time.monotonic() - self._check[1]) * (n - i) / i if i else 0
+            parts = [tr("Measuring the frames…"), f"{i}/{n} ({100 * i // n}%)" if n else "",
+                     tr("about {left} left", left=clock(left)) if left >= 1 else ""]
+        else:
+            parts = [self._ended]
+        self.now.emit(" · ".join(x for x in parts if x))
 
     def _tell_host(self):
         """How far the run is, for the bar of the plugin that opened this window (cli._follow reads it)."""
@@ -1843,21 +1880,60 @@ class KeyTab(QWidget):
 
     # ---- the range to key
 
-    def _span_end(self, last: bool):
-        """I and O: the range starts, or ends, at the frame on screen."""
-        j = self._sel()
-        if j is None or self.host or self._running or not self.preview.count:
-            return
-        a, b = j.span or (0, self.preview.count - 1)
-        at = self.preview.frame
-        self._set_span(*((min(a, at), at) if last else (at, max(b, at))))
+    def _range_at(self, last: bool | None = None) -> int:
+        """Which range the frame on screen belongs to; else the nearest, or -1. last: only one that O could end."""
+        j, at = self._sel(), self.preview.frame
+        far = lambda k: max(j.spans[k][0] - at, at - j.spans[k][1], 0)  # noqa: E731
+        some = [k for k in range(len(j.spans or []) if j else 0)
+                if last is None or not far(k) or last and j.spans[k][1] < at]
+        return min(some, key=far) if some else -1
 
-    def _set_span(self, a: int, b: int):
-        j, n = self._sel(), self.preview.count
-        if j is None or not n or self._running:
+    def _span_end(self, last: bool):
+        """I and O: a range starts, or ends, at the frame on screen. Outside all of them I starts another one, up to
+        the next; O makes the one before it longer."""
+        j, at = self._sel(), self.preview.frame
+        if j is None or not self.preview.count:
             return
-        b = min(b, n - 1)
-        j.span = None if (a, b) == (0, n - 1) else [min(a, b), b]
+        k, spans = self._range_at(last), [list(x) for x in j.spans or []]
+        if k >= 0:
+            spans[k][last] = at
+        elif last:
+            spans.append([0, at])
+        else:
+            spans.append([at, min((a for a, _ in spans if a > at), default=self.preview.count) - 1])
+        self._set_spans(spans)
+
+    def _span_drop(self):
+        j, at = self._sel(), self.preview.frame
+        if j and j.spans:
+            self._set_spans([x for x in j.spans if not x[0] <= at <= x[1]])
+
+    def _span_drag(self, k: int, last: bool, frame: int):
+        """A bracket on the timeline: up to its other end and to the next range, so that none gets lost on the way."""
+        j = self._sel()
+        if j is None or k >= len(j.spans or []):
+            return
+        spans = [list(x) for x in j.spans]
+        low = spans[k][0] if last else spans[k - 1][1] + 1 if k else 0
+        high = spans[k][1] if not last else spans[k + 1][0] - 1 if k + 1 < len(spans) else self.preview.count - 1
+        frame = max(low, min(high, frame))
+        if frame == spans[k][last]:
+            return
+        spans[k][last] = frame
+        self._set_spans(spans, keep=True)
+
+    def _set_range(self, a: int, b: int):
+        """The two numbers: of the range on screen, or the first one there is."""
+        k, spans = self._range_at(), [list(x) for x in self._sel().spans or []] if self._sel() else []
+        spans[k:k + 1 if k >= 0 else None] = [[a, b]]
+        self._set_spans(spans)
+
+    def _set_spans(self, spans: list[list[int]], keep: bool = False):
+        """keep: a bracket is being dragged, so the whole clip is still a range."""
+        j, n = self._sel(), self.preview.count
+        if j is None or not n or self._running or self.host:
+            return
+        j.spans = jobs.tidy(spans, n) or (spans if keep else None)
         self._show_span()
         self._show_marks()
         self._save_queue()
@@ -1870,9 +1946,13 @@ class KeyTab(QWidget):
             w.blockSignals(True)
             w.setRange(1, max(1, n))
             w.blockSignals(False)
-        self.span.set(*(j.span if j and j.span else (0, max(0, n - 1))))
-        self.whole.setEnabled(bool(j and j.span))
-        self.preview.set_span(j.span if j else None)
+        k = self._range_at()
+        self.span.set(*(j.spans[k] if k >= 0 else (0, max(0, n - 1))))
+        self.span_note.setText(tr("Range {i} of {n}. The frames between the ranges come out empty.", i=k + 1, n=len(j.spans))
+                               if k >= 0 and len(j.spans) > 1 else "")
+        self.span_note.setVisible(bool(self.span_note.text()))
+        self.whole.setEnabled(bool(j and j.spans))
+        self.preview.set_spans(j.spans if j else None, bool(j) and not self._running and not self.host)
 
     # ---- the hint from the screen's colour
 
@@ -2016,7 +2096,7 @@ class KeyTab(QWidget):
             src += self._test_srcs
         if FINE:
             self.fine.note.setVisible(not any(x.fine for x in src))
-        self.preview.set_span(j.span)
+        self._show_span()
         self.preview.set_adjusts(bool(j.refine))
         self.preview.set_sources(src, prefer)
         if prefer is None and self._tab() == "fine":
@@ -2187,6 +2267,7 @@ class KeyTab(QWidget):
         self.status_line.set("run")
         self._phase = tr("Clip {i}/{n}: {name}", i=self._done_count + 1, n=self._total, name=j.name)
         self.status.setText(self._phase + " · " + tr("applying the fine adjust"))
+        self._engine_at = jobs.Progress()  # the engine's frames are no longer what is counted
         self.progress.setRange(0, 0)
         self.progress.setFormat("%p%")
         self._linebuf = ""
@@ -2216,8 +2297,10 @@ class KeyTab(QWidget):
     def _marks(self, j: Job) -> list[int]:
         """Where they are, or the default: 10, 50 and 90 % of the clip (its very ends are often a slate or empty)."""
         n = max(1, self.preview.count)
-        a, b = j.span or (0, n - 1)
-        return [min(i, n - 1) for i in j.marks] if j.marks else [round(a + f * (b - a)) for f in (0.1, 0.5, 0.9)]
+        if j.marks:
+            return [min(i, n - 1) for i in j.marks]
+        some = [i for a, b in j.spans or [[0, n - 1]] for i in range(a, b + 1)]  # never between two ranges
+        return [some[min(len(some) - 1, round(some[0] + f * (len(some) - 1)) - some[0])] for f in (0.1, 0.5, 0.9)]
 
     def _mark(self, k: int | None, frame: int = 0):
         """Test frame k goes to this frame (None: all back to the default). They keep the clip's order."""
@@ -2311,8 +2394,10 @@ class KeyTab(QWidget):
                 continue
             if argv:
                 self._check = j, time.monotonic()
+                self._measured = 0, 0
                 self.checker.run([Cmd(argv, quiet=True)])
         self._show_checks()
+        self._say_now()
 
     def _hold_check(self):
         """Something more important starts, or the clip left the queue. What is still to check goes on after it."""
@@ -2336,6 +2421,9 @@ class KeyTab(QWidget):
         if self._check is None:
             return
         at = CHECK_RE.findall(text)
+        if at:
+            self._measured = tuple(map(int, at[-1]))
+            self._say_now()
         if at and self._sel() is self._check[0]:
             self.fine.check_note.setText(tr("Measuring the frames…") + " {}/{}".format(*at[-1]))
         rest = CHECK_RE.sub("", text)
@@ -2390,6 +2478,7 @@ class KeyTab(QWidget):
             self.mark_btn.hide()
             self._clock_start()
         self._show_time()
+        self._show_span()
         for g in self.sections.values():
             g.body.setEnabled(not on)
         for w in (self.fmt, self.out_where):
@@ -2591,9 +2680,11 @@ class KeyTab(QWidget):
         if at:
             self.progress.setRange(0, at[1])
             self.progress.setValue(at[0])
+            if jobs.RANGE_RE.search(line):
+                self.progress.setFormat("%p%")
             if self._engine_at.frames and self._engine_at.keyed:  # little GPU memory: the frames come after the windows
                 n = self._engine_at.frames
-                self.progress.setFormat(tr("Keying {i}/{n} (%p%)", i=max(0, at[0] - n), n=n))
+                self.progress.setFormat(tr("Keying {i}/{n} (%p%)", i=self._engine_at.written or 0, n=n))
                 self.status.setText(self._phase + " · " + tr("stage 2: rendering frames…"))
                 return
         if m:
@@ -2733,8 +2824,11 @@ class KeyTab(QWidget):
             self.alert.show()
             if not self._fail[1]:
                 self.log_wanted.emit()
+        self._ended = msg.split(". ")[0].rstrip(".") if self._stop_all or failed or blank else \
+            tr("Finished in {time}", time=clock(time.monotonic() - self._began))
         self._actions()
         self.log.line(msg)
+        self._say_now()
         self._save_queue()
         notify("CorridorKey 2.0", msg)
         QApplication.alert(QWidget.window(self))  # self.window is a menu here; taskbar flash / dock bounce if the window is in the back

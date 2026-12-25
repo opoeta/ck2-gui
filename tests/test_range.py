@@ -33,14 +33,14 @@ def engine_module():
 
 def test_first():
     m = engine_module()
-    empty_hints.patch_video_io(m, 3)
+    empty_hints.patch_video_io(m, [3])
     assert m.probe_video_meta("x", num_frames=4) == {"start_frame": 3, "num_frames": 4}
     assert m.probe_video_meta("x", num_frames=99)["num_frames"] == m.probe_video_meta("x", num_frames=-1)["num_frames"] == 7
     d = m.probe_frame_dir_meta("x", num_frames=4)
     assert d["frame_paths"] == [3, 4, 5, 6] and d["num_frames"] == 4 and d["start_frame"] == 3
     assert m.SequentialHintFrameDirWindowReader("x", d).paths[:4] == [3, 4, 5, 6]
     m = engine_module()
-    empty_hints.patch_video_io(m, 10)
+    empty_hints.patch_video_io(m, [10])
     try:
         m.probe_video_meta("x", num_frames=1)
     except RuntimeError:
@@ -73,6 +73,58 @@ def test_progress():
     finally:
         builtins.print, time.monotonic = print_, clock
     assert said == ["[ck2] frame 4", "[ck2] frame 7"], said
+
+
+def test_ranges(td):
+    """Each range is a run of its own; all go into one file, black between them, that runs along with the clip."""
+    job = jobs.Job(Path("a.mp4"), Path("a.mp4"), "video", spans=[[2, 3], [4, 5], [8, 8]])
+    s = jobs.RunSettings(temp_dir=td)
+    assert job.span == [2, 8] and jobs.ranges(job) == [[2, 5], [8, 8]] and jobs.to_key(job, s) == (2, 7)
+    assert "ranges=2-5,8-8" in jobs.recipe(job, s) and jobs.key_cmd(job, s, Path("e"))[1]["CK2_RANGES"] == "2-5,8-8"
+    job.spans = [[2, 5]]
+    assert "CK2_RANGES" not in jobs.key_cmd(job, s, Path("e"))[1]
+
+    made = []
+
+    class Frames(list):  # as much of an array as it takes
+        def __getitem__(self, i):
+            return Frames(super().__getitem__(i))
+
+        def __mul__(self, k):
+            return Frames(x * k for x in self)
+
+    class Writer:
+        def __init__(self, path, fps):
+            self.path, self.got, self.closed = path, [], 0
+            made.append(self)
+
+        def write_many(self, frames):
+            self.got += frames
+
+        def release(self):
+            self.closed += 1
+
+    at, hints = [2], []
+
+    def run_inference(model, source, out, cfg, *, initial_hint_path):
+        hints.append(initial_hint_path)
+        w = module.ThreadedVideoWriter(out, 24)
+        w.write_many(Frames(at[0] + i + 100 for i in range(cfg.num_frames)))
+        w.release()
+    module = types.SimpleNamespace(run_inference=run_inference, ThreadedVideoWriter=Writer, ExrSequenceWriter=Writer)
+    empty_hints.patch_ranges(module, at, [(2, 5), (8, 8)])
+    for _ in range(2):  # the open engine runs more than once
+        module.run_inference(None, "a", "b", types.SimpleNamespace(num_frames=7), initial_hint_path="h")
+    assert len(made) == 2 and hints == ["h", None] * 2
+    assert all(w.got == [102, 103, 104, 105, 0, 0, 108] and w.closed == 1 for w in made), made[0].got
+
+    p = jobs.Progress()
+    assert p.feed("[ck2] range 2/3: 30+20 of 100") == (300, 1000)
+    p.feed("  probed 20 frames @ 8x8")
+    assert p.feed("window 2/2 [8:20]") == (400, 1000) and p.window == (2, 2, 8, 20) and p.count == 20
+    assert p.at_frame == (50, 100)
+    p.feed("frozen VFM prepass: T=20, grid=30x18")
+    assert p.at_frame == (0, 0)  # windows first: no frame is ready yet
 
 
 def test_kept(td):
@@ -121,5 +173,6 @@ app = QCoreApplication([])
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     test_first()
     test_progress()
+    test_ranges(Path(td))
     test_kept(Path(td).resolve())
 print("ok")

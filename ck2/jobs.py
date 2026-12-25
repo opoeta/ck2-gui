@@ -137,13 +137,18 @@ class Job:
     made: list[str] | None = None  # the recipe() its outputs were made with
     refine: dict = field(default_factory=dict)  # fine adjust: only what differs from refine.DEFAULT
     marks: list[int] | None = None  # the three frames of the test; None = the default ones
-    span: list[int] | None = None  # [first, last] frame to key, from 0; None = the whole clip
+    spans: list[list[int]] | None = None  # the [first, last] frames to key, in order, from 0; None = the whole clip
     name: str = ""             # set once: a file that goes away later doesn't change it
     twin: int = 0              # n: another clip in the queue has its name and folder, so this one gets out_<name>_n
     replaces: Job | None = field(default=None, repr=False, compare=False)  # another part of the RAW, still in the queue
 
     def __post_init__(self):
         self.name = self.name or (self.source.stem if self.source.is_file() else self.source.name)
+
+    @property
+    def span(self) -> list[int] | None:
+        """From the first range to the last one: what the output files cover."""
+        return [self.spans[0][0], self.spans[-1][1]] if self.spans else None
 
     @property
     def raw_choice(self) -> tuple[int, tuple[int, int] | None, bool]:
@@ -432,6 +437,8 @@ if os.name == "nt":
 
 WINDOW_RE = re.compile(r"window (\d+)/(\d+)")  # the engine's progress lines
 FRAME_RE = re.compile(r"\[ck2\] frame (\d+)")  # empty_hints.py's
+RANGE_RE = re.compile(r"\[ck2\] range (\d+)/(\d+): (\d+)\+(\d+) of (\d+)")
+PROBED_RE = re.compile(r"probed (\d+) frames")
 TWO_RE = re.compile(r"frozen VFM prepass: T=(\d+)")  # only with little GPU memory: all windows, then all frames
 
 
@@ -439,20 +446,50 @@ class Progress:
     """How far the engine is, from what it prints."""
 
     def __init__(self):
-        self.frames = 0  # of the clip, when they are written after all windows
+        self.count = 0  # frames to key; of the range, if there are some
+        self.range = None  # (which, of how many, frames before it, its frames, frames of all)
+        self._start()
+
+    @property
+    def at_frame(self) -> tuple[int, int]:
+        """How many frames are keyed, or written where that comes after, of how many. (0, 0): not known yet."""
+        if self.frames and self.written is None:
+            return 0, 0  # all windows go first, and no frame is ready before the last one
+        n = self.written if self.written is not None else self.window[3] if self.window else 0
+        before, total = (self.range[2], self.range[4]) if self.range else (0, self.count)
+        return (min(before + n, total), total) if total else (0, 0)
+
+    def _start(self):
+        self.frames = 0  # those of the clip, when they are written after all windows
         self.keyed = False  # the last window is done
+        self.window = self.written = None  # (i, n, first frame, last frame) and how many are written
 
     def feed(self, line: str) -> tuple[int, int] | None:
         """(done, total), or None when the line says nothing about it. total 0: can't be known."""
-        if m := TWO_RE.search(line):
+        if m := RANGE_RE.search(line):
+            self._start()
+            self.range = tuple(map(int, m.groups()))
+            return 1000 * self.range[2] // self.range[4], 1000
+        at = self._feed(line)
+        if at and self.range:
+            _, _, before, count, total = self.range
+            return int(1000 * (before + count * (at[0] / at[1] if at[1] else 0)) / total), 1000
+        return at
+
+    def _feed(self, line: str) -> tuple[int, int] | None:
+        if m := PROBED_RE.search(line):
+            self.count = int(m[1])
+        elif m := TWO_RE.search(line):
             self.frames, self.keyed = int(m[1]), False
         elif m := WINDOW_RE.search(line):
             i, n = int(m[1]), int(m[2])
             self.keyed = i == n
+            self.window = i, n, *(map(int, re.search(r"\[(\d+):(\d+)\]|$", line).groups(0)))
             if self.frames:  # the two halves take about as long
                 return self.frames * i // n, 2 * self.frames
             return (i - 1, n) if n > 1 else (0, 0)
         elif self.frames and self.keyed and (m := FRAME_RE.search(line)):
+            self.written = min(self.frames, int(m[1]))
             return self.frames + min(self.frames, int(m[1])), 2 * self.frames
         return None
 
@@ -541,6 +578,43 @@ def to_key(job: Job, s: RunSettings) -> tuple[int, int]:
     return (job.span[0], job.span[1] - job.span[0] + 1) if job.span else (0, s.num_frames if s.num_frames > 0 else -1)
 
 
+def ranges(job: Job) -> list[list[int]]:
+    """What the engine keys by itself: ranges that touch are one."""
+    from .plat import BACKEND
+    if BACKEND == "mlx" and job.spans:
+        return [job.span]  # the Mac engine can't leave anything out
+    res = []
+    for a, b in job.spans or []:
+        if res and a <= res[-1][1] + 1:
+            res[-1][1] = max(b, res[-1][1])
+        else:
+            res.append([a, b])
+    return res
+
+
+def tidy(spans: list[list[int]], n: int) -> list[list[int]] | None:
+    """In order, inside a clip of n frames, and one where they overlap. None: that is the whole clip."""
+    res = []
+    for a, b in sorted([max(0, min(a, n - 1)), min(b, n - 1)] for a, b in spans if a <= b):
+        if res and a <= res[-1][1]:
+            res[-1][1] = max(b, res[-1][1])
+        else:
+            res.append([a, b])
+    return res if res and res != [[0, n - 1]] else None
+
+
+def keyed_parts(job: Job) -> list[list[int]]:
+    """The ranges in the files that are there, counted from the first one; between them is only black. []: no such."""
+    made = next((x[7:] for x in job.made or [] if x.startswith("ranges=")), "")
+    some = [[int(i) for i in x.split("-")] for x in made.split(",") if x]
+    return [[a - some[0][0], b - some[0][0]] for a, b in some]
+
+
+def _parts(job: Job) -> str:
+    some = ranges(job)
+    return ",".join(f"{a}-{b}" for a, b in some) if len(some) > 1 else ""
+
+
 def keyed(job: Job, s: RunSettings) -> tuple[int, int]:
     """The same of the files that are there: the range may have changed since."""
     if not job.made:
@@ -555,6 +629,7 @@ def recipe(job: Job, s: RunSettings) -> list[str]:
     same = replace(s, temp_dir=Path(), low_vram=False)  # these change how it runs, not the picture
     first = to_key(job, s)[0]
     return [*build_args(replace(job, out_dir=Path()), same, Path()), *([f"first={first}"] if first else []),
+            *([f"ranges={_parts(job)}"] if _parts(job) else []),
             *([s.screen, str(s.mlx_window), str(s.mlx_fit), s.precision] if BACKEND == "mlx" else [])]
 
 
@@ -571,6 +646,8 @@ def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str
         env["CK2_EMPTY_HINTS"] = "1"
     if first := to_key(job, s)[0]:
         env["CK2_FIRST_FRAME"] = str(first)
+    if _parts(job):
+        env["CK2_RANGES"] = _parts(job)
     return [str(venv_python(engine)), *args], env
 
 
@@ -764,7 +841,8 @@ def check_cmd(job: Job, s: RunSettings, engine: Path) -> list[str] | None:
         return None
     s.temp_dir.mkdir(parents=True, exist_ok=True)
     f = s.temp_dir / f"ck2_check_{os.getpid()}.json"
-    f.write_text(json.dumps({"alpha": str(alpha), "stamp": stamp(alpha), "out": str(check_file(out, clip))}), encoding="utf-8")
+    f.write_text(json.dumps({"alpha": str(alpha), "stamp": stamp(alpha), "out": str(check_file(out, clip)),
+                             "parts": keyed_parts(job)}), encoding="utf-8")
     return [str(venv_python(engine)), str(resource_root() / "ck2" / "check.py"), "measure", str(f)]
 
 

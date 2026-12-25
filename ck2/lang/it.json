@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "Effetti di scontorno, suggerimento e roto dentro il programma. Lo scontorno viene calcolato una volta e conservato, quindi la riproduzione è leggera.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "È incluso in questa app. Installa lo mette nel programma e lo collega al motore.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "Uno scontorno precedente di questa clip era vuoto, quindi non viene mostrato. Scontorna di nuovo la clip.",
- "Only these frames of this clip are keyed. I and O set the ends.": "Vengono scontornati solo questi fotogrammi di questo clip. I e O impostano inizio e fine.",
  "Make the hint from the screen's colour": "Crea il suggerimento dal colore dello sfondo",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "Senza IA, in pochi secondi. Per uno sfondo verde o blu tutto intorno al soggetto; se nell'immagine c'è altro, usare la schermata Maschera.",
  "Making the hint…": "Creazione del suggerimento…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "Fare clic sullo sfondo verde o blu nel visore.",
  "White stays, black goes. Click again to take another point.": "Il bianco resta, il nero sparisce. Fare di nuovo clic per prendere un altro punto.",
  "Make the hint": "Crea il suggerimento",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "Quel punto non è abbastanza verde o blu. Fare clic sullo sfondo dietro il soggetto."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "Quel punto non è abbastanza verde o blu. Fare clic sullo sfondo dietro il soggetto.",
+ "Ranges": "Intervalli",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "Vengono scontornati solo i fotogrammi degli intervalli. I ne inizia uno dal fotogramma sullo schermo, O lo termina, D lo rimuove. Possono essere più di uno.",
+ "Finished in {time}": "Finito in {time}",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "Intervallo {i} di {n}. I fotogrammi tra gli intervalli restano vuoti.",
+ "{n} ranges": "{n} intervalli",
+ "about {left} left": "ancora circa {left}",
+ "A range to key starts at this frame (I)": "Un intervallo da scontornare inizia da questo fotogramma (I)",
+ "The range ends at this frame (O)": "L'intervallo termina a questo fotogramma (O)",
+ "Remove the range on this frame (D)": "Rimuovi l'intervallo di questo fotogramma (D)"
 }

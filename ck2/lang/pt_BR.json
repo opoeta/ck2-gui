@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "Efeitos de recorte, guia e roto dentro do programa. O recorte é feito uma vez e fica guardado, então a reprodução é leve.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "Já vem dentro deste app. Instalar coloca o efeito no programa e o liga ao seu motor.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "Um recorte anterior deste clipe saiu vazio, por isso não é mostrado. Recorte o clipe de novo.",
- "Only these frames of this clip are keyed. I and O set the ends.": "Só estes quadros deste clipe são recortados. I e O marcam o início e o fim.",
  "Make the hint from the screen's colour": "Criar a guia pela cor do fundo",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "Sem IA, em segundos. Para fundo verde ou azul em toda a volta do assunto; se houver outras coisas na imagem, use a tela Máscara.",
  "Making the hint…": "Criando a guia…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "Clique no fundo verde ou azul no visor.",
  "White stays, black goes. Click again to take another point.": "O branco fica, o preto sai. Clique de novo para pegar outro ponto.",
  "Make the hint": "Criar a guia",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "Esse ponto não é verde nem azul o bastante. Clique no fundo atrás do assunto."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "Esse ponto não é verde nem azul o bastante. Clique no fundo atrás do assunto.",
+ "Ranges": "Trechos",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "Só os quadros dos trechos são recortados. I começa um no quadro da tela, O termina, D remove. Pode haver vários.",
+ "Finished in {time}": "Pronto em {time}",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "Trecho {i} de {n}. Os quadros entre os trechos saem vazios.",
+ "{n} ranges": "{n} trechos",
+ "about {left} left": "faltam cerca de {left}",
+ "A range to key starts at this frame (I)": "Um trecho a recortar começa neste quadro (I)",
+ "The range ends at this frame (O)": "O trecho termina neste quadro (O)",
+ "Remove the range on this frame (D)": "Remover o trecho deste quadro (D)"
 }

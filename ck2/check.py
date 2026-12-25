@@ -3,7 +3,7 @@
 No AI. The measuring runs in the engine's Python (numpy + OpenCV, CPU only); the window imports judge(), which
 needs neither, so another sensitivity doesn't read the video again.
 
-  check.py measure JOB   JOB is a JSON file: {alpha, stamp, out}. Writes `out`:
+  check.py measure JOB   JOB is a JSON file: {alpha, stamp, out, parts: [[first, last]] or none}. Writes `out`:
                          {stamp, count, scale, scores: [[area %, edge %, holes px², specks px²] a frame], where px² are
                           of the picture at `scale`, typical: [4],
                           cuts: [frame], boxes: {frame: [x, y, w, h] as parts of the picture}}
@@ -150,7 +150,7 @@ def box(m) -> list[float] | None:
     return [round(x / W, 4), round(y / H, 4), round(w / W, 4), round(h / H, 4)]
 
 
-def measure(frames, pool, count: int = 0, say=lambda i, n: None) -> dict:
+def measure(frames, pool, count: int = 0, say=lambda i, n: None, parts=None) -> dict:
     """frames: the mattes in order, float 0–1."""
     from refine import ahead
     feat, seen, boxes, diff, stays, last, scale = [], [], [], [], [], deque(maxlen=5), 1.0
@@ -203,7 +203,15 @@ def measure(frames, pool, count: int = 0, say=lambda i, n: None) -> dict:
     s, new = scores(feat, seen, pixels).round(3), cuts(diff, stays)
     for i in new:
         s[i - 1:i + 1] = 0  # the ends of a scene, like the ends of the clip: half of their neighbours show something else
-    typical = np.percentile(np.abs(s), 75, axis=0).tolist()
+    real = np.ones(len(s), bool)
+    if parts:  # only these were keyed: the black between them says nothing about the clip, and each end is one of a scene
+        real[:] = False
+        for a, b in parts:
+            real[a:b + 1] = True
+            s[[a, min(b, len(s) - 1)]] = 0
+        s[~real] = 0
+        new = [i for i in new if real[i] and real[i - 1]]
+    typical = np.percentile(np.abs(s[real]), 75, axis=0).tolist()
     empty = max(f[0] for f in feat) < NOBODY * pixels  # nobody in any frame, which no neighbour gives away
     return dict(count=len(feat), empty=empty, scale=scale, scores=s.tolist(), typical=typical, cuts=new,
                 boxes={i: b for i, (why, v) in judge(s.tolist(), typical, "high").items()
@@ -221,7 +229,8 @@ def main(job: dict):
     cv2.setNumThreads(1)  # the frames themselves run side by side
     clip, out = Clip(job["alpha"]), Path(job["out"])
     with ThreadPoolExecutor(2) as readers, ThreadPoolExecutor(4) as pool:  # half a machine: people work on meanwhile
-        res = measure(map(plane, clip.each(readers)), pool, clip.n, lambda i, n: print(f"check {i}/{n}", flush=True))
+        res = measure(map(plane, clip.each(readers)), pool, clip.n, lambda i, n: print(f"check {i}/{n}", flush=True),
+                      job.get("parts"))
     part = out.with_name(out.name + ".part")
     part.write_text(json.dumps({"stamp": job["stamp"], **res}), encoding="utf-8")
     part.replace(out)

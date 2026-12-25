@@ -230,7 +230,14 @@ class MainWindow(QMainWindow):
         self.engine_lbl.natural = True  # its own width; the last log line gives way first
         self.engine_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         gpu = GpuMonitor(self)
+        self.now_lbl = ui.Elided()  # what runs and how long it still takes, on every screen
+        self.now_lbl.natural = True
+        self.now_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.now_lbl.setAccessibleName(tr("Status"))
+        self.now_lbl.hide()
+        self.key.now.connect(lambda text: (self.now_lbl.setText(text), self.now_lbl.setVisible(bool(text))))
         bl.addWidget(self.log_btn)
+        bl.addWidget(self.now_lbl)
         bl.addWidget(self.last_lbl, 1)
         bl.addWidget(ui.line(vertical=True))
         eng = QHBoxLayout()

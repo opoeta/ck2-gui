@@ -281,7 +281,7 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 - `ck2/fine.py`, `ck2/refine.py` – the fine adjust: its controls, and the maths, which the engine's Python runs
   on the processor (one process for the viewer, one that writes the files); `tests/test_refine.py` needs that Python
 - `ck2/keep_engine.py` – keeps the engine open between tests of a frame (`KeptEngine` in `ck2/procs.py`); `ck2/empty_hints.py`
-  – also makes the engine begin at any frame, for the range; `tests/test_range.py`
+  – also makes the engine begin at any frame, and key several ranges into one file with black between them; `tests/test_range.py`
 - `ck2/screen_panel.py`, `ck2/screen_hint.py` – the hint from the screen's colour; `tests/test_screen_hint.py` needs the engine's Python
 - `ck2/remove_tab.py`, `ck2/clean.py` – the Remove screen, and what puts the clean clip together (plate, painted
   masks, seam, grain) in the engine's Python; `tests/test_clean.py` needs it too

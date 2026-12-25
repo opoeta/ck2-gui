@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "프로그램 안에서 쓰는 키잉, 힌트, 로토 효과입니다. 키잉은 한 번만 계산해 저장하므로 재생이 가볍습니다.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "이 앱에 포함되어 있습니다. 설치하면 프로그램에 추가되고 엔진에 연결됩니다.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "이 클립의 이전 키잉 결과가 비어 있어 표시하지 않습니다. 클립을 다시 키잉하세요.",
- "Only these frames of this clip are keyed. I and O set the ends.": "이 클립의 이 프레임만 키잉합니다. I와 O로 시작과 끝을 지정합니다.",
  "Make the hint from the screen's colour": "배경색으로 힌트 만들기",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "AI 없이 몇 초 만에 만듭니다. 피사체 주위가 모두 그린 또는 블루 스크린일 때 사용합니다. 화면에 다른 것이 있으면 마스크 화면을 사용하십시오.",
  "Making the hint…": "힌트 만드는 중…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "뷰어에서 녹색 또는 파란색 배경을 클릭하십시오.",
  "White stays, black goes. Click again to take another point.": "흰색은 남고 검은색은 사라집니다. 다시 클릭하면 다른 지점을 선택합니다.",
  "Make the hint": "힌트 만들기",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "그 지점은 녹색이나 파란색이 부족합니다. 피사체 뒤의 배경을 클릭하십시오."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "그 지점은 녹색이나 파란색이 부족합니다. 피사체 뒤의 배경을 클릭하십시오.",
+ "Ranges": "구간",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "구간의 프레임만 키잉합니다. I는 화면의 프레임에서 시작, O는 끝, D는 삭제입니다. 여러 개를 지정할 수 있습니다.",
+ "Finished in {time}": "{time} 만에 완료",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "구간 {i}/{n}. 구간 사이의 프레임은 비어 있게 됩니다.",
+ "{n} ranges": "구간 {n}개",
+ "about {left} left": "약 {left} 남음",
+ "A range to key starts at this frame (I)": "이 프레임에서 키잉 구간 시작 (I)",
+ "The range ends at this frame (O)": "이 프레임에서 구간 끝 (O)",
+ "Remove the range on this frame (D)": "이 프레임의 구간 삭제 (D)"
 }

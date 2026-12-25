@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "Efectos de recorte, guía y roto dentro del programa. El recorte se hace una vez y queda guardado, así la reproducción es ligera.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "Viene dentro de esta aplicación. Instalar lo coloca en el programa y lo conecta con tu motor.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "Un recorte anterior de este clip salió vacío, por eso no se muestra. Recorta el clip de nuevo.",
- "Only these frames of this clip are keyed. I and O set the ends.": "Solo se recortan estos fotogramas de este clip. I y O marcan el inicio y el final.",
  "Make the hint from the screen's colour": "Crear la guía con el color del fondo",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "Sin IA, en segundos. Para un fondo verde o azul que rodee al sujeto; si hay otras cosas en la imagen, use la pantalla Máscara.",
  "Making the hint…": "Creando la guía…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "Haga clic en el fondo verde o azul del visor.",
  "White stays, black goes. Click again to take another point.": "El blanco se queda, el negro se va. Haga clic de nuevo para tomar otro punto.",
  "Make the hint": "Crear la guía",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "Ese punto no es lo bastante verde ni azul. Haga clic en el fondo detrás del sujeto."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "Ese punto no es lo bastante verde ni azul. Haga clic en el fondo detrás del sujeto.",
+ "Ranges": "Tramos",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "Solo se recortan los fotogramas de los tramos. I inicia uno en el fotograma en pantalla, O lo termina, D lo quita. Puede haber varios.",
+ "Finished in {time}": "Terminado en {time}",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "Tramo {i} de {n}. Los fotogramas entre los tramos quedan vacíos.",
+ "{n} ranges": "{n} tramos",
+ "about {left} left": "quedan unos {left}",
+ "A range to key starts at this frame (I)": "Un tramo que recortar empieza en este fotograma (I)",
+ "The range ends at this frame (O)": "El tramo termina en este fotograma (O)",
+ "Remove the range on this frame (D)": "Quitar el tramo de este fotograma (D)"
 }

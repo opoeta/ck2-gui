@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "Effets de détourage, de guide et de roto dans le logiciel. Le détourage est calculé une fois puis conservé, la lecture reste donc légère.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "Il est inclus dans cette application. Installer le place dans le logiciel et le relie à votre moteur.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "Un détourage précédent de ce clip était vide, il n'est donc pas affiché. Détourez le clip à nouveau.",
- "Only these frames of this clip are keyed. I and O set the ends.": "Seules ces images de ce clip sont détourées. I et O fixent le début et la fin.",
  "Make the hint from the screen's colour": "Créer le guide à partir de la couleur du fond",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "Sans IA, en quelques secondes. Pour un fond vert ou bleu tout autour du sujet ; s'il y a autre chose dans l'image, utilisez l'écran Masque.",
  "Making the hint…": "Création du guide…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "Cliquez sur le fond vert ou bleu dans la visionneuse.",
  "White stays, black goes. Click again to take another point.": "Le blanc reste, le noir part. Cliquez à nouveau pour prendre un autre point.",
  "Make the hint": "Créer le guide",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "Ce point n'est pas assez vert ni bleu. Cliquez sur le fond derrière le sujet."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "Ce point n'est pas assez vert ni bleu. Cliquez sur le fond derrière le sujet.",
+ "Ranges": "Plages",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "Seules les images des plages sont détourées. I en commence une à l'image affichée, O la termine, D la supprime. Il peut y en avoir plusieurs.",
+ "Finished in {time}": "Terminé en {time}",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "Plage {i} sur {n}. Les images entre les plages restent vides.",
+ "{n} ranges": "{n} plages",
+ "about {left} left": "encore {left} environ",
+ "A range to key starts at this frame (I)": "Une plage à détourer commence à cette image (I)",
+ "The range ends at this frame (O)": "La plage se termine à cette image (O)",
+ "Remove the range on this frame (D)": "Supprimer la plage de cette image (D)"
 }

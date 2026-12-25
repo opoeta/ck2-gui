@@ -1125,7 +1125,6 @@
  "Key, guide and roto effects inside the program. The key is made once and kept, so playback stays light.": "Keying-, Hinweis- und Roto-Effekte direkt im Programm. Das Keying wird einmal berechnet und gespeichert, die Wiedergabe bleibt dadurch flüssig.",
  "It comes inside this app. Install puts it into the program and connects it to your engine.": "Er ist in dieser App enthalten. Installieren fügt ihn in das Programm ein und verbindet ihn mit Ihrer Engine.",
  "An earlier key of this clip came out empty, so it isn't shown. Key the clip again.": "Ein früheres Keying dieses Clips war leer und wird deshalb nicht angezeigt. Keyen Sie den Clip erneut.",
- "Only these frames of this clip are keyed. I and O set the ends.": "Nur diese Frames dieses Clips werden gekeyt. I und O setzen Anfang und Ende.",
  "Make the hint from the screen's colour": "Hinweis aus der Hintergrundfarbe erstellen",
  "No AI, in seconds. For a green or blue screen all around the subject; with other things in the picture use the Mask screen.": "Ohne KI, in Sekunden. Für einen Green- oder Bluescreen rund um das Motiv; ist noch anderes im Bild, nehmen Sie die Seite „Maske“.",
  "Making the hint…": "Hinweis wird erstellt…",
@@ -1140,5 +1139,14 @@
  "Click on the green or blue screen in the viewer.": "Klicken Sie im Viewer auf den grünen oder blauen Hintergrund.",
  "White stays, black goes. Click again to take another point.": "Weiß bleibt, Schwarz verschwindet. Klicken Sie erneut, um einen anderen Punkt zu nehmen.",
  "Make the hint": "Hinweis erstellen",
- "That point isn't green or blue enough. Click on the screen behind the subject.": "Dieser Punkt ist nicht grün oder blau genug. Klicken Sie auf den Hintergrund hinter dem Motiv."
+ "That point isn't green or blue enough. Click on the screen behind the subject.": "Dieser Punkt ist nicht grün oder blau genug. Klicken Sie auf den Hintergrund hinter dem Motiv.",
+ "Ranges": "Bereiche",
+ "Only the frames of the ranges are keyed. I starts one at the frame on screen, O ends it, D removes it. There can be several.": "Nur die Frames der Bereiche werden gekeyt. I beginnt einen beim angezeigten Frame, O beendet ihn, D entfernt ihn. Es können mehrere sein.",
+ "Finished in {time}": "Fertig in {time}",
+ "Range {i} of {n}. The frames between the ranges come out empty.": "Bereich {i} von {n}. Die Frames zwischen den Bereichen bleiben leer.",
+ "{n} ranges": "{n} Bereiche",
+ "about {left} left": "noch etwa {left}",
+ "A range to key starts at this frame (I)": "Ein Bereich zum Keyen beginnt bei diesem Frame (I)",
+ "The range ends at this frame (O)": "Der Bereich endet bei diesem Frame (O)",
+ "Remove the range on this frame (D)": "Bereich an diesem Frame entfernen (D)"
 }
