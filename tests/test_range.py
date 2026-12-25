@@ -48,6 +48,33 @@ def test_first():
     raise AssertionError("no such frame")
 
 
+def test_progress():
+    """With little GPU memory the frames are written after all windows, and the bar goes on through them."""
+    p = jobs.Progress()
+    assert p.feed("Hann stage1: chunk=24, stride=12") is None
+    assert p.feed("window 1/1 [0:9]") == (0, 0) and p.feed("window 3/4 [0:9]") == (2, 4)
+    assert p.feed("[ck2] frame 40") is None  # written along with the windows
+    p.feed("    frozen VFM prepass: T=855, grid=120x72, chunk=1")
+    seen = [p.feed(x) for x in ("window 1/71 [0:24]", "window 71/71 [831:855]", "[ck2] frame 4", "[ck2] frame 855")]
+    assert seen == [(12, 1710), (855, 1710), (859, 1710), (1710, 1710)], seen
+
+    class Writer:
+        def write_many(self, frames):
+            pass
+    said, print_ = [], print
+    import builtins
+    import time
+    clock, time.monotonic = time.monotonic, iter(range(0, 99, 3)).__next__
+    builtins.print = lambda *a, **k: said.append(a[0])
+    try:
+        empty_hints.patch_writers(types.SimpleNamespace(ThreadedVideoWriter=Writer))
+        w = Writer()
+        w.write_many([0] * 4), w.write_many([0] * 3)
+    finally:
+        builtins.print, time.monotonic = print_, clock
+    assert said == ["[ck2] frame 4", "[ck2] frame 7"], said
+
+
 def test_kept(td):
     """One model for all tests; another environment, or an error, starts another process."""
     eng = td / "engine"
@@ -93,5 +120,6 @@ def test_kept(td):
 app = QCoreApplication([])
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
     test_first()
+    test_progress()
     test_kept(Path(td).resolve())
 print("ok")

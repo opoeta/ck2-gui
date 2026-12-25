@@ -431,6 +431,32 @@ if os.name == "nt":
 """
 
 WINDOW_RE = re.compile(r"window (\d+)/(\d+)")  # the engine's progress lines
+FRAME_RE = re.compile(r"\[ck2\] frame (\d+)")  # empty_hints.py's
+TWO_RE = re.compile(r"frozen VFM prepass: T=(\d+)")  # only with little GPU memory: all windows, then all frames
+
+
+class Progress:
+    """How far the engine is, from what it prints."""
+
+    def __init__(self):
+        self.frames = 0  # of the clip, when they are written after all windows
+        self.keyed = False  # the last window is done
+
+    def feed(self, line: str) -> tuple[int, int] | None:
+        """(done, total), or None when the line says nothing about it. total 0: can't be known."""
+        if m := TWO_RE.search(line):
+            self.frames, self.keyed = int(m[1]), False
+        elif m := WINDOW_RE.search(line):
+            i, n = int(m[1]), int(m[2])
+            self.keyed = i == n
+            if self.frames:  # the two halves take about as long
+                return self.frames * i // n, 2 * self.frames
+            return (i - 1, n) if n > 1 else (0, 0)
+        elif self.frames and self.keyed and (m := FRAME_RE.search(line)):
+            return self.frames + min(self.frames, int(m[1])), 2 * self.frames
+        return None
+
+
 CHUNK_RE = re.compile(r"(?:hann_|stage1: )chunk=(\d+)")
 OOM_WORDS = ("out of memory", "outofmemoryerror", "insufficient memory")
 CHUNKS = [80, 48, 24, 8, 1]

@@ -58,6 +58,30 @@ if os.environ.get("CK2_EMPTY_HINTS") == "1":
     sys.meta_path.insert(0, PatchFinder("corridorkey.stage1", patch_hints))
 
 
+# ---------------------------------------------------------------- CorridorKey: say how many frames are written
+# With little GPU memory the engine keys every window first and writes the frames after that: minutes without a word.
+
+def patch_writers(module):
+    import time
+    said = [time.monotonic()]
+
+    def counting(write_many):
+        def with_count(self, frames):
+            write_many(self, frames)
+            self.ck2_count = getattr(self, "ck2_count", 0) + len(frames)
+            if time.monotonic() - said[0] > 2:
+                said[0] = time.monotonic()
+                print("[ck2] frame %d" % self.ck2_count, flush=True)
+        return with_count
+    for name in ("ThreadedVideoWriter", "ExrSequenceWriter"):
+        writer = getattr(module, name, None)
+        if hasattr(writer, "write_many"):
+            writer.write_many = counting(writer.write_many)
+
+
+sys.meta_path.insert(0, PatchFinder("corridorkey.video_io", patch_writers))
+
+
 # ---------------------------------------------------------------- CorridorKey: from any frame of the clip
 # The engine takes a number of frames, but only from the clip's start or middle. A hint video is as long as the clip.
 

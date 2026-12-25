@@ -233,7 +233,7 @@ def key(a, run):
     if a.window or a.low_vram:
         rs.auto_memory, rs.hann_chunk = False, a.window or rs.hann_chunk
         rs.hann_stride = max(1, rs.hann_chunk // 2)
-    state = {}
+    state, progress = {}, jobs.Progress()
 
     def line(t):
         m = jobs.CHUNK_RE.search(t)
@@ -241,10 +241,8 @@ def key(a, run):
             state["chunk"] = int(m[1])
         if any(w in t.lower() for w in jobs.OOM_WORDS):
             state["full"] = True
-        m = jobs.WINDOW_RE.search(t)
-        if m:
-            i, n = int(m[1]), int(m[2])  # window i begins now; a single one says nothing about how far it is
-            say("progress", done=i - 1 if n > 1 else 0, total=n if n > 1 else 0)
+        if at := progress.feed(t):
+            say("progress", done=at[0], total=at[1])
             return True
     while True:
         state.pop("full", None)

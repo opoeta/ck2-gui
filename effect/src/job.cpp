@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -136,32 +137,58 @@ def patch_stage1(module):
     module.Stage1.forward = with_hints
 
 
-class Stage1Finder:
-    '''Patches corridorkey.stage1 when the engine imports it.'''
+def patch_hints(module):
+    try:
+        patch_stage1(module)
+    except AttributeError as e:  # another version of the engine
+        print("[ck2] empty hints stay as they are: %s" % e, flush=True)
 
-    @classmethod
-    def find_spec(cls, name, path=None, target=None):
-        if name != "corridorkey.stage1":
+
+# With little GPU memory the engine keys every window first and writes the frames after that: minutes without a word.
+def patch_writers(module):
+    import time
+    said = [time.monotonic()]
+
+    def counting(write_many):
+        def with_count(self, frames):
+            write_many(self, frames)
+            self.ck2_count = getattr(self, "ck2_count", 0) + len(frames)
+            if time.monotonic() - said[0] > 2:
+                said[0] = time.monotonic()
+                print("[ck2] frame %d" % self.ck2_count, flush=True)
+        return with_count
+    for name in ("ThreadedVideoWriter", "ExrSequenceWriter"):
+        writer = getattr(module, name, None)
+        if hasattr(writer, "write_many"):
+            writer.write_many = counting(writer.write_many)
+
+
+class PatchFinder:
+    '''Patches one of the engine's modules when the engine imports it.'''
+
+    def __init__(self, name, patch):
+        self.name, self.patch = name, patch
+
+    def find_spec(self, name, path=None, target=None):
+        if name != self.name:
             return None
         import importlib.util
-        sys.meta_path.remove(cls)
+        sys.meta_path.remove(self)
         spec = importlib.util.find_spec(name)
         run = spec.loader.exec_module
 
         def exec_module(module):
             run(module)
-            try:
-                patch_stage1(module)
-            except AttributeError as e:  # another version of the engine
-                print("[ck2] empty hints stay as they are: %s" % e, flush=True)
+            self.patch(module)
         spec.loader.exec_module = exec_module
         return spec
 
 
 if os.environ.get("CK2_EMPTY_HINTS") == "1":
-    sys.meta_path.insert(0, Stage1Finder)
+    sys.meta_path.insert(0, PatchFinder("corridorkey.stage1", patch_hints))
+sys.meta_path.insert(0, PatchFinder("corridorkey.video_io", patch_writers))
 """
-no_shared = os.environ.get("CK2_NO_SHARED_VRAM") == "1"
+)PY" R"PY(no_shared = os.environ.get("CK2_NO_SHARED_VRAM") == "1"
 env = dict(os.environ)
 if "--hint_video" not in sys.argv:  # a black frame of the user's hint video means "nobody here"
     env["CK2_EMPTY_HINTS"] = "1"
@@ -922,17 +949,27 @@ JobStatus jobStatus(const std::string& c, const std::string& id, bool fresh) {
         st.state = JobState::Keying;
         st.waiting = fileExists(joinPath(dir, "waiting"));
         st.cancelling = fileExists(joinPath(dir, "cancel"));
-        std::string t = tailOf(st.logPath);
+        std::string t = tailOf(st.logPath, 65536);  // from the first window on, also in a long clip
         size_t mark = t.rfind("[plugin]");  // only this run's progress (a re-track appends)
         if (mark != std::string::npos) t = t.substr(mark);
         static const std::regex re("window (\\d+)/(\\d+)");
         double p = 0.0;
+        // Little GPU memory: all windows first, then all frames. The two halves take about as long.
+        const std::string two = "frozen VFM prepass: T=", wrote = "[ck2] frame ";
+        const size_t at = t.rfind(two), w = t.rfind(wrote);
+        const double frames = at == std::string::npos ? 0 : std::atof(t.c_str() + at + two.size());
+        bool keyed = false;
         st.busy = !st.waiting && !st.cancelling;
         st.elapsed = std::max(0, (int)fileAgeSeconds(joinPath(dir, "launched"))) / 5 * 5;
         for (std::sregex_iterator it(t.begin(), t.end(), re), end; it != end; ++it) {
             double i = std::stod((*it)[1]), n = std::max(1.0, std::stod((*it)[2]));
+            keyed = i == n;
             if (n < 2) continue;
-            p = (i - 0.5) / n;
+            p = frames > 0 ? i / n / 2 : (i - 0.5) / n;
+            st.busy = false;
+        }
+        if (frames > 0 && keyed && w != std::string::npos) {
+            p = 0.5 + 0.5 * std::atof(t.c_str() + w + wrote.size()) / frames;
             st.busy = false;
         }
         st.progress = std::clamp(p, 0.0, 0.99);

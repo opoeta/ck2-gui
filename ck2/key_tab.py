@@ -280,6 +280,7 @@ class KeyTab(QWidget):
         self._retried: set[int] = set()
         self._oom = False
         self._used_chunk: int | None = None
+        self._engine_at = jobs.Progress()
         self._stop_all = False
         self._linebuf = ""
         self._done_count = 0
@@ -2509,7 +2510,7 @@ class KeyTab(QWidget):
         j.status, j.made, j.empty = "running", None, False  # what is there is written over now
         self._paint_item(self.jobs.index(j))
         s, self._retry = (self._retry or self._cur_settings), None
-        self._oom, self._used_chunk = False, None
+        self._oom, self._used_chunk, self._engine_at = False, None, jobs.Progress()
         self._clock_part()
         if not j.input.exists():
             self.log.line("[error] " + tr("This file could not be read: {path}. Check that it still exists.", path=j.input))
@@ -2586,17 +2587,19 @@ class KeyTab(QWidget):
             self._used_chunk = int(m.group(1))
         if any(w in line.lower() for w in jobs.OOM_WORDS):
             self._oom = True
-        m = WINDOW_RE.search(line)
+        at, m = self._engine_at.feed(line), WINDOW_RE.search(line)
+        if at:
+            self.progress.setRange(0, at[1])
+            self.progress.setValue(at[0])
+            if self._engine_at.frames and self._engine_at.keyed:  # little GPU memory: the frames come after the windows
+                n = self._engine_at.frames
+                self.progress.setFormat(tr("Keying {i}/{n} (%p%)", i=max(0, at[0] - n), n=n))
+                self.status.setText(self._phase + " · " + tr("stage 2: rendering frames…"))
+                return
         if m:
             i, n = int(m.group(1)), int(m.group(2))
-            self.progress.setRange(0, n if n > 1 else 0)  # window i begins now; a single one can't say how far it is
-            self.progress.setValue(i - 1)
             self.progress.setFormat(tr("Temporal window {i}/{n} (%p%)", i=i, n=n))
-            if i == n and self._cur_settings and self._cur_settings.low_vram:
-                self.progress.setRange(0, 0)
-                self.status.setText(self._phase + " · " + tr("stage 2: rendering frames…"))
-            else:
-                self.status.setText(self._phase + " · " + tr("keying"))
+            self.status.setText(self._phase + " · " + tr("keying"))
             return
         for needle, label in PHASES:
             if needle in line:
