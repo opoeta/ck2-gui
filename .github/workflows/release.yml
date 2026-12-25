@@ -70,8 +70,8 @@ jobs:
           bash packaging/build_mac.sh
           test -f "$HOME/.nuke/CorridorKey/ck2_nuke.py"
           test -f "$HOME/Library/Preferences/Autodesk/flame/python/ck2_flame.py"
-          test -f "$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/CorridorKey.py"
-          test -f "$HOME/Library/Preferences/Adobe/After Effects/26.0/Scripts/ScriptUI Panels/CorridorKey.jsx"
+          test -f "$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Edit/CorridorKey App.py"
+          test -f "$HOME/Library/Preferences/Adobe/After Effects/26.0/Scripts/ScriptUI Panels/CorridorKey App.jsx"
           test -f "$HOME/.ck2-gui/premiere/CorridorKey.ccx"
           grep -q "/Applications/CorridorKey 2.0.app" "$HOME/.ck2-gui/cli.json"
           codesign --verify --deep "/Applications/CorridorKey 2.0.app"
