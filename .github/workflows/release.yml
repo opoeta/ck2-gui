@@ -46,7 +46,7 @@ jobs:
 
       - name: Linux libraries for Qt
         if: matrix.name == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libfuse2
+        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libfuse2
 
       - name: Icons
         if: matrix.name != 'macos'
