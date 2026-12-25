@@ -137,6 +137,7 @@ class Job:
     made: list[str] | None = None  # the recipe() its outputs were made with
     refine: dict = field(default_factory=dict)  # fine adjust: only what differs from refine.DEFAULT
     marks: list[int] | None = None  # the three frames of the test; None = the default ones
+    span: list[int] | None = None  # [first, last] frame to key, from 0; None = the whole clip
     name: str = ""             # set once: a file that goes away later doesn't change it
     twin: int = 0              # n: another clip in the queue has its name and folder, so this one gets out_<name>_n
     replaces: Job | None = field(default=None, repr=False, compare=False)  # another part of the RAW, still in the queue
@@ -315,8 +316,7 @@ class RunSettings:
     hann_stride: int = 24
     low_vram: bool = False
     shared_vram: bool = True         # may spill into shared GPU memory (system RAM)
-    num_frames: int = -1             # -1 = whole clip
-    start_mode: str = "begin"
+    num_frames: int = -1             # -1 = whole clip; a clip's own range (Job.span) goes first
     out_parent: Path | None = None   # None = next to each clip
     # MLX (Mac) only
     precision: str = "fp32"
@@ -350,17 +350,19 @@ TURN_HOOK = """\
 # The system drops the lock when the process ends, however it ends. The same file as in the OpenFX plugin's runner.
 import os
 import sys
-if any(a.endswith(("infer.py", "apple_gpu.py")) for a in getattr(sys, "orig_argv", ())):
+
+
+def wait_turn():
+    \"\"\"The open lock file (closing it gives the turn back), or None where there is no place for it.\"\"\"
     import errno
     import time
-    turn = None
     try:
         os.makedirs(os.path.expanduser("~/.ck2-gui"), exist_ok=True)
         turn = open(os.path.expanduser("~/.ck2-gui/engine.lock"), "a+b", buffering=0)
     except OSError:
-        pass  # no place for it: go on without waiting
+        return None  # go on without waiting
     told = False
-    while turn:
+    while True:
         try:
             if os.name == "nt":
                 import msvcrt
@@ -369,14 +371,18 @@ if any(a.endswith(("infer.py", "apple_gpu.py")) for a in getattr(sys, "orig_argv
             else:
                 import fcntl
                 fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
+            return turn
         except OSError as e:
             if e.errno not in (errno.EACCES, errno.EAGAIN):
-                break  # a disk that can't lock
+                return turn  # a disk that can't lock
             if not told:
                 print("[ck2] waiting for another key to finish", flush=True)
             told = True
             time.sleep(1)
+
+
+if any(a.endswith(("infer.py", "apple_gpu.py")) for a in getattr(sys, "orig_argv", ())):
+    turn = wait_turn()
 
 """
 
@@ -498,16 +504,31 @@ def build_args(job: Job, s: RunSettings, engine: Path) -> list[str]:
             a.append("--low_vram")
     a += ["--temp_dir", str(s.temp_dir)]
 
-    if s.num_frames and s.num_frames > 0:
-        a += ["--num_frames", str(s.num_frames), "--start_mode", s.start_mode]
+    count = to_key(job, s)[1]
+    if count > 0:
+        a += ["--num_frames", str(count), "--start_mode", "begin"]  # where it begins: CK2_FIRST_FRAME
     return a
+
+
+def to_key(job: Job, s: RunSettings) -> tuple[int, int]:
+    """(first frame, how many) to key; -1: up to the end."""
+    return (job.span[0], job.span[1] - job.span[0] + 1) if job.span else (0, s.num_frames if s.num_frames > 0 else -1)
+
+
+def keyed(job: Job, s: RunSettings) -> tuple[int, int]:
+    """The same of the files that are there: the range may have changed since."""
+    if not job.made:
+        return to_key(job, s)
+    first = next((int(x[6:]) for x in job.made if x.startswith("first=")), 0)
+    return first, int(job.made[job.made.index("--num_frames") + 1]) if "--num_frames" in job.made else -1
 
 
 def recipe(job: Job, s: RunSettings) -> list[str]:
     """What the clip's outputs depend on. A clip keyed with another recipe is out of date."""
     from .plat import BACKEND
     same = replace(s, temp_dir=Path(), low_vram=False)  # these change how it runs, not the picture
-    return [*build_args(replace(job, out_dir=Path()), same, Path()),
+    first = to_key(job, s)[0]
+    return [*build_args(replace(job, out_dir=Path()), same, Path()), *([f"first={first}"] if first else []),
             *([s.screen, str(s.mlx_window), str(s.mlx_fit), s.precision] if BACKEND == "mlx" else [])]
 
 
@@ -522,6 +543,8 @@ def key_cmd(job: Job, s: RunSettings, engine: Path) -> tuple[list[str], dict[str
     env.update(engine_hook(s.shared_vram or WRAPPED, s.temp_dir / "ck2_vram_hook"))
     if job.hint_mode != "video":  # a black frame of the user's hint video means "nobody here"
         env["CK2_EMPTY_HINTS"] = "1"
+    if first := to_key(job, s)[0]:
+        env["CK2_FIRST_FRAME"] = str(first)
     return [str(venv_python(engine)), *args], env
 
 
@@ -651,8 +674,7 @@ def drop_parts(job: Job, s: RunSettings, keys):
 
 def refine_source(job: Job, s: RunSettings) -> dict:
     """The clip itself for refine.py ("restore source color"), and which part of it was keyed."""
-    return {"path": str(job.input), "linear": job.kind == "frames" and s.frame_linear, "count": s.num_frames,
-            "mode": s.start_mode if job.kind == "video" else "begin"}
+    return {"path": str(job.input), "linear": job.kind == "frames" and s.frame_linear, "first": keyed(job, s)[0]}
 
 
 def refine_cmd(job: Job, s: RunSettings, engine: Path, keys) -> list[str]:
@@ -833,12 +855,14 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
                                  ratio=f"{info.width / info.height:.2f}"))
     tw, th = target
     scale = (tw, th) != (info.width, info.height)
-    frames = min(info.frames, s.num_frames) if s.num_frames > 0 else info.frames
-    trim = s.num_frames > 0 and s.num_frames < info.frames
+    first, count = to_key(job, s)
+    frames = min(info.frames - first, count) if count > 0 else info.frames
+    trim = frames < info.frames
     plan = MlxPlan(True, size=(tw, th), profile=(pad128(th), pad128(tw)), frames=frames)
     plan.prep_dir = prep_root / f"prep-{job.name}-{os.getpid()}"
     vf = ["-vf", f"scale={tw}:{th}:flags=lanczos"] if scale else []
-    limit = ["-frames:v", str(s.num_frames)] if trim else []
+    cut = [f"trim=start_frame={first}", "setpts=PTS-STARTPTS"] if first else []
+    limit = ["-frames:v", str(frames)] if trim else []
     fps = info.fps or s.frame_fps
     to_video = s.output_format != "png"  # MLX writes 24 fps for frame folders
     if scale:
@@ -853,7 +877,8 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
             needs = True  # keep hint and input the same kind/length
         if not needs:
             return src
-        curve = ["-vf", ",".join([LINEAR_TO_SRGB, *vf[1:]])] if exr and s.frame_linear else vf
+        chain = [*cut, *([LINEAR_TO_SRGB] if exr and s.frame_linear else []), *vf[1:]]
+        curve = ["-vf", ",".join(chain)] if chain else []
         base = ["ffmpeg", "-v", "error", "-stats", "-y"]
         if si.is_dir:
             inp = ["-framerate", f"{fps:g}", *_glob_input(src, si.ext)]
@@ -895,9 +920,9 @@ def mlx_plan(job: Job, s: RunSettings, prep_root: Path) -> MlxPlan:
             return MlxPlan(False, tr("The hint and the clip must have the same size. Hint: {hw}×{hh}. "
                                      "Clip: {w}×{h}.", hw=hi.width, hh=hi.height, w=info.width,
                                      h=info.height))
-        if hi.frames < frames:
+        if hi.frames < first + frames:
             return MlxPlan(False, tr("The hint and the clip must have the same number of frames. "
-                                     "Hint: {hint}. Clip: {clip}.", hint=hi.frames, clip=frames))
+                                     "Hint: {hint}. Clip: {clip}.", hint=hi.frames, clip=first + frames))
         if hi.frames > frames and not trim:
             limit = ["-frames:v", str(frames)]
             trim = True

@@ -192,6 +192,8 @@ class MainWindow(QMainWindow):
         self.key.others_working = self._busy_sam
         self.setup.can_restart = lambda: not (self.key.working or self.setup.busy or self._busy_sam())
         self.setup.hosted = bool(host)
+        self.train.run_started.connect(self.key.kept.close)
+        self.setup.runner.busy_changed.connect(lambda on: on and self.key.kept.close())  # it may replace the engine
         self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
         self.mask.applied.connect(self.key.job_updated)
         self.setup.roto_models_changed.connect(self.mask.refresh_clips)

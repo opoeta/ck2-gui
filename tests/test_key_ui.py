@@ -201,7 +201,7 @@ def test_frame(td, K, s):
     assert str(td) in str(real) and not real.exists()
     ran = []
     k._can_run = lambda: True
-    k.test_runner.run = ran.append
+    k.test_runner.run = k.kept.run = ran.append  # the frame, then the open engine
     key_cmd, jobs.key_cmd = jobs.key_cmd, lambda tj, ts, eng: (["engine", str(tj.input), str(tj.out_dir)], {})
     try:
         k.preview.count, k.preview.frame = 3, 1
@@ -233,6 +233,82 @@ def test_frame(td, K, s):
         jobs.key_cmd = key_cmd
         k.shutdown()
     assert not k._test_dir.exists()
+
+
+def test_span(td, K, s):
+    """I and O: the clip's own range, what the engine is told, and where its files begin in the viewer."""
+    s.set("key/queue", "[]")
+    k = K.KeyTab(s)
+    k.add_paths([frames(td / "ranged", 10)])
+    j = k.jobs[0]
+    k.preview.count, rs = 10, k.run_settings()
+    whole = jobs.recipe(j, rs)
+    k.preview.frame = 3
+    k._span_end(False)
+    k.preview.frame = 6
+    k._span_end(True)
+    assert j.span == [3, 6] and k.span.value() == (3, 6) and k.preview.span == (3, 6) and k.whole.isEnabled()
+    assert "4–7" in k.clip_meta(j, 10) and k._marks(j) == [3, 4, 6]
+    argv, env = jobs.key_cmd(j, rs, td)
+    assert argv[argv.index("--num_frames") + 1] == "4" and env["CK2_FIRST_FRAME"] == "3"
+    k._save_queue()
+    assert json.loads(s.get("key/queue_span")) == {str(j.input): [3, 6]}
+    j.status, j.made = "done", jobs.recipe(j, rs)
+    out = jobs.job_out_dir(j, rs)
+    out.mkdir(parents=True)
+    for x in ("alpha", "fg"):
+        (out / f"{j.name}_{x}.mp4").write_bytes(b"engine")
+    k._disks.clear()
+    k._update_preview(j)
+    pane = k.preview
+    assert [(x.kind, x.first) for x in pane.sources()] == [("input", 0), ("alpha", 3), ("fg", 3), ("cutout", 3), ("alpha", 3)]
+    assert not k._outdated(j) and k.clip_state(j)[0] == "ok"
+    pane.count, pane.frame = 10, 5
+    pane.resize(1300, 700)
+    pane._fit_bar()
+    # a button shows the adjusted picture where there is one, and frame 5 of the clip is frame 2 of the file
+    assert pane.show_kind("alpha") and pane.current().fine and pane._slots()[1][1] == 2
+    assert pane.show_kind("fg") and pane.views.current() == "fg" and pane.combo.isHidden() and not pane.show_kind("hint")
+    pane.resize(480, 700)  # too narrow for the names: the list
+    pane._fit_bar()
+    assert pane.views.isHidden() and not pane.combo.isHidden() and pane.combo.currentText().endswith("Foreground")
+    k._set_span(0, 9)
+    assert j.span is None and jobs.recipe(j, rs) == whole and k._outdated(j)
+    assert jobs.keyed(j, rs) == (3, 4)  # the files are still of the range
+    k.preview.frame = 8
+    k._span_end(False)
+    k.preview.frame = 2
+    k._span_end(True)
+    assert j.span == [2, 2]  # the other end goes along
+    k.shutdown()
+
+
+def test_screen(td, K, s):
+    """The hint from the screen's colour: only a green or blue point counts, and the clip gets the file."""
+    s.set("key/queue", "[]")
+    k = K.KeyTab(s)
+    k.add_paths([frames(td / "greenish", 3)])
+    j, asked, ran = k.jobs[0], [], []
+    k._can_run, k.refiner.ask, k.hinter.run = lambda: True, lambda *a: asked.append(a[2]), ran.append
+    k.preview.count = 3
+    k._screen_open()
+    p = k.screen_panel
+    assert k.preview.picking and not p.isHidden() and not p.make.isEnabled()
+    k.preview.color_picked.emit([.5, .5, .5])
+    assert p.color is None and not p.make.isEnabled()
+    k.preview.color_picked.emit([.1, .7, .1])
+    assert p.make.isEnabled() and k.preview.current().kind == "hint" and k.preview.mode == "side"
+    assert asked[-1]["view"] == "screen" and asked[-1]["color"] == [.1, .7, .1] and asked[-1]["strength"] == 1.3
+    p.strength.setValue(200)
+    assert asked[-1]["strength"] == 2 and len([x for x in k.preview.sources() if x.kind == "hint"]) == 1
+    p.make.click()
+    job = json.loads(Path(ran[0][0].argv[-1]).read_text(encoding="utf-8"))
+    assert job["path"] == str(j.input) and job["strength"] == 2
+    Path(job["out"]).touch()
+    k._hint_made(True)
+    assert (j.hint_mode, str(j.hint_path)) == ("video", job["out"]) and p.isHidden() and not k.preview.picking
+    assert k.preview.current().kind == "hint" and not k.preview.current().fine
+    k.shutdown()
 
 
 def test_host(td, K, s):
@@ -728,7 +804,7 @@ def test_three(td, K, s):
     k.add_paths([clip])
     j, ran = k.jobs[-1], []
     k._can_run = lambda: True
-    k.test_runner.run = ran.append
+    k.test_runner.run = k.kept.run = ran.append
     k.refiner.ask = lambda *x: None
     k.preview.count, k.preview.frame = 21, 0
     assert k._marks(j) == [2, 10, 18]
@@ -1212,6 +1288,8 @@ with tempfile.TemporaryDirectory() as td:
     test_wheel()
     test_wrap()
     test_frame(td, K, s)
+    test_span(td, K, s)
+    test_screen(td, K, s)
     test_host(td, K, s)
     test_outdated(td, K, s)
     test_folders(td, K, s)

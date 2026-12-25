@@ -46,12 +46,12 @@
 
 <h2 id="recortar">Recortar</h2>
 <ol><li><b>Adicione os clipes.</b> Vídeos (mp4, mov, mkv), RAW de câmera (R3D, BRAW), sequências EXR, PNG ou JPG, ou uma pasta com vários.</li>
-<li>Se quiser, teste antes: <b>Testar este quadro</b> (<kbd>T</kbd>) recorta só o quadro da tela e não altera as saídas.</li>
+<li>Se quiser, teste antes: <b>Testar este quadro</b> (<kbd>T</kbd>) recorta só o quadro da tela e não altera as saídas. O primeiro teste carrega o motor; os seguintes levam poucos segundos. O motor se fecha sozinho depois de 5 minutos parado.</li>
 <li>Escolha o <b>Formato</b>:
 <ul><li><b>Vídeo MP4 (leve, 8 bits)</b>: para conferir e para trabalhos comuns. O recorte com transparência sai em ProRes 4444 (.mov).</li>
 <li><b>Sequência EXR (qualidade máxima)</b>: para composição em Nuke, Fusion ou After. Ocupa muito mais disco.</li></ul></li>
 <li>Clique em <b>Recortar todos os clipes</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> para.</li></ol>
-<p><b>Trecho</b>: desligue <b>Clipe inteiro</b> para recortar só parte. O clipe aparece como <b>Recortado em parte</b>; é um aviso, não um erro.</p>
+<p><b>Trecho</b>: para recortar só parte, pare no primeiro quadro e tecle <kbd>I</kbd>; pare no último e tecle <kbd>O</kbd>. Os colchetes verdes na linha do tempo mostram o que será recortado. Cada clipe tem o seu trecho; <b>Clipe inteiro</b> volta ao normal. Os arquivos começam no primeiro quadro do trecho.</p>
 <p><b>RAW de câmera</b>: o app pergunta o trecho, o tamanho e a cor antes de converter. Alguns formatos usam o DaVinci Resolve Studio, que precisa estar aberto.</p>
 
 <h2 id="arquivos">Os arquivos que saem</h2>
@@ -71,7 +71,7 @@
 <h2 id="conferir">Conferir</h2>
 <figure><img src="img/pt_BR/cortina.webp" width="1280" height="760" alt="Modo cortina: original à esquerda e recorte à direita"><figcaption>Cortina: arraste a linha para comparar.</figcaption></figure>
 <ul><li><b>Único</b>, <b>Cortina</b> e <b>Lado a lado</b>: teclas <kbd>1</kbd>, <kbd>2</kbd> e <kbd>3</kbd>.</li>
-<li>O primeiro menu escolhe a imagem: entrada, recorte, alfa. O segundo troca o fundo: xadrez, preto, branco, uma cor ou uma imagem sua. Confira sobre um fundo parecido com o final.</li>
+<li>Os botões <b>Original</b>, <b>Guia</b>, <b>Alfa</b>, <b>Primeiro plano</b> e <b>Recorte</b> escolhem a imagem (numa janela estreita, uma lista). <b>Fundo</b> troca o que aparece atrás: xadrez, preto, branco, uma cor ou uma imagem sua. Confira sobre um fundo parecido com o final.</li>
 <li>A roda do mouse aproxima; <kbd>F</kbd> encaixa.</li>
 <li><b>Quadros para conferir</b> (em Ajuste fino) marca os quadros que destoam dos vizinhos. É uma sugestão: não acha defeitos que duram três quadros ou mais. <kbd>N</kbd> vai ao próximo, <kbd>X</kbd> marca como visto.</li></ul>
 
@@ -83,13 +83,14 @@
 <tr><td>Faltou um pedaço da pessoa</td><td>Marque-a na tela Máscara e use a <b>Guia para o Recortar</b>.</td></tr>
 <tr><td>Contorno verde</td><td><b>Ajuste fino</b>: aumente <b>Despill</b>; depois <b>Contrair / expandir</b> um pouco para menos.</td></tr>
 <tr><td>Borda tremendo</td><td><b>Ajuste fino</b>: <b>Suavização temporal</b>. Em Memória da GPU, uma janela temporal maior também ajuda.</td></tr>
-<tr><td><b>Recortado em parte</b></td><td>Só um trecho foi feito. Em <b>Trecho</b>, ligue <b>Clipe inteiro</b> e recorte de novo.</td></tr>
+<tr><td><b>Recortado em parte</b></td><td>Saíram menos quadros do que o clipe tem. Recorte de novo.</td></tr>
 <tr><td><b>Ajustes mudaram</b></td><td>Você mudou algo depois do recorte. Clique no botão azul para refazer.</td></tr>
 <tr><td><b>Falhou</b> por falta de memória</td><td>Feche outros programas que usam a placa. Depois, em <b>Memória da GPU</b>, use o modo Manual com menos quadros ou o modo de pouca memória.</td></tr></table></div>
 
 <h2 id="guia">Guia</h2>
 <p>A guia é uma imagem em preto e branco que diz ao app o que manter: branco fica, preto some. <b>Quase sempre você não precisa dela.</b> Use quando o recorte sair vazio ou pegar a coisa errada.</p>
-<ul><li>O jeito fácil: <b>Criar ou refazer a guia na tela Máscara</b>.</li>
+<ul><li>Só há fundo verde ou azul em volta da pessoa? <b>Criar a guia pela cor do fundo</b>: clique no fundo, ajuste <b>Força</b> até só o assunto ficar branco e clique em <b>Criar a guia</b>. Não usa IA. O que não é da cor do fundo, como piso, tripé ou parede, também fica branco: nesse caso use a tela Máscara.</li>
+<li>Para os outros casos: <b>Criar ou refazer a guia na tela Máscara</b>.</li>
 <li>Já tem uma feita em outro programa? Escolha o arquivo em <b>Guia (opcional)</b>. Um vídeo <code>clipe_AlphaHint.mp4</code> ao lado do clipe é achado sozinho.</li>
 <li><b>Seguir a guia</b>: 0,95 para uma guia limpa, 0,75 para uma aproximada, 0,5 para uma solta.</li>
 <li><b>Continuar do quadro anterior</b>: deixa o resultado mais estável. Desligue se um erro se arrastar pelos quadros.</li></ul>
@@ -174,7 +175,7 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 <tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>Em Recortar: próximo quadro para conferir · visto · comparar com os vizinhos</td></tr>
 <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Desfaz · refaz (no Ajuste fino)</td></tr>
 <tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Máscara e Remover: ponto, caixa, laço</td></tr>
-<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remover: pincel, borracha · começo e fim do trecho</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remover: pincel, borracha · Recortar e Remover: começo e fim do trecho</td></tr>
 <tr><td><kbd>Ctrl+L</kbd></td><td>Abre o registro</td></tr></table></div>
 
 <h2 id="qual">Plugins: efeito ou app, qual usar</h2>

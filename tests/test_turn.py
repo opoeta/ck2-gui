@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ck2.jobs import TURN_HOOK  # noqa: E402
 
 with tempfile.TemporaryDirectory() as td:
-    Path(td, "infer.py").write_text(TURN_HOOK + "print('in', time.time() if turn else 0, flush=True)\ntime.sleep(float(sys.argv[1]))\n"
+    Path(td, "infer.py").write_text(TURN_HOOK + "import time\nprint('in', time.time() if turn else 0, flush=True)\ntime.sleep(float(sys.argv[1]))\n"
                                     "print('out', time.time(), flush=True)\n", encoding="utf-8")
     env = {**os.environ, "HOME": td, "USERPROFILE": td}
     run = lambda wait: subprocess.Popen([sys.executable, str(Path(td, "infer.py")), wait], stdout=subprocess.PIPE, text=True, env=env)

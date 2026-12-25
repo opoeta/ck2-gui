@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox,
     QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QMenu, QPushButton, QRadioButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QStyle,
+    QMenu, QPushButton, QRadioButton, QScrollArea, QSlider, QStackedWidget, QStyle,
     QStyledItemDelegate, QTabBar, QVBoxLayout, QWidget,
 )
 
-from . import jobs, raw, ui
+from . import jobs, raw, tools, ui
 from .check import SENSITIVITY, judge
 from .fine import FinePanel, Refiner, check_text, picture
 from .i18n import N_, tr
@@ -29,7 +29,9 @@ from .jobs import Job, RunSettings
 from .licenses import LicenseRow
 from .preview import Check, Info, Media, PreviewPane, Src, _frames, frame_args, is_still
 from .plat import BACKEND, WRAPPED, notify
-from .procs import Cmd, CommandRunner, LogView, ask
+from .procs import Cmd, CommandRunner, KeptEngine, LogView, ask
+from .remove_tab import Frames
+from .screen_panel import ScreenPanel
 from .raw_dialog import RawDialog, Reader as RawReader
 from .settings import AppSettings
 from .ui import C
@@ -241,6 +243,13 @@ class KeyTab(QWidget):
         self.test_runner = CommandRunner(self)  # "Test this frame"
         self.test_runner.output.connect(self._test_output)
         self.test_runner.finished.connect(self._test_step)
+        self.kept = KeptEngine(self)  # the engine for tests, open between them
+        self.kept.output.connect(self._test_output)
+        self.kept.finished.connect(self._test_step)
+        self.hinter = CommandRunner(self)  # the hint from the screen's colour
+        self.hinter.output.connect(self._hint_output)
+        self.hinter.finished.connect(self._hint_made)
+        self._hint_job: tuple[Job, Path] | None = None
         self._test: dict | None = None      # the test that is running
         self._test_job: Job | None = None   # whose result the viewer still offers
         self._test_srcs: list[Src] = []
@@ -432,6 +441,9 @@ class KeyTab(QWidget):
         self.preview.strip.marked.connect(self._mark)
         self.preview.refine = self._draw_fine
         self.preview.seen.connect(self._check_seen)
+        self.preview.span_end.connect(self._span_end)
+        self.preview.moved.connect(self._show_span)  # how long the clip is comes later than the clip
+        self.preview.color_picked.connect(lambda c: self.screen_panel.pick(c))
         QApplication.instance().focusChanged.connect(self._let_go)
         top.addWidget(self.preview, 1)
         self.log = LogView()
@@ -536,20 +548,16 @@ class KeyTab(QWidget):
             f.addRow(lab(tr("Screen:")), self.screen)
 
         g, f = section("range", tr("Range"), False)
-        self.whole = QCheckBox(tr("Whole clip"))
+        self.span = Frames(tr("Range"))
+        self.span.setToolTip(tr("Only these frames of this clip are keyed. I and O set the ends."))
+        self.span.asked.connect(self._span_end)
+        self.span.changed.connect(lambda: self._set_span(*self.span.value()))
+        f.addRow(self.span)
+        self.whole = QPushButton(tr("Whole clip"))
+        self.whole.clicked.connect(lambda: self._set_span(0, self.preview.count - 1))
         f.addRow(self.whole)
-        self.nframes = QSpinBox()
-        self.nframes.setRange(1, 1_000_000)
-        f.addRow(lab(tr("Frame count:")), self.nframes)
-        self.start_mode = ui.Combo()
-        self.start_mode.addItem(tr("From the start"), "begin")
-        self.start_mode.addItem(tr("Middle of the clip"), "middle")
-        self.start_mode.addItem(tr("Random segment"), "random_middle")
-        f.addRow(lab(tr("Segment:")), self.start_mode)
-        if MLX:
-            f.setRowVisible(self.start_mode, False)  # Mac: always from the start
-        self.whole.toggled.connect(lambda on: (self.nframes.setEnabled(not on),
-                                               self.start_mode.setEnabled(not on)))
+        g.setVisible(not self.host)  # a plugin says itself how much it wants
+        self._clip_widgets += [self.span, self.whole]
 
         g, f = section("hint", tr("Hint (optional)"), False)
         self.hint_mode = ui.Combo()
@@ -598,9 +606,24 @@ class KeyTab(QWidget):
         self.hint_link.setIcon(ui.icon("hint", C["acc"]))
         self.hint_link.clicked.connect(lambda: self._sel() and self.request_hint.emit(self._sel()))
         ui.Wrap(self.hint_link)
+        self.screen_btn = QPushButton(tr("Make the hint from the screen's colour"))
+        self.screen_btn.setObjectName("quiet")
+        self.screen_btn.setIcon(ui.icon("brush", C["acc"]))
+        self.screen_btn.setToolTip(tr("No AI, in seconds. For a green or blue screen all around the subject; with "
+                                      "other things in the picture use the Mask screen."))
+        self.screen_btn.clicked.connect(self._screen_open)
+        ui.Wrap(self.screen_btn)
+        self.screen_panel = ScreenPanel()
+        self.screen_panel.hide()
+        self.screen_panel.changed.connect(self._screen_show)
+        self.screen_panel.asked.connect(self._screen_make)
+        self.screen_panel.closed.connect(self._screen_close)
         f.addRow(self.hint_link)
+        if FINE:  # drawn by the same process as the fine adjust
+            f.addRow(self.screen_btn)
+            f.addRow(self.screen_panel)
         # the whole section is about the selected clip's hint, also the two trust values kept for all clips
-        self._clip_widgets += [self.hint_mode, self.hint_path, b1, b2, self.hint_link,
+        self._clip_widgets += [self.hint_mode, self.hint_path, b1, b2, self.hint_link, self.screen_btn,
                                self.hint_q, self.carry]
 
         g, f = section("memory", tr("GPU memory"), False)
@@ -882,12 +905,12 @@ class KeyTab(QWidget):
         il.addWidget(box)
         body.addWidget(self.insp_pane)
 
-        for w in (self.fps, self.nframes, self.hint_q, self.carry_q, *([self.despill] if MLX else [])):
+        for w in (self.fps, self.hint_q, self.carry_q, *([self.despill] if MLX else [])):
             w.valueChanged.connect(self._settings_changed)
-        for w in (self.whole, self.mem_auto, self.carry, self.cutout_linear, self.frame_linear, self.mlx_fit,
+        for w in (self.mem_auto, self.carry, self.cutout_linear, self.frame_linear, self.mlx_fit,
                   *self.out_checks.values()):
             w.toggled.connect(self._settings_changed)
-        for w in (self.fmt, self.exr_dtype, self.window, self.start_mode, self.mlx_window, *([self.screen] if MLX else [])):
+        for w in (self.fmt, self.exr_dtype, self.window, self.mlx_window, *([self.screen] if MLX else [])):
             w.currentIndexChanged.connect(self._settings_changed)
         self._widths()
         if FINE:
@@ -953,8 +976,7 @@ class KeyTab(QWidget):
         s["frames"].set_summary(f"{self.fps.value():g} fps")
         s["raw"].set_summary(self._raw_summary(j))
         s["memory"].set_summary("" if MLX else tr("Automatic") if self.mem_auto.isChecked() else tr("Manual"))
-        s["range"].set_summary(tr("Whole clip") if self.whole.isChecked()
-                               else tr("{n} frames", n=self.nframes.value()))
+        s["range"].set_summary(tr("frames {a}–{b}", a=j.span[0] + 1, b=j.span[1] + 1) if j and j.span else tr("Whole clip"))
 
     # ================================================================ the queue's rows
 
@@ -1016,7 +1038,10 @@ class KeyTab(QWidget):
         part = self._part_of(j, frames)
         if part:
             count = tr("{n} of {total} frames", n=part, total=frames)
-        if span:
+        if j.span:
+            count = tr("frames {a}–{b} of {total}", a=j.span[0] + 1, b=j.span[1] + 1, total=frames) if frames else \
+                tr("frames {a}–{b}", a=j.span[0] + 1, b=j.span[1] + 1)
+        elif span:
             total = self._raw_spans().get(str(j.source), [0, 0, 0])[2]
             count = tr("frames {a}–{b} of {total}", a=span[0], b=span[1], total=total) if total else \
                 tr("frames {a}–{b}", a=span[0], b=span[1])
@@ -1028,7 +1053,7 @@ class KeyTab(QWidget):
         """How many frames were keyed, if that isn't the whole clip; else 0."""
         made = [] if self.host else j.made or []  # a plugin says itself how much it wants
         n = int(made[made.index("--num_frames") + 1]) if j.status == "done" and "--num_frames" in made else 0
-        return n if n < frames else 0
+        return n if n < frames and not j.span else 0  # a range is what was asked for
 
     def _is_empty(self, j: Job) -> bool:
         return j.status == "done" and (j.empty or bool(FINE and (self._disk(j)["check"] or {}).get("empty")))
@@ -1080,7 +1105,7 @@ class KeyTab(QWidget):
         old = list(filter(self._outdated, self.jobs))
         j = self._sel()
         if self._to_apply():
-            n, part = self.clip_data(j)[0], self.run_settings().num_frames
+            n, part = self.clip_data(j)[0], jobs.keyed(j, self.run_settings())[1]
             n = min(n, part) if n and part > 0 else n  # only a part of it was keyed
             self.status_line.set("eye", f"<b>{tr('Preview, not applied yet.')}</b> " + (
                 tr("The viewer shows the adjustment already. Frames to write, without the AI: {n}.", n=n) if n else
@@ -1132,11 +1157,12 @@ class KeyTab(QWidget):
         done = [j for j in self.jobs if j.status == "done"]
         for b in self._idle_btns:
             b.setEnabled(bool(self.jobs) and not running)
-        self.stop_btn.setEnabled(running or testing or self.raw_runner.running)
+        making = self.hinter.running
+        self.stop_btn.setEnabled(running or testing or making or self.raw_runner.running)
         opens = bool(done) and not self.stop_btn.isEnabled() and not self.host
         self.open_btn.setVisible(opens)
         self.stop_btn.setVisible(not opens)
-        self.start_btn.setEnabled(ready and not running and not testing and bool(self.jobs))
+        self.start_btn.setEnabled(ready and not running and not testing and not making and bool(self.jobs))
         self.stop_btn.setIcon(ui.icon("stop", C["t1"]) if self.stop_btn.isEnabled() else QIcon())
         applies = self._to_apply()
         ink = C["onacc" if self.start_btn.objectName() else "t1"]
@@ -1156,7 +1182,7 @@ class KeyTab(QWidget):
         if self.host:
             self.send_btn.setEnabled(not running and not testing and bool(self.jobs)
                                      and self.jobs[0].status == "done" and not self._is_empty(self.jobs[0]))
-        self.preview.test_btn.setEnabled(ready and not running and not testing and self._sel() is not None)
+        self.preview.test_btn.setEnabled(ready and not running and not testing and not making and self._sel() is not None)
         if self.progress.maximum() > 0 and self.progress.value() == self.progress.maximum() and not running:
             self.progress.set_state("ok")
         else:
@@ -1199,12 +1225,6 @@ class KeyTab(QWidget):
         self.shared_vram.setChecked(g("key/shared_vram", True))
         self.window.setEnabled(not auto)
         self.low_vram.setEnabled(not auto)
-        whole = g("key/whole", True)
-        self.whole.setChecked(whole)
-        self.nframes.setValue(g("key/nframes", 100))
-        self.start_mode.setCurrentIndex(max(0, self.start_mode.findData(g("key/start_mode", "begin"))))
-        self.nframes.setEnabled(not whole)
-        self.start_mode.setEnabled(not whole)
         self._set_out_parent(g("key/out_parent", ""), g("key/out_custom", False))
         self._fmt_changed()
         self._summaries()
@@ -1282,9 +1302,6 @@ class KeyTab(QWidget):
         st("key/window", self.window.currentIndex())
         st("key/low_vram", self.low_vram.isChecked())
         st("key/shared_vram", self.shared_vram.isChecked())
-        st("key/whole", self.whole.isChecked())
-        st("key/nframes", self.nframes.value())
-        st("key/start_mode", self.start_mode.currentData())
         st("key/out_custom", self._out_use)
         st("key/out_parent", self._out_parent())
 
@@ -1302,6 +1319,7 @@ class KeyTab(QWidget):
         self.s.set("key/queue_twin", json.dumps({str(j.input): j.twin for j in self.jobs if j.twin}))
         self.s.set("key/queue_fine", json.dumps({str(j.input): {"refine": j.refine, "marks": j.marks} for j in self.jobs
                                                  if j.refine or j.marks}))
+        self.s.set("key/queue_span", json.dumps({str(j.input): j.span for j in self.jobs if j.span}))
 
     def _load_queue(self):
         try:
@@ -1309,6 +1327,7 @@ class KeyTab(QWidget):
             made = json.loads(self.s.get("key/queue_made", "{}"))
             fine = json.loads(self.s.get("key/queue_fine", "{}"))
             twins = json.loads(self.s.get("key/queue_twin", "{}"))
+            spans = json.loads(self.s.get("key/queue_span", "{}"))
         except ValueError:
             return
         for d in saved:
@@ -1318,7 +1337,7 @@ class KeyTab(QWidget):
                                  path=j.input))
                 continue
             j.status = "queued" if j.status == "running" else j.status
-            j.made, j.twin = made.get(str(j.input)), twins.get(str(j.input), 0)
+            j.made, j.twin, j.span = made.get(str(j.input)), twins.get(str(j.input), 0), spans.get(str(j.input))
             j.refine, j.marks = (fine.get(str(j.input), {}).get(k, v) for k, v in (("refine", {}), ("marks", None)))
             if FINE and j.made and "--despill_strength" in j.made:
                 # the despill used to be the engine's: what the clip had is a fine adjust now, not a reason to key again
@@ -1370,8 +1389,6 @@ class KeyTab(QWidget):
             hann_chunk=chunk, hann_stride=stride,
             low_vram=self.low_vram.isChecked(),
             shared_vram=self.shared_vram.isChecked() or MLX or WRAPPED,
-            num_frames=-1 if self.whole.isChecked() else self.nframes.value(),
-            start_mode=self.start_mode.currentData(),
             out_parent=Path(parent).expanduser() if (self._out_use and parent)
             else None,
             precision=self.s.precision,
@@ -1382,7 +1399,7 @@ class KeyTab(QWidget):
         if self.host:  # what the plugin can use; the host needs the card's memory too
             h = self.host
             s = replace(s, outputs=[*{*s.outputs, *h["outputs"]}], output_format=h["format"], cutout_linear=False,
-                        frame_fps=h["fps"], frame_linear=h["linear"], num_frames=h["frames"], start_mode="begin",
+                        frame_fps=h["fps"], frame_linear=h["linear"], num_frames=h["frames"],
                         shared_vram=MLX or WRAPPED)
         return s
 
@@ -1750,6 +1767,8 @@ class KeyTab(QWidget):
     def _select_job(self, row: int):
         j = self.jobs[row] if 0 <= row < len(self.jobs) else None
         self._lock()
+        if not self.screen_panel.isHidden():
+            self._screen_close()
         if j is not self._test_job:
             self._test_job, self._test_srcs = None, []
         self._loading_job = True
@@ -1821,6 +1840,129 @@ class KeyTab(QWidget):
         self._summaries()
         self._update_preview(j)
 
+    # ---- the range to key
+
+    def _span_end(self, last: bool):
+        """I and O: the range starts, or ends, at the frame on screen."""
+        j = self._sel()
+        if j is None or self.host or self._running or not self.preview.count:
+            return
+        a, b = j.span or (0, self.preview.count - 1)
+        at = self.preview.frame
+        self._set_span(*((min(a, at), at) if last else (at, max(b, at))))
+
+    def _set_span(self, a: int, b: int):
+        j, n = self._sel(), self.preview.count
+        if j is None or not n or self._running:
+            return
+        b = min(b, n - 1)
+        j.span = None if (a, b) == (0, n - 1) else [min(a, b), b]
+        self._show_span()
+        self._show_marks()
+        self._save_queue()
+        self._paint_item(self.list.currentRow())
+        self._settings_changed()
+
+    def _show_span(self, *_):
+        j, n = self._sel(), self.preview.count
+        for w in self.span.ends:
+            w.blockSignals(True)
+            w.setRange(1, max(1, n))
+            w.blockSignals(False)
+        self.span.set(*(j.span if j and j.span else (0, max(0, n - 1))))
+        self.whole.setEnabled(bool(j and j.span))
+        self.preview.set_span(j.span if j else None)
+
+    # ---- the hint from the screen's colour
+
+    def _screen_open(self):
+        j = self._sel()
+        if j is None or self._running or self._test or self.hinter.running or not self._can_run():
+            return
+        self.screen_btn.hide()
+        self.screen_panel.start()
+        self.screen_panel.show()
+        self.preview.set_mode("single")
+        self.preview.show_kind("input")
+        self.preview.pick_color(True)
+
+    def _screen_close(self):
+        self.screen_panel.hide()
+        self.screen_btn.show()
+        self.preview.pick_color(False)
+        j = self._sel()
+        if j and any(x.fine and x.fine["view"] == "screen" for x in self.preview.sources()):
+            self._update_preview(j)
+
+    def _screen_job(self, j: Job) -> dict:
+        return dict(self.screen_panel.options(), path=str(j.input), linear=j.kind == "frames" and self.run_settings().frame_linear)
+
+    def _screen_show(self):
+        """The viewer beside the clip: the colour can be taken again on the left."""
+        j = self._sel()
+        if j is None or self.screen_panel.color is None:
+            return
+        there = next((x for x in self.preview.sources() if x.fine and x.fine["view"] == "screen"), None)
+        if there:
+            there.fine.update(self._screen_job(j))
+            self.preview.adjusted()
+            return
+        self.preview.set_sources([*self.preview.sources(), Src(N_("Hint"), j.input, fine=dict(self._screen_job(j), view="screen"),
+                                            tag=N_("Hint"), kind="hint")])
+        self.preview.combo.setCurrentIndex(self.preview.combo.count() - 1)
+        self.preview.set_mode("side")
+
+    def _screen_make(self):
+        j, s = self._sel(), self.run_settings()
+        if j is None or self.screen_panel.color is None or self.hinter.running:
+            return
+        out = jobs.job_out_dir(j, s) / f"{jobs.raw_clip_name(j.input)}_screen_hint.mp4"
+        job = s.temp_dir / f"ck2_screen_{os.getpid()}.json"
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            job.parent.mkdir(parents=True, exist_ok=True)
+            job.write_text(json.dumps(dict(self._screen_job(j), out=str(out))), encoding="utf-8")
+        except OSError as e:
+            self.status_line.set("err", str(e))
+            return
+        self.preview_files.add(job)
+        self._hint_job = j, out
+        self.screen_panel.setEnabled(False)
+        self.status_line.set("run", tr("Making the hint…"))
+        self.hinter.run([Cmd([str(jobs.venv_python(self.s.engine_dir)), str(tools.resource_root() / "ck2" / "screen_hint.py"),
+                              str(job)])])
+        self._actions()
+
+    def _hint_output(self, text: str):
+        if "hint " not in text:
+            self.log.feed(text)
+        elif m := re.findall(r"^hint (\d+)/(\d+)", text, re.M):
+            self.progress.setRange(0, int(m[-1][1]))
+            self.progress.setValue(int(m[-1][0]))
+
+    def _hint_made(self, ok: bool):
+        (j, out), self._hint_job = self._hint_job, None
+        self.screen_panel.setEnabled(True)
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        if ok and j in self.jobs:
+            j.hint_mode, j.hint_path = "video", out
+            if j.status == "done":
+                j.status, j.made = "queued", None  # the same file name may hold another hint now
+            self._save_queue()
+            self._paint_item(self.jobs.index(j))
+            if self._sel() is j:
+                self._screen_close()
+                self._select_job(self.jobs.index(j))
+                self.preview.show_kind("hint")
+            self.status_line.set("ok", tr("Hint ready. Test a frame or key the clip."))
+        elif not self.hinter._stopping:
+            self.status_line.set("err", tr("The hint could not be made. See the log."))
+            self.log_wanted.emit()
+        else:
+            self._idle_status()
+        self._actions()
+
     def _browse_hint_file(self):
         j = self._sel()
         if not j:
@@ -1860,18 +2002,20 @@ class KeyTab(QWidget):
 
     def _update_preview(self, j: Job, prefer: str | None = None):
         s = self.run_settings()
-        src = [Src(N_("Input"), j.input, j.kind == "frames" and s.frame_linear)]
+        first = jobs.keyed(j, s)[0]
+        src = [Src(N_("Input"), j.input, j.kind == "frames" and s.frame_linear, kind="input", tag=N_("Original"))]
         if j.hint_mode != "none" and j.hint_path:
-            src.append(Src(N_("Hint"), j.hint_path))
+            src.append(Src(N_("Hint"), j.hint_path, kind="hint", first=j.span[0] if j.span and j.hint_mode == "first" else 0))
         old = self._was_empty(j)
-        src += [] if old else self._outputs(jobs.job_out_dir(j, s), j.input, OUTPUT_VIEW)
+        src += [] if old else self._outputs(jobs.job_out_dir(j, s), j.input, OUTPUT_VIEW, first=first)
         pair = self._disk(j)["pair"] if FINE and not old else None
         if pair:
-            src += [self._fine_src(FINE_VIEW[k], k, pair, jobs.refine_source(j, s)) for k in FINE_VIEW]
+            src += [self._fine_src(FINE_VIEW[k], k, pair, jobs.refine_source(j, s), first=first) for k in FINE_VIEW]
         if j is self._test_job:
             src += self._test_srcs
         if FINE:
             self.fine.note.setVisible(not any(x.fine for x in src))
+        self.preview.set_span(j.span)
         self.preview.set_adjusts(bool(j.refine))
         self.preview.set_sources(src, prefer)
         if prefer is None and self._tab() == "fine":
@@ -1886,15 +2030,16 @@ class KeyTab(QWidget):
         best = "alpha" if self._is_empty(j) else next((k for k in ("cutout", "checker") if k in made), "alpha")
         live = FINE and not self._is_empty(j) and self._disk(j)["pair"]  # made of the alpha and the foreground as it plays
         self._update_preview(j, prefer=FINE_VIEW["cutout"] if live or self._tab() == "fine" else OUTPUT_VIEW[best])
-        n = self.run_settings().num_frames
-        if j.status == "done" and 0 < n <= self.preview.frame:
-            self.preview.goto(n - 1)
+        first, n = jobs.keyed(j, self.run_settings())
+        if j.status == "done" and n > 0 and not first <= self.preview.frame < first + n:
+            self.preview.goto(first if self.preview.frame < first else first + n - 1)
 
     @staticmethod
-    def _outputs(folder: Path, clip: Path, names: dict, at: tuple[int, ...] | None = None) -> list[Src]:
+    def _outputs(folder: Path, clip: Path, names: dict, at: tuple[int, ...] | None = None, first: int = 0) -> list[Src]:
         found = jobs.find_existing_outputs(folder, jobs.raw_clip_name(clip))
         # EXR outputs are scene-linear
-        return [Src(names[k], found[k], found[k].is_dir() and k != "alpha", k == "cutout", at)
+        return [Src(names[k], found[k], found[k].is_dir() and k != "alpha", k == "cutout", at,
+                    kind="cutout" if k == "checker" else k, first=first)
                 for k in jobs.ALL_OUTPUTS if k in found]
 
     # ================================================================ fine adjust
@@ -1918,9 +2063,11 @@ class KeyTab(QWidget):
         self.preview.show_source(lambda x: x.fine is not None and x.fine["view"] == kind)
 
     @staticmethod
-    def _fine_src(label: str, view: str, pair: tuple[Path, Path], source: dict, at: tuple[int, ...] | None = None) -> Src:
+    def _fine_src(label: str, view: str, pair: tuple[Path, Path], source: dict, at: tuple[int, ...] | None = None,
+                  first: int = 0) -> Src:
         return Src(label, pair[1], pair[1].is_dir(), view == "cutout", at,
-                   dict(alpha=str(pair[0]), fg=str(pair[1]), source=source, view=view, single=at is not None))
+                   dict(alpha=str(pair[0]), fg=str(pair[1]), source=source, view=view, single=at is not None),
+                   kind=view, first=first)
 
     def _draw_fine(self, slot: int, src: Src, frame: int, before: bool, quick: bool, answer):
         """A frame of the viewer from refine.py. Small while a hand is on a control, else as the file will have it."""
@@ -1934,6 +2081,10 @@ class KeyTab(QWidget):
                        tr("This frame could not be read.") + "\n" + m["error"][-200:])
                 return
             answer(picture(out, m), "")
+        if src.fine["view"] == "screen":
+            self.refiner.ask(jobs.venv_python(self.s.engine_dir), slot, dict(
+                src.fine, cmd="frame", frame=frame, out=str(out), max=960 if quick else 0), drawn)
+            return
         self.refiner.ask(jobs.venv_python(self.s.engine_dir), slot, dict(
             src.fine, cmd="frame", frame=frame, settings={} if before else self.fine.settings(), out=str(out),
             linear=self.run_settings().cutout_linear, max=960 if quick or self.fine.moving else 0), drawn)
@@ -2064,7 +2215,8 @@ class KeyTab(QWidget):
     def _marks(self, j: Job) -> list[int]:
         """Where they are, or the default: 10, 50 and 90 % of the clip (its very ends are often a slate or empty)."""
         n = max(1, self.preview.count)
-        return [min(i, n - 1) for i in j.marks] if j.marks else [round(f * (n - 1)) for f in (0.1, 0.5, 0.9)]
+        a, b = j.span or (0, n - 1)
+        return [min(i, n - 1) for i in j.marks] if j.marks else [round(a + f * (b - a)) for f in (0.1, 0.5, 0.9)]
 
     def _mark(self, k: int | None, frame: int = 0):
         """Test frame k goes to this frame (None: all back to the default). They keep the clip's order."""
@@ -2116,10 +2268,10 @@ class KeyTab(QWidget):
         d = self._disk(j)["check"] if FINE else None
         if d is None:
             return None
-        seen, res = d.get("seen", ()), []
+        seen, res, first = d.get("seen", ()), [], jobs.keyed(j, self.run_settings())[0]
         for i, (reason, value) in judge(d["scores"], d["typical"], self.fine.level.current()).items():
             name, much = check_text(reason, value, d["scale"])
-            res.append((Check(i, f"{name} {much}", d["boxes"].get(str(i)), i in seen), name, much))
+            res.append((Check(first + i, f"{name} {much}", d["boxes"].get(str(i)), i in seen), name, much))
         return res
 
     def _show_checks(self):
@@ -2141,7 +2293,8 @@ class KeyTab(QWidget):
                              tr("To check: {n}", n=left) if left else "" if found is None else tr("Nothing to check"))
         if not self._check_hand:
             self.fine.check.set_open(bool(found))
-        self.preview.set_checks([c for c, *_ in found or ()], d["cuts"] if d else [], self._tab() == "fine")
+        first = jobs.keyed(j, self.run_settings())[0] if d else 0
+        self.preview.set_checks([c for c, *_ in found or ()], [first + i for i in d["cuts"]] if d else [], self._tab() == "fine")
 
     def _check_next(self):
         """The next clip that was keyed, once nothing else runs: neither the key nor what goes back to another
@@ -2211,7 +2364,7 @@ class KeyTab(QWidget):
         d = self._disk(j)["check"] if j else None
         if d is None or frame not in [c.frame for c in self.preview.checks]:
             return
-        d["seen"] = sorted(set(d.get("seen", ())) ^ {frame})
+        d["seen"] = sorted(set(d.get("seen", ())) ^ {frame - jobs.keyed(j, self.run_settings())[0]})
         try:
             jobs.check_write(jobs.job_out_dir(j, self.run_settings()), jobs.raw_clip_name(j.input), d)
         except OSError as e:
@@ -2339,6 +2492,7 @@ class KeyTab(QWidget):
         self._apply_only, self._not_applied = False, []
         self._hold_check()
         self.refiner.stop_worker()  # its frames take memory the engine can use
+        self.kept.close()
         self._set_running(True)
         self.run_started.emit()
         self._run_next()
@@ -2591,8 +2745,9 @@ class KeyTab(QWidget):
 
     def stop(self):
         self.stop_raw()
-        if self.test_runner.running:
-            self.test_runner.stop()
+        for r in (self.test_runner, self.kept, self.hinter):
+            if r.running:
+                r.stop()
         if self.prover.running:  # the key itself is done
             self._stop_all, self._run_list = True, []
             self.prover.stop()
@@ -2625,7 +2780,7 @@ class KeyTab(QWidget):
             """Frame i of path: copied from a sequence, read by ffmpeg from a video."""
             if path.is_dir():
                 fr = _frames(path)
-                if i >= len(fr):
+                if not 0 <= i < len(fr):
                     return None
                 to = to.with_name(to.stem + fr[i].suffix)
                 shutil.copy2(fr[i], to)
@@ -2643,7 +2798,8 @@ class KeyTab(QWidget):
             if j.hint_mode == "none" or not j.hint_path:
                 pass
             elif j.hint_mode == "first" or len(at) == 1:
-                hint, mode = one(j.hint_path, at[0], d / "hint.png"), "first"
+                begins = j.span[0] if j.span and j.hint_mode == "first" else 0
+                hint, mode = one(j.hint_path, at[0] - begins, d / "hint.png"), "first"
             else:  # each frame with its own hint
                 hint, mode = d / "hint", "video"
                 hint.mkdir()
@@ -2653,11 +2809,11 @@ class KeyTab(QWidget):
             self.status_line.set("err", str(e))
             return
         if j.hint_mode == "first" and hint is None:
-            self.log.line(tr("The test leaves the first-frame hint out: it belongs to frame 1."))
+            self.log.line(tr("The test leaves the first-frame hint out: it belongs to frame {n}.", n=(j.span or [0])[0] + 1))
         tj = Job(source=src, input=src, kind="frames", hint_mode=mode if hint else "none", hint_path=hint,
                  out_dir=d / "out")
         ts = replace(s, outputs=[k for k in jobs.ALL_OUTPUTS if k in s.outputs or k in ("alpha", "cutout")],
-                     num_frames=-1, start_mode="begin", out_parent=None, cutout_linear=False, mlx_window=1,
+                     num_frames=-1, out_parent=None, cutout_linear=False, mlx_window=1,
                      frame_linear=j.kind == "frames" and s.frame_linear)
         if len(at) > 1:  # they aren't neighbours: no window over them, and no matte of one as the hint of the next
             ts = replace(ts, auto_memory=False, hann_chunk=1, hann_stride=1, carry_hint=False,
@@ -2697,6 +2853,10 @@ class KeyTab(QWidget):
             else:
                 argv, env = jobs.key_cmd(tj, ts, eng)
                 cmds = [Cmd(argv, cwd=eng, env=env)]
+                # what stays set in an open engine: the other ways of running, and the limit on the GPU's memory
+                if not WRAPPED and ts.shared_vram and not (ts.low_vram and not ts.auto_memory):
+                    self.kept.run(cmds)
+                    return
             self.test_runner.run(cmds)
             return
         self._test = None
@@ -2726,7 +2886,7 @@ class KeyTab(QWidget):
                 if many:
                     self._idle_status()
         else:
-            stopped = self.test_runner._stopping
+            stopped = self.test_runner._stopping or self.kept._stopping
             msg = tr("Test of frame {n} stopped.", n=n) if stopped else tr("Test of frame {n} failed. See the log.", n=n)
             self.status_line.set("halt" if stopped else "err", msg)
             if not stopped:
@@ -2742,6 +2902,12 @@ class KeyTab(QWidget):
         if self.test_runner.running:
             self.test_runner.stop()
             self.test_runner.wait(5000)
+        if self.kept.running:
+            self.kept.stop()
+        self.kept.close()
+        if self.hinter.running:
+            self.hinter.stop()
+            self.hinter.wait(5000)
         self._raw_ask = []
         if self._raw_info:
             self._raw_info.stop()
@@ -2766,4 +2932,4 @@ class KeyTab(QWidget):
     @property
     def working(self) -> bool:
         """Anything at all: a test and a camera RAW too, which busy leaves out."""
-        return self._running or self._test is not None or self.raw_runner.running or self.checker.running
+        return self._running or self._test is not None or self.raw_runner.running or self.checker.running or self.hinter.running

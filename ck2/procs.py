@@ -2,6 +2,7 @@
 runner that executes a list of commands one after another."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -145,7 +146,9 @@ class CommandRunner(QObject):
         if not self._queue:
             self._done(True)
             return
-        cmd = self._queue.pop(0)
+        self._start(self._queue.pop(0))
+
+    def _start(self, cmd: Cmd):
         p = QProcess(self)
         p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         env = QProcessEnvironment.systemEnvironment()
@@ -226,3 +229,64 @@ class CommandRunner(QObject):
             if self._proc is proc and proc.state() != QProcess.ProcessState.NotRunning:
                 proc.kill()
         QTimer.singleShot(10000, hard_kill)
+
+
+class KeptEngine(CommandRunner):
+    """keep_engine.py: the engine with its model loaded, for one test after another. run() takes infer.py's command, as
+    jobs.key_cmd gives it. It closes by itself after a while without a test; another environment needs another process."""
+    IDLE = 5 * 60 * 1000
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._busy, self._made_for, self._line = False, None, ""
+        self._idle = QTimer(self)
+        self._idle.setSingleShot(True)
+        self._idle.setInterval(self.IDLE)
+        self._idle.timeout.connect(self.close)
+
+    @property
+    def running(self) -> bool:
+        return self._busy
+
+    def run(self, cmds: list[Cmd]):
+        from .tools import resource_root
+        cmd, = cmds
+        python, _infer, *args = cmd.argv
+        made_for = python, cmd.cwd, cmd.env
+        if made_for != self._made_for:
+            self.close()
+        self._idle.stop()
+        self._busy, self._stopping, self._made_for = True, False, made_for
+        self.busy_changed.emit(True)
+        if self._proc is None:
+            self._line = ""
+            self._start(Cmd([python, str(resource_root() / "ck2" / "keep_engine.py"), str(cmd.cwd)], cmd.cwd, cmd.env))
+        if self._proc:
+            self._proc.write((json.dumps(args) + "\n").encode())
+
+    def _read(self):
+        if not self._proc:
+            return
+        self._line += bytes(self._proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        *lines, self._line = self._line.split("\n")
+        for line in lines:
+            if line.strip() == "@@done":
+                self._idle.start()
+                self._done(True)
+            else:
+                self.output.emit(line + "\n")
+
+    def _done(self, ok: bool):
+        if self._busy:
+            self._busy = False
+            super()._done(ok)
+
+    def close(self):
+        """Gives the memory back. The process ends when nothing more can come."""
+        self._idle.stop()
+        p, self._proc, self._made_for = self._proc, None, None
+        if p:
+            for sig, fn in ((p.readyReadStandardOutput, self._read), (p.finished, self._on_finished), (p.errorOccurred, self._on_error)):
+                sig.disconnect(fn)  # p.disconnect(self) leaves them on
+            p.finished.connect(p.deleteLater)
+            p.closeWriteChannel()

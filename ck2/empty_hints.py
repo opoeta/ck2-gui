@@ -26,27 +26,67 @@ def patch_stage1(module):
     module.Stage1.forward = with_hints
 
 
-class Stage1Finder:
-    """Patches corridorkey.stage1 when the engine imports it."""
+class PatchFinder:
+    """Patches one of the engine's modules when the engine imports it."""
 
-    @classmethod
-    def find_spec(cls, name, path=None, target=None):
-        if name != "corridorkey.stage1":
+    def __init__(self, name, patch):
+        self.name, self.patch = name, patch
+
+    def find_spec(self, name, path=None, target=None):
+        if name != self.name:
             return None
         import importlib.util
-        sys.meta_path.remove(cls)
+        sys.meta_path.remove(self)
         spec = importlib.util.find_spec(name)
         run = spec.loader.exec_module
 
         def exec_module(module):
             run(module)
-            try:
-                patch_stage1(module)
-            except AttributeError as e:  # another version of the engine
-                print("[ck2] empty hints stay as they are: %s" % e, flush=True)
+            self.patch(module)
         spec.loader.exec_module = exec_module
         return spec
 
 
+def patch_hints(module):
+    try:
+        patch_stage1(module)
+    except AttributeError as e:  # another version of the engine
+        print("[ck2] empty hints stay as they are: %s" % e, flush=True)
+
+
 if os.environ.get("CK2_EMPTY_HINTS") == "1":
-    sys.meta_path.insert(0, Stage1Finder)
+    sys.meta_path.insert(0, PatchFinder("corridorkey.stage1", patch_hints))
+
+
+# ---------------------------------------------------------------- CorridorKey: from any frame of the clip
+# The engine takes a number of frames, but only from the clip's start or middle. A hint video is as long as the clip.
+
+def patch_video_io(module, first):
+    video, folder, hints = module.probe_video_meta, module.probe_frame_dir_meta, module.SequentialHintFrameDirWindowReader
+
+    def none_left():
+        raise RuntimeError("the clip has no frame %d" % (first + 1))
+
+    def probe_video_meta(path, *, num_frames, **kw):
+        meta = video(path, num_frames=first + num_frames if num_frames > 0 else -1, **kw)
+        meta.update(start_frame=first, num_frames=meta["num_frames"] - first)
+        return meta if meta["num_frames"] > 0 else none_left()
+
+    def probe_frame_dir_meta(path, *, num_frames, **kw):
+        meta = folder(path, num_frames=first + num_frames if num_frames > 0 else -1, **kw)
+        meta["frame_paths"] = meta["frame_paths"][first:]
+        meta.update(start_frame=first, num_frames=len(meta["frame_paths"]))  # start_frame: for a hint that is a video
+        return meta if meta["num_frames"] > 0 else none_left()
+
+    class HintFrames(hints):
+        def __init__(self, path, meta):
+            super().__init__(path, dict(meta, num_frames=first + meta["num_frames"]))  # it checks that there are enough
+            self.meta, self.paths = meta, self.paths[first:]
+
+    module.probe_video_meta, module.probe_frame_dir_meta = probe_video_meta, probe_frame_dir_meta
+    module.SequentialHintFrameDirWindowReader = HintFrames
+
+
+if int(os.environ.get("CK2_FIRST_FRAME") or 0) > 0:
+    sys.meta_path.insert(0, PatchFinder("corridorkey.video_io", lambda module: patch_video_io(
+        module, int(os.environ["CK2_FIRST_FRAME"]))))

@@ -235,12 +235,7 @@ class Source:
 
     def __init__(self, d: dict, linear_out: bool):
         self.clip, self.linear, self.out = Clip(d["path"]), bool(d.get("linear")), linear_out
-        count, n, self.first = d.get("count") or 0, self.clip.n, 0
-        spare = max(0, n - count) if count > 0 else 0
-        if d.get("mode") == "middle":  # as corridorkey/video_io.py picks them
-            self.first = spare // 2
-        elif d.get("mode") == "random_middle" and spare:
-            self.first = int(np.random.default_rng(0).integers(spare // 4, 3 * spare // 4 + 1))
+        self.first = d.get("first") or 0
 
     def fit(self, im):
         im = np.repeat(im[..., None], 3, 2) if im.ndim == 2 else im
@@ -285,6 +280,19 @@ class Worker:
             return full()
         return self._keep((stamp, scale), lambda: cv2.resize(full(), None, fx=scale, fy=scale,
                                                              interpolation=cv2.INTER_AREA))
+
+    def do_screen(self, m):
+        """A frame of the clip with what the hint from the screen's colour leaves of it."""
+        from screen_hint import matte
+        s = self.clip(m["path"], dict(path=m["path"], linear=m["linear"], to_linear=False))
+        if not 0 <= m["frame"] < s.clip.n:
+            return dict(ok=False, error="no frame")
+        v = matte(self.frame(s.clip.stamp(m["frame"]), lambda: s.read(m["frame"]), 1), m["color"], m["strength"], m["clean"])
+        h, w = v.shape
+        k = min(1.0, m["max"] / max(w, h)) if m.get("max") else 1.0
+        v = cv2.resize(v, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else v
+        np.dstack([v, v, v, np.full_like(v, 255)]).tofile(m["out"])
+        return dict(ok=True, w=v.shape[1], h=v.shape[0], scale=v.shape[1] / w)
 
     def do_frame(self, m):
         t0, p = time.perf_counter(), {**DEFAULT, **m["settings"]}
@@ -343,7 +351,7 @@ def worker():
         if m["cmd"] == "quit":
             break
         try:
-            reply(**w.do_frame(m))
+            reply(**(w.do_screen(m) if m.get("view") == "screen" else w.do_frame(m)))
         except Exception as e:
             traceback.print_exc()
             reply(ok=False, error=str(e))

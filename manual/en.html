@@ -46,12 +46,12 @@
 
 <h2 id="recortar">Key</h2>
 <ol><li><b>Add the clips.</b> Videos (mp4, mov, mkv), camera RAW (R3D, BRAW), EXR, PNG or JPG sequences, or a folder with several.</li>
-<li>Test first if you like: <b>Test this frame</b> (<kbd>T</kbd>) keys only the frame on screen and doesn't change the outputs.</li>
+<li>Test first if you like: <b>Test this frame</b> (<kbd>T</kbd>) keys only the frame on screen and doesn't change the outputs. The first test loads the engine; the next ones take a few seconds. The engine closes by itself after 5 idle minutes.</li>
 <li>Choose the <b>Format</b>:
 <ul><li><b>MP4 video (light, 8-bit)</b>: to check, and for everyday work. The cutout with transparency comes out as ProRes 4444 (.mov).</li>
 <li><b>EXR sequence (best quality)</b>: for compositing in Nuke, Fusion or After. Takes much more disk.</li></ul></li>
 <li>Press <b>Key all clips</b> (<kbd>Ctrl+Enter</kbd>). <kbd>Esc</kbd> stops.</li></ol>
-<p><b>Range</b>: turn off <b>Whole clip</b> to key only a part. The clip then shows <b>Keyed, only a part</b>; that is a notice, not an error.</p>
+<p><b>Range</b>: to key only a part, stop at its first frame and press <kbd>I</kbd>; stop at the last and press <kbd>O</kbd>. The green brackets on the timeline show what will be keyed. Each clip has its own range; <b>Whole clip</b> goes back to all of it. The files begin at the first frame of the range.</p>
 <p><b>Camera RAW</b>: the app asks for the range, the size and the colour before it converts. Some formats use DaVinci Resolve Studio, which has to be open.</p>
 
 <h2 id="arquivos">The files you get</h2>
@@ -71,7 +71,7 @@
 <h2 id="conferir">Check</h2>
 <figure><img src="img/en/cortina.webp" width="1280" height="760" alt="Curtain mode: original on the left, cutout on the right"><figcaption>Curtain: drag the line to compare.</figcaption></figure>
 <ul><li><b>Single</b>, <b>Curtain</b> and <b>Side by side</b>: keys <kbd>1</kbd>, <kbd>2</kbd> and <kbd>3</kbd>.</li>
-<li>The first menu chooses the picture: input, cutout, alpha. The second changes the background: checkerboard, black, white, a colour or a picture of yours. Check over a background close to the final one.</li>
+<li>The buttons <b>Original</b>, <b>Hint</b>, <b>Alpha</b>, <b>Foreground</b> and <b>Cutout</b> choose the picture (a list, in a narrow window). <b>Background</b> changes what is behind it: checkerboard, black, white, a colour or a picture of yours. Check over a background close to the final one.</li>
 <li>The mouse wheel zooms; <kbd>F</kbd> fits.</li>
 <li><b>Frames to check</b> (in Fine adjust) marks the frames that differ from their neighbours. It is a suggestion: it doesn't find defects that last three frames or more. <kbd>N</kbd> goes to the next, <kbd>X</kbd> marks as seen.</li></ul>
 
@@ -83,13 +83,14 @@
 <tr><td>A piece of the person is missing</td><td>Mark them on the Mask screen and use <b>Hint for the Key screen</b>.</td></tr>
 <tr><td>Green outline</td><td><b>Fine adjust</b>: raise <b>Despill</b>; then take <b>Shrink / grow</b> down a little.</td></tr>
 <tr><td>Edge flickers</td><td><b>Fine adjust</b>: <b>Temporal smoothing</b>. A longer temporal window, in GPU memory, helps too.</td></tr>
-<tr><td><b>Keyed, only a part</b></td><td>Only a range was done. In <b>Range</b>, turn on <b>Whole clip</b> and key again.</td></tr>
+<tr><td><b>Keyed, only a part</b></td><td>Fewer frames came out than the clip has. Key it again.</td></tr>
 <tr><td><b>Settings changed</b></td><td>You changed something after the key. Press the blue button to do it again.</td></tr>
 <tr><td><b>Failed</b>, out of memory</td><td>Close other programs that use the card. Then, in <b>GPU memory</b>, use Manual with fewer frames, or the low-memory mode.</td></tr></table></div>
 
 <h2 id="guia">Hint</h2>
 <p>A hint is a black-and-white picture that tells the app what to keep: white stays, black goes. <b>Most of the time you don't need one.</b> Use it when the key comes out empty or takes the wrong thing.</p>
-<ul><li>The easy way: <b>Make or redo the hint on the Mask screen</b>.</li>
+<ul><li>Nothing but green or blue screen around the person? <b>Make the hint from the screen's colour</b>: click on the screen, set <b>Strength</b> until only the subject is white, and press <b>Make the hint</b>. It uses no AI. What isn't the colour of the screen, such as a floor, a stand or a wall, turns white too: use the Mask screen then.</li>
+<li>For the other cases: <b>Make or redo the hint on the Mask screen</b>.</li>
 <li>Already made one in another program? Choose the file in <b>Hint (optional)</b>. A video <code>clip_AlphaHint.mp4</code> next to the clip is found by itself.</li>
 <li><b>Hint trust</b>: 0.95 for a clean hint, 0.75 for a rough one, 0.5 for a loose one.</li>
 <li><b>Reuse the last matte as the next hint</b>: makes the result steadier. Turn it off if an error drags along the frames.</li></ul>
@@ -174,7 +175,7 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 <tr><td><kbd>N</kbd> · <kbd>X</kbd> · <kbd>V</kbd></td><td>In Key: next frame to check · seen · compare with the neighbours</td></tr>
 <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Shift+Z</kbd></td><td>Undo · redo (in Fine adjust)</td></tr>
 <tr><td><kbd>P</kbd> <kbd>B</kbd> <kbd>L</kbd></td><td>Mask and Remove: point, box, lasso</td></tr>
-<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remove: brush, eraser · start and end of the range</td></tr>
+<tr><td><kbd>N</kbd> <kbd>E</kbd> · <kbd>I</kbd> <kbd>O</kbd></td><td>Remove: brush, eraser · Key and Remove: start and end of the range</td></tr>
 <tr><td><kbd>Ctrl+L</kbd></td><td>Opens the log</td></tr></table></div>
 
 <h2 id="qual">Plugins: effect or app, which one</h2>
