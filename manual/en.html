@@ -185,7 +185,7 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 <tr><td>Resolve</td><td>Effects › OpenFX › Keying › CorridorKey</td><td>Edit page: Workspace › Scripts › CorridorKey App</td></tr>
 <tr><td>Nuke</td><td><kbd>Tab</kbd> and type CorridorKey</td><td>CorridorKey menu</td></tr>
 <tr><td>After Effects</td><td>Effect › Keying › CorridorKey</td><td>Window › CorridorKey App.jsx</td></tr>
-<tr><td>Premiere Pro</td><td>Video Effects › Keying › CorridorKey</td><td>Window › UXP Plugins › CorridorKey App</td></tr>
+<tr><td>Premiere Pro</td><td>Video Effects › Plug-ins › Keying › CorridorKey</td><td>Window › UXP Plugins › CorridorKey</td></tr>
 <tr><td>Photoshop, Flame</td><td>none</td><td>yes</td></tr></table></div>
 <figure><img src="img/en/plugin.webp" width="1280" height="760" alt="App opened by Resolve, with the button Key and send"><figcaption>The app opened by a program. <b>Key and send</b> returns the result by itself; closing the window cancels.</figcaption></figure>
 
@@ -199,6 +199,8 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 <li>In the Inspector, press <b>Key clip</b>.</li>
 <li>The viewer shows <b>READING FRAMES</b>. Keep the node in the viewer, at full resolution (no proxy). If you see <b>PLAY THE WHOLE CLIP ONCE</b>, play the clip from start to end.</li>
 <li>Keying goes on in the background, with a bar. You can keep working.</li></ol>
+<figure><img src="img/en/resolve.webp" width="1076" height="370" alt="Resolve's Edit page with the keyed clip and the CorridorKey controls in the Inspector"><figcaption>The Edit page with the key done (screen in Portuguese). Status shows the ✓.</figcaption></figure>
+<p><b>On the Edit page the viewer doesn't refresh while keying.</b> It is a limit of Resolve. Keep the playhead on the clip until the frames are read. To see the progress, move the playhead one frame. The Fusion page doesn't have this.</p>
 <div class="n"><b>Don't export before the “✓” in Status.</b> The video would come out with the green background.</div>
 <ul><li><b>Output</b>: Cutout, Matte, Foreground, Checker preview, Source.</li>
 <li><b>Despill</b> counts for the next key: change it and press Key clip again.</li>
@@ -218,10 +220,13 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 <li>If a frame has another size, the node says so: put a Crop or a Reformat before it.</li>
 <li><b>Key selected Read…</b> (CorridorKey menu): check the Frames (1001-1240) and the folder. Two Reads come back, joined by Copy and Premult.</li>
 <li><b>Remove with a mask…</b>: select the plate and the mask (white = erase). Working resolution is the height in pixels the AI uses.</li></ul>
+<figure><img src="img/en/nuke.webp" width="1196" height="386" alt="NukeX with the keyed clip and the CorridorKey controls in the Properties panel"><figcaption>The node in NukeX with the key done (screen in Portuguese).</figcaption></figure>
+<p>Keep the node connected to the viewer until the frames are read. If the computer is busy, the count may stop for a few seconds and go on by itself.</p>
 
 <h2 id="after">After Effects</h2>
 <h3>Effect</h3>
 <ol><li>Select the layer and apply Effect › Keying › CorridorKey.</li><li>Press <b>Key clip</b>. The bar shows in the effect itself.</li><li>At the end, the picture changes by itself.</li></ol>
+<figure><img src="img/en/after.webp" width="671" height="516" alt="After Effects with the keyed clip and the CorridorKey controls"><figcaption>The effect in After Effects with the key done (screen in Portuguese).</figcaption></figure>
 <ul><li>It keys the layer's <b>file</b>. Precomps, solids and stills aren't keyed; the status explains.</li>
 <li>An image sequence has to be alone in its folder.</li>
 <li>“Despill changed” means: press Key clip again.</li>
@@ -233,9 +238,10 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 
 <h2 id="premiere">Premiere Pro</h2>
 <h3>Effect</h3>
-<ol><li>Apply Video Effects › Keying › CorridorKey.</li>
+<ol><li>In the Effects panel, search for CorridorKey and apply it to the clip. It is in Video Effects › Plug-ins › Keying.</li>
 <li>Press <b>Key clip</b>. <b>Premiere doesn't tell the effect which file it is, so it asks.</b> Choose the same video as in the timeline. Don't remember where it is? Right-click the clip › <b>Reveal in Explorer</b>.</li>
 <li>A small window shows the progress. At the end, press <b>Details</b> to refresh the picture.</li></ol>
+<figure><img src="img/en/premiere.webp" width="804" height="398" alt="Premiere with the keyed clip and the CorridorKey controls"><figcaption>The effect in Premiere with the key done (screen in Portuguese).</figcaption></figure>
 <p>Replaced the clip's media? Key again. Nested clips, multicam and speed ramps with keyframes weren't tested.</p>
 <h3>CorridorKey App</h3>
 <p>Only once: Settings › Plugins › <b>Enable developer mode</b>, and install the file <code>CorridorKey.ccx</code> in the folder <code>.ck2-gui/premiere</code>. The first time, Premiere asks for a permission. <b>A black window stays open until the end: don't close it.</b> Only videos at normal speed.</p>
@@ -257,8 +263,9 @@ Use <b>Test this stretch</b> before a long clip: it does 24 frames and measures 
 
 <h2 id="naotestado">What wasn't tested</h2>
 <div class="t"><table><tr><th>Program</th><th>State</th></tr>
-<tr><td>Nuke 17.1, Windows</td><td>The node and the script made real keys in terminal mode. The window was seen only a few times.</td></tr>
-<tr><td>Resolve 21.2, After and Premiere, Windows</td><td>Opened in the real program. The groups and names of this version haven't been checked on screen yet.</td></tr>
+<tr><td>Nuke 17.1, Windows</td><td>Real key made in the NukeX window, with this version's controls. The CorridorKey menu was tested only in terminal mode.</td></tr>
+<tr><td>Resolve 21.2 and After Effects 2027, Windows</td><td>Real keys made in the program, with this version's controls. Resolve's Color page wasn't tested.</td></tr>
+<tr><td>Premiere 2027, Windows</td><td>Real key made in the program, with this version's controls. This version's CorridorKey App wasn't opened.</td></tr>
 <tr><td>Photoshop, Flame</td><td>Never opened in the real program; only in simulation.</td></tr>
 <tr><td>Mac and Linux</td><td>The plugins of this version weren't tested there.</td></tr></table></div>
 

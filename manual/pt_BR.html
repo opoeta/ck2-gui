@@ -184,8 +184,8 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 <tr><td>Bom para</td><td>Recorte direto</td><td>Ajuste fino e Máscara com visor grande</td></tr>
 <tr><td>Resolve</td><td>Effects › OpenFX › Keying › CorridorKey</td><td>Página Edit: Workspace › Scripts › CorridorKey App</td></tr>
 <tr><td>Nuke</td><td><kbd>Tab</kbd> e digite CorridorKey</td><td>Menu CorridorKey</td></tr>
-<tr><td>After Effects</td><td>Efeito › Keying › CorridorKey</td><td>Janela › CorridorKey App.jsx</td></tr>
-<tr><td>Premiere Pro</td><td>Efeitos de vídeo › Keying › CorridorKey</td><td>Janela › Plug-ins UXP › CorridorKey App</td></tr>
+<tr><td>After Effects</td><td>Efeito › Máscara › CorridorKey (em inglês, Keying)</td><td>Janela › CorridorKey App.jsx</td></tr>
+<tr><td>Premiere Pro</td><td>Efeitos de vídeo › Plug-ins › Chaveamento › CorridorKey (em inglês, Keying)</td><td>Janela › Plug-ins UXP › CorridorKey</td></tr>
 <tr><td>Photoshop, Flame</td><td>não há</td><td>há</td></tr></table></div>
 <figure><img src="img/pt_BR/plugin.webp" width="1280" height="760" alt="App aberto pelo Resolve, com o botão Recortar e enviar"><figcaption>O app aberto por um programa. <b>Recortar e enviar</b> devolve o resultado sozinho; fechar a janela cancela.</figcaption></figure>
 
@@ -199,6 +199,8 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 <li>No Inspetor, clique em <b>Recortar clipe</b>.</li>
 <li>O visor mostra <b>LENDO QUADROS</b>. Deixe o nó no visor, em resolução total (sem proxy). Se aparecer <b>DÊ PLAY NO CLIPE INTEIRO UMA VEZ</b>, reproduza o clipe do começo ao fim.</li>
 <li>O recorte segue em segundo plano, com barra. Você pode continuar trabalhando.</li></ol>
+<figure><img src="img/pt_BR/resolve.webp" width="1076" height="370" alt="Página Edit do Resolve com o clipe recortado e os controles do CorridorKey no Inspetor"><figcaption>Página Edit, com o recorte pronto. O Estado mostra o ✓.</figcaption></figure>
+<p><b>Na página Edit o visor não se atualiza durante o recorte.</b> É um limite do Resolve. Deixe a agulha no clipe até acabar a leitura. Para ver o andamento, mova a agulha um quadro. Na página Fusion isso não acontece.</p>
 <div class="n"><b>Não exporte antes do “✓” no Estado.</b> O vídeo sairia com o fundo verde.</div>
 <ul><li><b>Saída</b>: Recorte, Alfa, Cor original, Conferir sobre xadrez, Original. No Resolve as opções dos menus aparecem em inglês.</li>
 <li><b>Despill</b> vale no próximo recorte: mude e clique em Recortar clipe outra vez.</li>
@@ -218,10 +220,13 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 <li>Se um quadro tiver outro tamanho, o nó avisa: ponha um Crop ou um Reformat antes dele.</li>
 <li><b>Recortar o Read selecionado…</b> (menu CorridorKey): confira os Quadros (1001-1240) e a pasta. Voltam dois Reads ligados por Copy e Premult.</li>
 <li><b>Remover com uma máscara…</b>: selecione a imagem e a máscara (branco = apagar). A Resolução de trabalho é a altura em pixels usada pela IA.</li></ul>
+<figure><img src="img/pt_BR/nuke.webp" width="1196" height="386" alt="NukeX com o clipe recortado e os controles do CorridorKey no painel Properties"><figcaption>O nó no NukeX, com o recorte pronto.</figcaption></figure>
+<p>Deixe o nó ligado ao visualizador até a leitura acabar. Se o computador estiver ocupado, a contagem pode parar por alguns segundos e continuar sozinha.</p>
 
 <h2 id="after">After Effects</h2>
 <h3>Efeito</h3>
-<ol><li>Selecione a camada e aplique Efeito › Keying › CorridorKey.</li><li>Clique em <b>Recortar clipe</b>. A barra aparece no próprio efeito.</li><li>No fim, a imagem troca sozinha.</li></ol>
+<ol><li>Selecione a camada e aplique Efeito › Máscara › CorridorKey. No After em inglês o grupo se chama Keying.</li><li>Clique em <b>Recortar clipe</b>. A barra aparece no próprio efeito.</li><li>No fim, a imagem troca sozinha.</li></ol>
+<figure><img src="img/pt_BR/after.webp" width="671" height="516" alt="After Effects com o clipe recortado e os controles do CorridorKey"><figcaption>O efeito no After, com o recorte pronto.</figcaption></figure>
 <ul><li>Recorta o <b>arquivo</b> da camada. Pré-composição, sólido e imagem parada não são recortados; o estado explica.</li>
 <li>Uma sequência de imagens precisa estar sozinha na pasta.</li>
 <li>“Despill mudou” quer dizer: clique em Recortar clipe de novo.</li>
@@ -233,9 +238,10 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 
 <h2 id="premiere">Premiere Pro</h2>
 <h3>Efeito</h3>
-<ol><li>Aplique Efeitos de vídeo › Keying › CorridorKey.</li>
+<ol><li>No painel Efeitos, procure por CorridorKey e aplique no clipe. Ele fica em Efeitos de vídeo › Plug-ins › Chaveamento.</li>
 <li>Clique em <b>Recortar clipe</b>. <b>O Premiere não diz ao efeito qual é o arquivo, então ele pergunta.</b> Escolha o mesmo vídeo da linha do tempo. Não lembra onde está? Botão direito no clipe › <b>Revelar no Explorer</b>.</li>
 <li>Uma janelinha mostra o andamento. No fim, clique em <b>Detalhes</b> para atualizar a imagem.</li></ol>
+<figure><img src="img/pt_BR/premiere.webp" width="804" height="398" alt="Premiere com o clipe recortado e os controles do CorridorKey"><figcaption>O efeito no Premiere, com o recorte pronto.</figcaption></figure>
 <p>Trocou a mídia do clipe? Recorte de novo. Clipe aninhado, multicâmera e remapeamento com quadros-chave não foram testados.</p>
 <h3>CorridorKey App</h3>
 <p>Uma vez só: Configurações › Plugins › <b>Ativar modo de desenvolvedor</b>, e instale o arquivo <code>CorridorKey.ccx</code> da pasta <code>.ck2-gui/premiere</code>. Na primeira vez o Premiere pede uma permissão. <b>Uma janela preta fica aberta até o fim: não feche.</b> Só vídeos em velocidade normal.</p>
@@ -257,8 +263,9 @@ Use <b>Testar este trecho</b> antes de um clipe longo: ele faz 24 quadros e mede
 
 <h2 id="naotestado">O que não foi testado</h2>
 <div class="t"><table><tr><th>Programa</th><th>Situação</th></tr>
-<tr><td>Nuke 17.1, Windows</td><td>O nó e o script fizeram recortes reais em modo terminal. A janela foi vista poucas vezes.</td></tr>
-<tr><td>Resolve 21.2, After e Premiere, Windows</td><td>Abertos no programa real. Os grupos e nomes desta versão ainda não foram conferidos na tela.</td></tr>
+<tr><td>Nuke 17.1, Windows</td><td>Recorte real feito na janela do NukeX, com os controles desta versão. O menu CorridorKey foi testado só em modo terminal.</td></tr>
+<tr><td>Resolve 21.2 e After 2027, Windows</td><td>Recortes reais feitos no programa, com os controles desta versão. A página Color do Resolve não foi testada.</td></tr>
+<tr><td>Premiere 2027, Windows</td><td>Recorte real feito no programa, com os controles desta versão. O CorridorKey App desta versão não foi aberto.</td></tr>
 <tr><td>Photoshop, Flame</td><td>Nunca abertos no programa real; só em simulação.</td></tr>
 <tr><td>Mac e Linux</td><td>Os plugins desta versão não foram testados neles.</td></tr></table></div>
 
