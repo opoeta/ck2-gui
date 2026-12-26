@@ -381,6 +381,12 @@ def run_task(args: list[str]) -> int:
         elif name == "install-compat":
             from . import gpu
             gpu.install_compat(Path(rest[0]))
+        elif name == "update-check":
+            from . import updater
+            print(json.dumps(updater.check()))
+        elif name == "update-get":
+            from . import updater
+            updater.get(*rest)
         elif name == "fix-reqs":
             print("Wrote", requirements_without_git(Path(rest[0])))
         else:

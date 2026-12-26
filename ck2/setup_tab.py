@@ -28,6 +28,7 @@ from .plat import (APPLE_GPU_WRAPPER, BACKEND, GPU, WRAPPED, IS_MAC, IS_WIN, MAC
                    install_launcher, notify)
 from .host_panel import HostPanel
 from .plugins_panel import PluginsPanel
+from .update_panel import UpdatePanel
 from .roto_models import RotoModelsPanel, roto_env_python
 from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import DEFAULT_TEMP, AppSettings
@@ -423,6 +424,14 @@ class SetupTab(QWidget):
         c1.addWidget(self.lang_row)
         self._lang_tick = QTimer(self, interval=1000)  # a job may start or end while the note shows
         self._lang_tick.timeout.connect(self._language_note)
+        self.updates_box = QWidget()
+        ub = QVBoxLayout(self.updates_box)
+        ub.setContentsMargins(0, 12, 0, 0)
+        ub.setSpacing(6)
+        ub.addWidget(ui.head(tr("Updates")))
+        self.updates = UpdatePanel(self.s, lambda: self.can_restart())
+        ub.addWidget(self.updates)
+        c1.addWidget(self.updates_box)
         c1.addSpacing(12)
         c1.addWidget(ui.head(tr("Engine")))
         form = QFormLayout()

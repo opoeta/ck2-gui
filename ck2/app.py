@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
         self.key.others_working = self._busy_sam
         self.setup.can_restart = lambda: not (self.key.working or self.setup.busy or self._busy_sam())
         self.setup.hosted = bool(host)
+        self.setup.updates_box.setVisible(not host)  # a plugin waits for this window
         self.train.run_started.connect(self.key.kept.close)
         self.setup.runner.busy_changed.connect(lambda on: on and self.key.kept.close())  # it may replace the engine
         self.key.run_started.connect(self.train.shutdown)  # asked first; training is saved
@@ -239,6 +240,14 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.log_btn)
         bl.addWidget(self.now_lbl)
         bl.addWidget(self.last_lbl, 1)
+        self.new_btn = QPushButton()  # a new version; Settings has the rest
+        self.new_btn.setObjectName("logt")
+        self.new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_btn.clicked.connect(lambda: self.tabs.setCurrentWidget(self.setup))
+        self.new_btn.hide()
+        self.setup.updates.found.connect(lambda v: (self.new_btn.setText(tr("Version {version} is available", version=v)),
+                                                    self.new_btn.setVisible(bool(v))))
+        bl.addWidget(self.new_btn)
         bl.addWidget(ui.line(vertical=True))
         eng = QHBoxLayout()
         eng.setSpacing(5)
@@ -456,6 +465,7 @@ class MainWindow(QMainWindow):
         self.mask.shutdown()
         self.remove.shutdown()
         self.train.shutdown()
+        self.setup.updates.shutdown()
         e.accept()
 
 
@@ -500,6 +510,8 @@ def main() -> int:
     w = MainWindow(paths, host)
     w.show()
     QTimer.singleShot(600, w.first_tour)
+    if not host:
+        QTimer.singleShot(3000, w.setup.updates.daily)
     if host:
         w.raise_()
         w.activateWindow()

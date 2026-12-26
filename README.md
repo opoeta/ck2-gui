@@ -38,6 +38,11 @@ Download the file for your system from the
 | Linux (Ubuntu, Fedora, Arch, Gentoo, …) | `CK2-<version>-x86_64.AppImage` | Make it executable (`chmod +x CK2-*.AppImage`, or Properties → Allow executing), then double-click. If it says FUSE is missing, run it with `--appimage-extract-and-run`. |
 | macOS 14+ on Apple Silicon | `CK2-<version>-macOS-arm64.dmg` | Drag **CorridorKey 2.0** to Applications. The first time, macOS blocks it because it isn't notarized: open **System Settings → Privacy & Security** and click **Open Anyway**. |
 
+The app looks for a new version on that page once a day and says so at the bottom of the window; **Settings → Updates**
+has the switch, **Check now** and **Update**. It downloads the file only when you press Update, compares it with the
+SHA-256 GitHub publishes, and installs it when no work is running: on Windows the app closes and opens again, on
+Linux the AppImage is replaced, on a Mac the `.dmg` opens for you to drag. Settings, projects, engine and models stay.
+
 You need your card's driver (Windows/Linux). Nothing else: Python, uv and ffmpeg are inside
 the app. The Windows installer named `-full` (with its `.bin` files next to it) also carries
 PyTorch and the other Python packages. CorridorKey itself and its model files always come from

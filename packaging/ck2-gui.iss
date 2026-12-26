@@ -55,6 +55,14 @@ Name: "{autodesktop}\CorridorKey 2.0"; Filename: "{app}\ck2-gui.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\ck2-gui.exe"; Description: "{cm:LaunchProgram,CorridorKey 2.0}"; Flags: nowait postinstall skipifsilent
+; The app updates itself (ck2/update_panel.py): /SILENT /RELAUNCH=1
+Filename: "{app}\ck2-gui.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
 
 [UninstallDelete]
 ; The engine (~12 GB, in your user folder) and settings are kept; only the app is removed.
