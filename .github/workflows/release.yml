@@ -2,13 +2,19 @@
 #   Windows  CK2-Setup-1.0.0.exe          (installer, Start menu + desktop icon)
 #   Linux    CK2-1.0.0-x86_64.AppImage    (any distro: Ubuntu, Fedora, Arch, Gentoo, …)
 #   macOS    CK2-1.0.0-macOS-arm64.dmg    (Apple Silicon)
-# "Run workflow" on the Actions tab builds the same files without a release.
+# "Run workflow" on the Actions tab builds the same files without a release: all three systems, or only the Mac.
 name: Release ck2-gui
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, like 1.0.0 (empty for a test build)
+      only_mac:
+        description: Only the Mac
+        type: boolean
 
 permissions:
   contents: write
@@ -18,10 +24,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-22.04, name: linux }
-          - { os: windows-2022, name: windows }
-          - { os: macos-15,     name: macos }
+        include: >-
+          ${{ fromJSON(inputs.only_mac && '[{"os":"macos-26","name":"macos"}]' ||
+          '[{"os":"ubuntu-22.04","name":"linux"},{"os":"windows-2022","name":"windows"},{"os":"macos-26","name":"macos"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
@@ -34,8 +39,10 @@ jobs:
 
       - name: Version from the tag
         shell: bash
+        env:
+          ASKED: ${{ inputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; elif [ -n "$ASKED" ]; then V="$ASKED"; else V="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
           sed -i.bak "s/^__version__ = .*/__version__ = \"$V\"/" ck2/__init__.py && rm ck2/__init__.py.bak
           cat ck2/__init__.py
