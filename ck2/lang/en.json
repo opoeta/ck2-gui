@@ -650,6 +650,7 @@
  "Keys only the frame shown, in a temporary folder. The clip's outputs are not touched (T)": "Keys only the frame shown, in a temporary folder. The clip's outputs are not touched (T)",
  "Zoom, background and adjustments apply to all three": "Zoom, background and adjustments apply to all three",
  "Check {i} of {n}": "Check {i} of {n}",
+ "This frame is between two ranges, so it wasn't keyed.": "This frame is between two ranges, so it wasn't keyed.",
  "Pause (Space)": "Pause (Space)",
  "Single": "Single",
  "Curtain": "Curtain",
@@ -1179,6 +1180,6 @@
  "Open it again": "Open it again",
  "Another CorridorKey window or plugin job is open. Close it, then install.": "Another CorridorKey window or plugin job is open. Close it, then install.",
  "Could not install: {error}": "Could not install: {error}",
- "The download failed: {error}": "The download failed: {error}",
- "Downloading version {version}…": "Downloading version {version}…"
+ "Downloading version {version}…": "Downloading version {version}…",
+ "The download failed: {error}": "The download failed: {error}"
 }

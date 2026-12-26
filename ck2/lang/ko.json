@@ -1180,5 +1180,6 @@
  "Open it again": "다시 열기",
  "Another CorridorKey window or plugin job is open. Close it, then install.": "다른 CorridorKey 창이나 플러그인 작업이 열려 있습니다. 닫은 다음 설치하세요.",
  "Could not install: {error}": "설치할 수 없습니다: {error}",
- "Version {version} is available": "버전 {version} 사용 가능"
+ "Version {version} is available": "버전 {version} 사용 가능",
+ "This frame is between two ranges, so it wasn't keyed.": "이 프레임은 두 범위 사이에 있어 키잉되지 않았습니다."
 }

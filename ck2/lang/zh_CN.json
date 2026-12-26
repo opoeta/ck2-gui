@@ -1180,5 +1180,6 @@
  "Open it again": "再次打开",
  "Another CorridorKey window or plugin job is open. Close it, then install.": "另一个 CorridorKey 窗口或插件任务正在运行。请先关闭，再安装。",
  "Could not install: {error}": "无法安装：{error}",
- "Version {version} is available": "版本 {version} 可用"
+ "Version {version} is available": "版本 {version} 可用",
+ "This frame is between two ranges, so it wasn't keyed.": "此帧位于两个范围之间，因此未抠像。"
 }

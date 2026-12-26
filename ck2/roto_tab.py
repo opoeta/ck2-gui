@@ -142,7 +142,7 @@ class RotoWorker(QProcess):
             else:
                 cmd, cb = self._pending or ({}, None)
                 self._pending = None
-                if not msg.get("ok"):
+                if not msg.get("ok") and msg.get("error") != "no frame":  # outside what was keyed: the viewer says so
                     self.log.emit(f"[error] {msg.get('error')}\n")
                 if cb:
                     cb(msg)

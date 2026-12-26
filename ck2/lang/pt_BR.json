@@ -1180,5 +1180,6 @@
  "Open it again": "Abrir de novo",
  "Another CorridorKey window or plugin job is open. Close it, then install.": "Há outra janela do CorridorKey ou um trabalho de plugin aberto. Feche e depois instale.",
  "Could not install: {error}": "Não foi possível instalar: {error}",
- "Version {version} is available": "Versão {version} disponível"
+ "Version {version} is available": "Versão {version} disponível",
+ "This frame is between two ranges, so it wasn't keyed.": "Este quadro fica entre dois trechos, por isso não foi recortado."
 }

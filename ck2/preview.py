@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QProcess, QRectF, Qt, QTimer, Signal
@@ -50,6 +50,7 @@ class Src:
     done: Path | None = None  # the adjusted file, if it has the settings of now
     kind: str = ""         # the button that shows it, on a screen with buttons for that (VIEWS)
     first: int = 0         # its frame 0 is this frame of the clip
+    parts: list = field(default_factory=list)  # several ranges were keyed: its frames that aren't the black between them
     tag: str = ""          # text on the picture, for a screen that isn't about an engine: it is compared with the clip
 
 
@@ -1411,6 +1412,10 @@ class PreviewPane(QWidget):
 
     def _grab(self, slot: int, s: Src, i: int, before: bool):
         self._asked[slot] = None
+        if s.parts and not any(a <= i <= b for a, b in s.parts):  # an empty checkerboard would look like a failed key
+            self._again[slot], self._procs[slot] = False, None
+            self._drawn(slot, None, tr("This frame is between two ranges, so it wasn't keyed."))
+            return
         if s.fine:
             mine = self._asked[slot] = object()
             if self.refine:

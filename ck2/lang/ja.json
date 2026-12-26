@@ -1180,5 +1180,6 @@
  "Open it again": "もう一度開く",
  "Another CorridorKey window or plugin job is open. Close it, then install.": "別の CorridorKey ウィンドウまたはプラグインの処理が開いています。閉じてからインストールしてください。",
  "Could not install: {error}": "インストールできませんでした: {error}",
- "Version {version} is available": "バージョン {version} が利用できます"
+ "Version {version} is available": "バージョン {version} が利用できます",
+ "This frame is between two ranges, so it wasn't keyed.": "このフレームは 2 つの範囲の間にあるため、キーイングされていません。"
 }

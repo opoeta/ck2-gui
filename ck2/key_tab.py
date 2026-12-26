@@ -2092,6 +2092,10 @@ class KeyTab(QWidget):
         pair = self._disk(j)["pair"] if FINE and not old else None
         if pair:
             src += [self._fine_src(FINE_VIEW[k], k, pair, jobs.refine_source(j, s), first=first) for k in FINE_VIEW]
+        if parts := jobs.keyed_parts(j):
+            for x in src:
+                if x.kind not in ("input", "hint"):
+                    x.parts = parts
         if j is self._test_job:
             src += self._test_srcs
         if FINE:
@@ -2114,6 +2118,9 @@ class KeyTab(QWidget):
         first, n = jobs.keyed(j, self.run_settings())
         if j.status == "done" and n > 0 and not first <= self.preview.frame < first + n:
             self.preview.goto(first if self.preview.frame < first else first + n - 1)
+        parts, at = jobs.keyed_parts(j), self.preview.frame - first
+        if j.status == "done" and parts and not any(a <= at <= b for a, b in parts):
+            self.preview.goto(first + next(a for a, _ in parts if a > at))
 
     @staticmethod
     def _outputs(folder: Path, clip: Path, names: dict, at: tuple[int, ...] | None = None, first: int = 0) -> list[Src]:
