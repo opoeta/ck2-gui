@@ -968,6 +968,13 @@ class RotoTab(QWidget):
         super().showEvent(e)
         QTimer.singleShot(0, self._auto_load)
 
+    def _has_work(self, j: Job) -> bool:
+        d = self._roto_dir(j)
+        try:
+            return bool(json.loads((d / "roto.json").read_text()).get("prompts")) and any((d / "frames").glob("*.jpg"))
+        except (OSError, ValueError):
+            return False
+
     def open_clip(self, force: bool = False):
         """The user asked for the clip in the list: with a click in the viewer, the button or the list."""
         idx = self.clip_combo.currentData()
@@ -986,8 +993,9 @@ class RotoTab(QWidget):
         self.view.set_message(self._invite(), tr("Start marking") if self.clip_combo.currentData() is not None else "")
 
     def _auto_load(self):
-        """Opens the clip again after a stop, or when the tab comes back. Never the first time: SAM takes GPU
-        memory and a folder on disk, so a look at the tab doesn't start it."""
+        """Opens the clip again after a stop, or when the tab comes back, and one that has a selection from before:
+        its frames are on disk, and SAM waits until it is used. Never a new clip: SAM takes GPU memory and a folder on
+        disk, so a look at the tab doesn't start it."""
         if not self.isVisible() or self.available() or self.clip_combo.count() == 0:
             return
         if self._extract is not None:
@@ -997,7 +1005,7 @@ class RotoTab(QWidget):
             return
         if self.job is self.key.jobs[idx] and self.nframes:
             return
-        if self.asked is self.key.jobs[idx]:
+        if self.asked is self.key.jobs[idx] or self._has_work(self.key.jobs[idx]):
             self.load_clip()
             return
         if self.nframes:
@@ -1303,7 +1311,7 @@ class RotoTab(QWidget):
         self._refresh_objects()
         self._update_track_status()
         self._arrange()
-        if not self.tracked:
+        if not self.tracked and self.asked is self.job:
             self._open_sam()
         self._update_enabled()
 
@@ -1820,6 +1828,8 @@ class RotoTab(QWidget):
 
     def _say(self, text: str, icon: str, action, kind: str = "", note: str = ""):
         """The button at the bottom and the line above it."""
+        if not self.nframes and self._extract is None and self.clip_combo.currentData() is not None and not self.available():
+            text, icon, action, kind, note = tr("Start marking"), "play", self.open_clip, "", ""  # nothing else can be done yet
         self._action = action
         self.apply_btn.setText(text)
         self.apply_btn.setIcon(ui.icon(icon, ui.C["onacc"], on=ui.C["onacc"]))

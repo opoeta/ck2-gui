@@ -1104,6 +1104,8 @@ def test_visit(td, K, s):
             QApplication.processEvents()
         assert not asked and [f.name for f in clip.parent.iterdir()] == ["clip"] and not t.worker.running()
         assert t.view.msg_item.toPlainText().startswith("clip") and t.view.start_btn.text() == "Start marking" and t.load_btn.text() == "Load clip"
+        t._refresh()
+        assert t.apply_btn.text() == "Start marking" and t.apply_btn.isEnabled()  # never a grey "Track clip" without a reason
         QTest.mouseClick(t.view.viewport(), Qt.MouseButton.LeftButton)
         assert asked == [False] and t.asked is j
         t._auto_load()  # asked for once: after a stop it opens again by itself
@@ -1115,6 +1117,20 @@ def test_visit(td, K, s):
         old.rmdir()
         t.release()
         assert t.asked is None
+        t._auto_load()
+        assert len(asked) == 2
+        (old / "frames").mkdir(parents=True)  # a selection from before opens by itself, and SAM doesn't
+        (old / "frames" / "000000.jpg").write_bytes(b"x")
+        (old / "roto.json").write_text(json.dumps({"prompts": {"1": {"0": {"points": [[1, 1]], "labels": [1]}}}}))
+        t._auto_load()
+        assert len(asked) == 3 and t.asked is None
+        del t.load_clip
+        t._auto_load()
+        assert t.nframes == 1 and not t.worker.running()
+        t._refresh()
+        assert t.apply_btn.isEnabled() and t.apply_btn.text() != "Start marking"
+        t.shutdown()  # what draws the matte
+        shutil.rmtree(old)
         t.close()
     roto_tab.RotoTab._tabs.clear()
     k.shutdown()
