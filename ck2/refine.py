@@ -21,6 +21,7 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from collections import OrderedDict, deque
@@ -150,6 +151,7 @@ class Clip:
 
     def __init__(self, path: str):
         self.path = Path(path)
+        self._run, self._at, self._idle, self._lock = None, None, None, threading.Lock()
         self.files = sorted(f for f in self.path.iterdir() if f.suffix.lower() in IMAGES) if self.path.is_dir() else None
         if self.files is not None:
             self.n, self.exr = len(self.files), bool(self.files) and self.files[0].suffix.lower() == ".exr"
@@ -177,7 +179,7 @@ class Clip:
         data = p.stdout.read(self.w * self.h * 6)
         if len(data) < self.w * self.h * 6:
             return None
-        return np.frombuffer(data, "<u2").reshape(self.h, self.w, 3).astype(np.float32) / 65535
+        return np.divide(np.frombuffer(data, "<u2").reshape(self.h, self.w, 3), np.float32(65535), dtype=np.float32)
 
     def stamp(self, i: int) -> tuple:
         f = self.files[i] if self.files is not None else self.path
@@ -186,10 +188,7 @@ class Clip:
 
     def read(self, i: int):
         if self.files is None:
-            p = self._open("-ss", f"{max(0.0, (i - 0.4) / self.fps):.4f}", frames=1)  # as the viewer does
-            im = self._next(p)
-            p.stdout.close()
-            p.wait()
+            im = self._read_video(i)
         else:
             im = cv2.imread(str(self.files[i]), cv2.IMREAD_UNCHANGED)
             if im is not None:
@@ -199,6 +198,43 @@ class Clip:
         if im is None:
             raise RuntimeError(f"can't read frame {i + 1} of {self.path}")
         return im
+
+    def _read_video(self, i: int):
+        """One ffmpeg for each frame, but one for all of them while they are asked for in order: starting it takes
+        longer than the rest of a frame, and the viewer plays them."""
+        with self._lock:
+            if self._run is None or i != self._at:
+                self._stop()
+                p = self._open("-ss", f"{max(0.0, (i - 0.4) / self.fps):.4f}",  # as the viewer does
+                               frames=None if i == self._at else 1)
+                im = self._next(p)
+                if i == self._at:
+                    self._run = p
+                else:
+                    p.stdout.close()
+                    p.wait()
+            else:
+                im = self._next(self._run)
+            self._at = i + 1
+            if self._run is not None:
+                if self._idle:
+                    self._idle.cancel()
+                self._idle = threading.Timer(1, self._leave)  # an open file can't be replaced on Windows
+                self._idle.daemon = True
+                self._idle.start()
+            return im
+
+    def _leave(self):
+        with self._lock:
+            if threading.current_thread() is self._idle:  # else a frame was read while this waited
+                self._stop()
+
+    def _stop(self):
+        if self._run is not None:
+            self._run.kill()
+            self._run.wait()  # before its pipe closes, or it complains in the log
+            self._run.stdout.close()
+            self._run = None
 
     def each(self, pool, first=0):
         """All frames from `first` on, in order, read ahead."""
@@ -211,8 +247,8 @@ class Clip:
                 yield im
         finally:
             p.kill()
-            p.stdout.close()
             p.wait()
+            p.stdout.close()
 
 
 def ahead(pool, fn, items, most=8):
@@ -255,6 +291,7 @@ class Worker:
 
     def __init__(self):
         self.clips, self.kept, self.size = {}, OrderedDict(), 0
+        self.reader = ThreadPoolExecutor(1)
 
     def clip(self, path, make=None):
         """Read again when the file or folder changed."""
@@ -299,6 +336,11 @@ class Worker:
         alpha, fg, i = self.clip(m["alpha"]), self.clip(m["fg"]), m["frame"]
         if not 0 <= i < min(alpha.n, fg.n):
             return dict(ok=False, error="no frame")
+        linear = fg.exr or bool(m.get("linear"))
+        color = lambda: to_linear(fg.read(i)) if linear and not fg.exr else fg.read(i)  # noqa: E731
+        key = (*fg.stamp(i), linear)
+        if m["view"] != "alpha" and (key, 1) not in self.kept:
+            color = self.reader.submit(color).result  # both files at once: reading is half of the time
         h, w = self.frame(alpha.stamp(i), lambda: plane(alpha.read(i)), 1).shape
         scale = min(1.0, m["max"] / max(w, h)) if m.get("max") else 1.0
         matte = lambda k: self.frame(alpha.stamp(k), lambda: plane(alpha.read(k)), scale)  # noqa: E731
@@ -310,16 +352,13 @@ class Worker:
             v = (a * 255 + 0.5).astype(np.uint8)
             im = np.dstack([v, v, v, np.full_like(v, 255)])
         else:
-            linear = fg.exr or bool(m.get("linear"))
             src = None
             if p["restore"] > 0 and m.get("source"):
                 s = self.clip(m["source"]["path"], {**m["source"], "to_linear": linear})
                 if s.clip.n:
                     k = min(s.clip.n - 1, s.first + i)
                     src = self.frame((*s.clip.stamp(k), linear, s.linear), lambda: s.read(i), scale)
-            color = self.frame((*fg.stamp(i), linear), lambda: to_linear(fg.read(i)) if linear and not fg.exr
-                               else fg.read(i), scale)
-            c = refine_color(color, a, src, p, scale)
+            c = refine_color(self.frame(key, color, scale), a, src, p, scale)
             im = np.dstack([screen8(c, linear), (a * 255 + 0.5).astype(np.uint8)])
         im.tofile(m["out"])
         return dict(ok=True, w=im.shape[1], h=im.shape[0], scale=im.shape[1] / w,

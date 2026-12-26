@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -732,6 +733,7 @@ class PreviewPane(QWidget):
         self._small = self._bare = False
         self.refine = None  # set by the screen: (slot, Src, its frame, before, small, answer(QImage | None, text))
         self._asked: list[object | None] = [None] * 3  # the newest request to it, for each slot
+        self._due = 0.0  # when the next of them is to be seen
         self._walk: set[int] | None = None  # playing frames that refine.py draws: the slots still to come
         self.spans: list[list[int]] = []  # the ranges to key, on the timeline
         self.spans_free = False  # they can be changed now
@@ -1471,13 +1473,15 @@ class PreviewPane(QWidget):
         if self._walk is not None:
             self._walk.discard(slot)
             if not self._walk:
-                QTimer.singleShot(0, self._next_step)
+                now = time.monotonic()
+                self._due = max(now, self._due + 1 / (self.fps or 24))  # never faster than the clip
+                QTimer.singleShot(round(1000 * (self._due - now)), self._next_step)
 
     # ------------------------------------------------------------ playback
 
     def _next_step(self):
-        """shortcut: adjusted frames play as fast as refine.py draws them, slower than the clip; once applied, the
-        file itself plays at the clip's speed."""
+        """shortcut: adjusted frames play as fast as refine.py draws them, which for big pictures is slower than the
+        clip; once applied, the file itself plays at the clip's speed."""
         if self._walk is None:
             return
         if self.frame >= self._ends()[1]:
@@ -1519,7 +1523,7 @@ class PreviewPane(QWidget):
             self.frame = a
         slots = self._slots()
         if any(s.fine and s.at is None and (before or not s.done) for s, _, before in slots.values()):
-            self._walk = {-1}
+            self._walk, self._due = {-1}, time.monotonic()
             self._play_icon(True)
             self.frame -= 1  # the first step comes back to it
             self._next_step()

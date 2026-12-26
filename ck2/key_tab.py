@@ -1150,7 +1150,7 @@ class KeyTab(QWidget):
             self.status_line.set("warn", tr("An earlier key of this clip came out empty, so it isn't shown. Key the clip again."))
             return
         if found and not all(c.seen for c, *_ in found):
-            total, seen = self._disk(j)["check"]["count"], sum(c.seen for c, *_ in found)
+            total, seen = self._measured_n(j), sum(c.seen for c, *_ in found)
             self.status_line.set("warn", tr("Keyed. <b>Frames to check: {n} of {total}</b> (seen: {seen}).", n=len(found),
                                             total=total, seen=seen) if seen else
                                  tr("Keyed. <b>Frames to check: {n} of {total}</b>.", n=len(found), total=total))
@@ -2387,6 +2387,10 @@ class KeyTab(QWidget):
         first = jobs.keyed(j, self.run_settings())[0] if d else 0
         self.preview.set_checks([c for c, *_ in found or ()], [first + i for i in d["cuts"]] if d else [], self._tab() == "fine")
 
+    def _measured_n(self, j: Job) -> int:
+        """The frames that were keyed: those between two ranges are only black in the file."""
+        return sum(b - a + 1 for a, b in jobs.keyed_parts(j)) or self._disk(j)["check"]["count"]
+
     def _check_next(self):
         """The next clip that was keyed, once nothing else runs: neither the key nor what goes back to another
         program waits for this."""
@@ -2447,7 +2451,7 @@ class KeyTab(QWidget):
                 self.log.line(tr("The frames of {name} could not be checked. The key itself is fine.", name=j.name))
             else:
                 self.log.line(tr("Frames to check in {name}: {n} of {total} (measured in {s} s).", name=j.name, n=len(found),
-                                 total=self._disk(j)["check"]["count"], s=round(time.monotonic() - now[1])))
+                                 total=self._measured_n(j), s=round(time.monotonic() - now[1])))
                 empty = self._disk(j)["check"].get("empty")
                 if empty and not j.empty:
                     self.log.line("[warn] " + self._empty_text(j))

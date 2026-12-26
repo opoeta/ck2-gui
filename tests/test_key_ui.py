@@ -298,6 +298,7 @@ def test_span(td, K, s):
     again.shutdown()
     j.made = jobs.recipe(j, rs)
     assert jobs.keyed_parts(j) == [[0, 2], [4, 5], [8, 8]] and jobs.keyed(j, rs) == (0, 9)
+    assert k._measured_n(j) == 6
     # between two ranges the viewer says why there is no picture, and a run ends on a frame that was keyed
     j.status, pane.count = "done", 10
     k._disks.clear()

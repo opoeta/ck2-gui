@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -215,6 +216,11 @@ def test_video(td):
     in_order = R.Clip(str(fg))
     with R.ThreadPoolExecutor(1) as pool:
         for i, im in enumerate(in_order.each(pool)):
+            assert np.array_equal(im, in_order.read(i)), i
+            assert i == 0 or in_order._run  # asked for in order: one ffmpeg for all of them
+        time.sleep(1.5)
+        assert in_order._run is None  # and it lets go of the file by itself
+        for i, im in reversed(list(enumerate(in_order.each(pool)))):
             assert np.array_equal(im, in_order.read(i)), i
     w = Worker()
     made = R.Clip(str(outs["alpha"]))
