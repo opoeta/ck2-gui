@@ -106,7 +106,7 @@ class RemoveTab(RotoTab):
     GROUP_TEXT = N_("1 · Select what to remove")
     POINT_TIP = N_("Click what you want to remove. Right-click to take an area out of the selection.")
     ADD_TIP = N_("Add another object to remove.")
-    EMPTY_TEXT = N_("Select what to remove with a point, a box or a lasso.")
+    EMPTY_TEXT = N_("Select what to remove with a point, a box, a lasso or the wand.")
     FIRST_TEXT = N_("Select what to remove first.")
     RESET_TEXT = N_("This deletes the selection, the tracked masks, the painting and what the AI made for {name}. "
                     "Clips you saved stay. You cannot undo this.")
@@ -547,6 +547,7 @@ class RemoveTab(RotoTab):
         if tool in TOOLS and tool in self.tool_btns:
             self.tool_btns[tool].setChecked(True)
             self.view.set_tool(tool)
+            self._show_things()
             self._go(False)
             self._help()
             if not self._quiet:

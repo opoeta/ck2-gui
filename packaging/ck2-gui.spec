@@ -25,6 +25,7 @@ datas = [
     (str(ROOT / "ck2" / "check.py"), "ck2"),  # run by the engine's own Python
     (str(ROOT / "ck2" / "licenses"), "ck2/licenses"),    # texts of the models' licences
     (str(ROOT / "ck2" / "extra_models.py"), "ck2"),
+    (str(ROOT / "ck2" / "things.py"), "ck2"),
     (str(ROOT / "ck2" / "tunet"), "ck2/tunet"),          # TuNet: run by the engine's own Python
     (str(ROOT / "ck2" / "lang"), "ck2/lang"),
     (str(ROOT / "manual"), "manual"),                    # opened by Help / F1

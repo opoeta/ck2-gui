@@ -28,6 +28,9 @@ Commands
                                            -> progress..., {ok, frames, seconds, each}
                                            (the same, but only the pictures for the hole: clean.py puts them into
                                            the clip. Goes on where an earlier run stopped)
+  things {frame}                           -> {ok, things: [{kind, regions}]}   (the magic wand, see things.py)
+  thing_at {frame, x, y}                   -> {ok, regions}
+  snap {frame, line, reach, closed}        -> {ok, line}   (the magnetic lasso)
   quit
 
 `objects` = {"<obj id>": {"<frame>": {"points": [[x, y], ...], "labels": [1|0, ...],
@@ -136,6 +139,7 @@ class Roto:
         if not self.frames:
             raise ValueError(f"no frames in {frames_dir}")
         self.objects = {}
+        self._wand = self._edges = None  # (frame, what it needs) of the wand and of the magnetic lasso
         self.session = None  # the clip of before leaves the memory first
         s = self.proc.init_video_session(inference_device=self.device, video_storage_device="cpu", dtype=self.dtype)
         n = len(self.frames)
@@ -207,6 +211,27 @@ class Roto:
             o = self.model(inference_session=self.session, frame_idx=int(frame))
             self._mask_png(o, int(frame), Path(out))
         return {"frame": frame, "out": out}
+
+    def _of_frame(self, name: str, frame: int, make):
+        if getattr(self, name) is None or getattr(self, name)[0] != frame:
+            setattr(self, name, (frame, make(self.frames[frame])))
+        return getattr(self, name)[1]
+
+    def things(self, frame: int):
+        import things as T
+        with torch.inference_mode():
+            return {"things": self._of_frame("_wand", frame, lambda p: T.Wand(self, p)).all()}
+
+    def thing_at(self, frame: int, x: float, y: float):
+        import things as T
+        with torch.inference_mode():
+            return {"regions": self._of_frame("_wand", frame, lambda p: T.Wand(self, p)).at(x, y)}
+
+    def snap(self, frame: int, line: list, reach: float, closed: bool):
+        import things as T
+        from PIL import Image
+        edge = self._of_frame("_edges", frame, lambda p: T.edges(np.asarray(Image.open(p).convert("RGB"))))
+        return {"line": T.snap(edge, line, reach, closed)}
 
     def track(self, objects: dict, out_dir: str, objects_dir: str | None = None, hold: bool = False):
         out = Path(out_dir)

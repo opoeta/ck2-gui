@@ -1083,6 +1083,69 @@ def test_raw(td, K, s):
         os.environ["CK2_RAW"] = old_exe
 
 
+def test_wand(td, K, s):
+    """The wand adds what is under the click, whole; the magnetic lasso adds the line that the edge gave it."""
+    from PySide6.QtCore import QPointF
+    from ck2.mask_tab import MaskTab
+    (td / "wand").mkdir()
+    k = K.KeyTab(s)
+    k.add_paths([frames(td / "wand" / "clip")])
+    t = MaskTab(s, k)
+    t.job, t.dir, t.nframes, t.frame, sent = k.jobs[-1], td / "wand" / "roto", 2, 0, []
+    t._ready_for_prompts = t._sam_open = lambda: True
+    t._prompts_changed = lambda: None
+    t.worker.send = lambda cb, **cmd: sent.append((cb, cmd))
+    square = lambda a, b: [{"poly": [[a, a], [b, a], [b, b], [a, b]], "op": 1, "exact": True}]
+    t._set_tool("wand")
+    t._find_things()
+    t._find_things()  # one at a time
+    (cb, cmd), = sent
+    assert cmd == {"cmd": "things", "frame": 0}
+    cb({"ok": True, "things": [{"kind": "person", "regions": square(0, 90)}, {"kind": "animal", "regions": square(10, 30)}]})
+    assert len(t.view._things) == 2 and t.view.thing(QPointF(20, 20))[1] == square(10, 30)  # the small one in front
+    regions = lambda: t._entry()["regions"]
+    t._on_click(20, 20, 1)
+    t._on_click(60, 60, 0)
+    assert regions() == square(10, 30) + [dict(square(0, 90)[0], op=0)] and not t._entry()["points"]
+    t._on_click(95, 95, 1)  # nothing known there: SAM is asked
+    cb, cmd = sent.pop()
+    assert cmd == {"cmd": "thing_at", "frame": 0, "x": 95, "y": 95}
+    cb({"ok": True, "regions": []})
+    assert len(regions()) == 2
+    cb({"ok": True, "regions": square(92, 99)})
+    assert len(regions()) == 3
+    t.frame = 1
+    cb({"ok": True, "regions": square(92, 99)})  # an answer for the frame of before
+    assert not regions()
+    t._show_things()
+    assert not t.view._things
+    sent.clear()
+    t._find_things()
+    sent.pop()[0]({"ok": False, "error": "offline"})  # no endless tries
+    t._find_things()
+    assert not sent
+    t._set_tool("magnet")
+    drawn = [[0, 0], [9, 0], [9, 9]]
+    t._on_drawing(drawn)
+    t._on_drawing(drawn + [[0, 9]])
+    t._on_drawing(drawn + [[0, 9], [0, 5]])
+    (cb, cmd), = sent
+    assert cmd["cmd"] == "snap" and cmd["line"] == drawn and not cmd["closed"]
+    cb({"ok": True, "line": drawn})
+    assert len(sent) == 2 and len(sent[1][1]["line"]) == 5  # only the newest of those that waited
+    t._on_lasso(drawn, 1)
+    assert sent[-1][1]["closed"]
+    sent[-1][0]({"ok": True, "line": [[1, 1], [8, 1], [8, 8]]})
+    sent[-1][0]({"ok": False, "error": "stopped"})  # the line of the hand is kept
+    assert [r["poly"] for r in regions()] == [[[1, 1], [8, 1], [8, 8]], drawn] and all(r["exact"] for r in regions())
+    t._set_tool("point")
+    del t.worker.send
+    t.shutdown()
+    k.jobs.clear()
+    k._save_queue()
+    k.shutdown()
+
+
 def test_visit(td, K, s):
     """A look at Mask or Remove starts no model and makes no folder; a click in the viewer does."""
     from PySide6.QtTest import QTest
@@ -1345,6 +1408,7 @@ with tempfile.TemporaryDirectory() as td:
     test_blue(td, K, s)
     test_outputs(td, K)
     test_raw(td, K, s)
+    test_wand(td, K, s)
     test_visit(td, K, s)
     test_mask(td, K, s)
     test_remove(td, K, s)

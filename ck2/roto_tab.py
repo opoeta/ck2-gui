@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QProcess, QProcessEnvironment, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+    QBrush, QColor, QCursor, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
     QRegion, QShortcut, QTextOption,
 )
 from PySide6.QtWidgets import (
@@ -179,6 +179,7 @@ class RotoView(QGraphicsView):
     clicked = Signal(float, float, int)        # x, y, label (1 include / 0 exclude)
     boxed = Signal(float, float, float, float)
     lassoed = Signal(list, int)                # polygon [[x, y], ...], op (1 add / 0 cut away)
+    drawing = Signal(list)                     # the magnetic lasso so far
     painted = Signal(list, int)                # a stroke of the brush [[x, y], ...], op (1 paint / 0 erase)
     sized = Signal(float)                      # the brush, in pixels of the picture
     zoomed = Signal(float)                     # screen pixels for one of the picture; 0: fitted
@@ -212,7 +213,8 @@ class RotoView(QGraphicsView):
         self._lasso_item = None
         self._lasso_op = 1
         self._fit = True
-        self.tool = "point"  # point / box / lasso / brush / eraser
+        self.tool = "point"  # point / box / lasso / magnet / wand / brush / eraser
+        self._things: list = []  # (path, regions, item) of what the wand found on this frame, the smallest first
         self.brush, self.soft = 40.0, 0.5  # its width in pixels of the picture, and the soft part of it
         self._stroke = None  # (points, op, item) while painting
         self._sizing = None  # Shift+drag: where it started and the width then
@@ -248,6 +250,35 @@ class RotoView(QGraphicsView):
         self._ring(None)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor if tool != "point"
                                   else Qt.CursorShape.ArrowCursor)
+
+    def set_things(self, things: list[dict]):
+        for *_, it in self._things:
+            self.scene().removeItem(it)
+        self._things = []
+        kinds = {"person": tr("Person"), "animal": tr("Animal")}
+        for t in things:
+            path = QPainterPath()
+            for g in t["regions"]:
+                path.addPolygon(QPolygonF([QPointF(x, y) for x, y in g["poly"]]))
+                path.closeSubpath()
+            it = QGraphicsPathItem(path)
+            it.setToolTip(kinds.get(t["kind"], tr("Object")))
+            it.setZValue(5)
+            self.scene().addItem(it)
+            self._things.append((path, t["regions"], it))
+        self._things.sort(key=lambda t: t[0].boundingRect().width() * t[0].boundingRect().height())
+        self._point_out(self.mapToScene(self.viewport().mapFromGlobal(QCursor.pos())))
+
+    def thing(self, at: QPointF):
+        return next((t for t in self._things if t[0].contains(at)), None)
+
+    def _point_out(self, at: QPointF):
+        over = self.thing(at)
+        for t in self._things:
+            pen = QPen(QColor("#FFD54F") if t is over else QColor(255, 255, 255, 150), 2 if t is over else 1.25)
+            pen.setCosmetic(True)
+            t[2].setPen(pen)
+            t[2].setBrush(QColor(255, 213, 79, 70) if t is over else QBrush())
 
     def _place_start(self):
         b, r = self.start_btn, self.viewport().rect()
@@ -370,10 +401,10 @@ class RotoView(QGraphicsView):
         if e.button() == Qt.MouseButton.MiddleButton:
             self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
             return super().mousePressEvent(e)
-        if self.tool == "lasso" and e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+        if self.tool in ("lasso", "magnet") and e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             cut = e.button() == Qt.MouseButton.RightButton or bool(mods & Qt.KeyboardModifier.AltModifier)
             self._lasso_op = 0 if cut else 1
-            self._lasso = [p]
+            self._lasso, self._snapped = [p], ([], 0)
             self._lasso_item = QGraphicsPathItem()
             col = QColor("#ff5252" if cut else "#3ddc84")
             self._lasso_item.setPen(QPen(col, 2))
@@ -417,11 +448,23 @@ class RotoView(QGraphicsView):
             last = self._lasso[-1]
             if (p - last).manhattanLength() * self.transform().m11() >= 3:  # ~3 screen pixels apart
                 self._lasso.append(p)
-                path = QPainterPath()
-                path.addPolygon(QPolygonF(self._lasso))
-                self._lasso_item.setPath(path)
+                self.show_lasso([], 0)
+                if self.tool == "magnet":
+                    self.drawing.emit([[q.x(), q.y()] for q in self._lasso])
             return
+        self._point_out(p)
         super().mouseMoveEvent(e)
+
+    def show_lasso(self, snapped: list, n: int):
+        """The line being drawn: its first n points are where the magnet put them."""
+        if self._lasso is None:
+            return
+        if n:
+            self._snapped = [QPointF(x, y) for x, y in snapped], n
+        line, n = self._snapped
+        path = QPainterPath()
+        path.addPolygon(QPolygonF(line + self._lasso[n:]))
+        self._lasso_item.setPath(path)
 
     def mouseReleaseEvent(self, e):
         self._sizing = None
@@ -533,7 +576,7 @@ class RotoTab(QWidget):
     GROUP_TEXT = N_("1 · Select what to keep")
     POINT_TIP = N_("Click what you want to keep. Right-click to take an area out of the selection.")
     ADD_TIP = N_("Add another person or prop. All objects are combined into one matte.")
-    EMPTY_TEXT = N_("Select what to keep with a point, a box or a lasso.")
+    EMPTY_TEXT = N_("Select what to keep with a point, a box, a lasso or the wand.")
     FIRST_TEXT = N_("Select what to keep first.")
     RESET_TEXT = N_("This deletes the selection and the tracked masks for {name}. You cannot undo this.")
     WORK = ("live", "masks", "objects", "matte")  # what goes with it, in the working folder
@@ -577,6 +620,11 @@ class RotoTab(QWidget):
         self._extract: QProcess | None = None
         self._tick = QTimer(self, singleShot=True, interval=80)
         self._tick.timeout.connect(self._refresh)
+        self._found: dict[int, list] = {}  # what the wand found on each frame
+        self._looking = self._snapping = False
+        self._drawn: list | None = None  # the magnetic lasso, as it is now, while an older one is being moved
+        self._look = QTimer(self, singleShot=True, interval=150)
+        self._look.timeout.connect(self._find_things)
         self._clock = QTimer(self)  # playing where the mask is edited
         self._clock.timeout.connect(self._next_frame)
         self._save_timer = QTimer(self, singleShot=True, interval=600)
@@ -619,7 +667,11 @@ class RotoTab(QWidget):
                 ("point", tr("Point") + "  P", tr(self.POINT_TIP)),
                 ("box", tr("Box") + "  B", tr("Drag a rectangle around an object or area.")),
                 ("lasso", tr("Lasso") + "  L", tr("Draw around an area to add it; right-drag or {alt}+drag "
-                                                  "subtracts an area.", alt=alt))):
+                                                  "subtracts an area.", alt=alt)),
+                ("magnet", tr("Magnetic") + "  M", tr("Draw close to an edge: the line sticks to it. Right-drag or "
+                                                      "{alt}+drag subtracts.", alt=alt)),
+                ("wand", tr("Wand") + "  W", tr("Finds people, animals and objects. Click one to add all of it; "
+                                                "right-click subtracts it."))):
             self.tool_btns[key] = seg.add(key, text, key, tip)
         seg.picked.connect(self._set_tool)
         tools.addWidget(seg)
@@ -656,6 +708,7 @@ class RotoTab(QWidget):
         self.view.clicked.connect(self._on_click)
         self.view.boxed.connect(self._on_box)
         self.view.lassoed.connect(self._on_lasso)
+        self.view.drawing.connect(self._on_drawing)
         self.view.wanted.connect(self._wanted_clip)
         self.view.setAcceptDrops(False)  # the screen takes them
         self.setAcceptDrops(True)
@@ -850,7 +903,9 @@ class RotoTab(QWidget):
                         (QKeySequence(Qt.Key.Key_Right), lambda: self.goto(self.frame + 1)),
                         (QKeySequence(Qt.Key.Key_P), lambda: self._set_tool("point")),
                         (QKeySequence(Qt.Key.Key_B), lambda: self._set_tool("box")),
-                        (QKeySequence(Qt.Key.Key_L), lambda: self._set_tool("lasso"))):
+                        (QKeySequence(Qt.Key.Key_L), lambda: self._set_tool("lasso")),
+                        (QKeySequence(Qt.Key.Key_M), lambda: self._set_tool("magnet")),
+                        (QKeySequence(Qt.Key.Key_W), lambda: self._set_tool("wand"))):
             sc = QShortcut(seq, left)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
@@ -927,6 +982,9 @@ class RotoTab(QWidget):
         self.s.set(f"{self.ns}/tool", tool)
         self._go(False)
         self._help()
+        if tool == "wand" and self.nframes and not self._sam_open() and not self.working():
+            self._open_sam()  # it finds them, then
+        self._show_things()
 
     @staticmethod
     def _keys(*pairs) -> str:
@@ -944,6 +1002,9 @@ class RotoTab(QWidget):
                           "<b>Right-click</b>: subtract"),
                 "lasso": tr("<b>Draw</b>: add an area · <b>Right-drag</b> or <b>{alt}+drag</b>: subtract an area",
                             alt="⌥" if IS_MAC else "Alt"),
+                "magnet": tr("<b>Draw</b> close to an edge: the line sticks to it · <b>Right-drag</b> or "
+                             "<b>{alt}+drag</b>: subtract", alt="⌥" if IS_MAC else "Alt"),
+                "wand": tr("<b>Click</b> a person, an animal or an object: add all of it · <b>Right-click</b>: subtract"),
             }.get(self.view.tool, tr("<b>Click</b>: add to the selection · <b>Right-click</b>: subtract · "
                                      "<b>Shift+drag</b>: box"))
             common = tr("<b>{undo}</b>: undo · <b>Wheel</b>: zoom · <b>Middle-drag</b>: pan · "
@@ -1335,6 +1396,8 @@ class RotoTab(QWidget):
                 self.log.line(tr("Clip ready. Frames: {n}. Working size: {w}×{h}.", n=r["frames"], w=r["w"],
                                  h=r["h"]))
                 self._update_track_status()
+                self._found, self._looking, self._snapping = {}, False, False
+                self._show_things()
                 if self._has_prompts(self.frame) and (self._base is None or self._changed_state()):
                     self._request_prompt_mask()
                 then, self._after = self._after, None
@@ -1365,6 +1428,7 @@ class RotoTab(QWidget):
         self.view.set_frame(pix)
         self._show_overlay()
         self._show_marks()
+        self._show_things()
         self._show_frame_number()
         if self.pages.currentIndex() and self.pane.frame != i:
             self.pane.goto(i)
@@ -1430,6 +1494,9 @@ class RotoTab(QWidget):
     def _on_click(self, x, y, label):
         if not self._ready_for_prompts():
             return
+        if self.view.tool == "wand":
+            self._on_wand(x, y, int(label))
+            return
         self._snapshot()
         e = self._entry()
         e["points"].append([round(x, 1), round(y, 1)])
@@ -1446,9 +1513,76 @@ class RotoTab(QWidget):
     def _on_lasso(self, poly, op):
         if not self._ready_for_prompts():
             return
+        if self.view.tool != "magnet":
+            self._add_regions([{"poly": poly, "op": int(op), "exact": self.exact_cb.isChecked()}])
+            return
+        self._drawn = None
+
+        def moved(r, was=(self.frame, self.obj)):
+            if was == (self.frame, self.obj):
+                line = r.get("line") or []
+                self._add_regions([{"poly": line if len(line) > 2 else poly, "op": int(op), "exact": True}])
+        self.worker.send(moved, cmd="snap", frame=self.frame, line=poly, reach=self._reach(), closed=True)
+
+    def _add_regions(self, regions: list[dict]):
         self._snapshot()
-        self._entry()["regions"].append({"poly": poly, "op": int(op), "exact": self.exact_cb.isChecked()})
+        self._entry()["regions"] += regions
         self._prompts_changed()
+
+    def _reach(self) -> float:
+        """How far from the line the magnet looks for an edge: 14 pixels of the screen, in those of the picture."""
+        return min(60.0, 14 / max(self.view.transform().m11(), 1e-3))
+
+    def _on_drawing(self, line: list):
+        """The line so far sticks to the edge. One at a time; of those that wait only the newest counts."""
+        if not self._sam_open() or self.working():
+            return
+        self._drawn = line
+        if self._snapping:
+            return
+        self._snapping, self._drawn = True, None
+
+        def moved(r):
+            self._snapping = False
+            if r.get("ok"):
+                self.view.show_lasso(r["line"], len(line))
+            if self._drawn:
+                self._on_drawing(self._drawn)
+        self.worker.send(moved, cmd="snap", frame=self.frame, line=line, reach=self._reach(), closed=False)
+
+    def _show_things(self):
+        """The outlines the wand can pick on this frame; it looks for them when the frame stays on screen."""
+        on = self.view.tool == "wand" and self.nframes > 0
+        self.view.set_things(self._found.get(self.frame, []) if on else [])
+        if on and self.frame not in self._found:
+            self._look.start()
+
+    def _find_things(self):
+        if self.view.tool != "wand" or self._looking or not self._sam_open() or self.working() or self.frame in self._found:
+            return
+        self._looking, frame, found = True, self.frame, self._found
+
+        def done(r):
+            self._looking = False
+            found[frame] = r.get("things") or []  # after an error a click still asks SAM
+            if not r.get("ok"):
+                self.log.line(tr("The wand could not look for people, animals and objects: {err}. A click still "
+                                 "selects what is under it.", err=r.get("error", "")))
+            self._show_things()
+        self.worker.send(done, cmd="things", frame=frame)
+
+    def _on_wand(self, x: float, y: float, op: int):
+        def add(regions):
+            self._add_regions([dict(g, op=op) for g in regions])
+        hit = self.view.thing(QPointF(x, y))
+        if hit:
+            add(hit[1])
+            return
+
+        def done(r, was=(self.frame, self.obj)):
+            if r.get("regions") and was == (self.frame, self.obj):
+                add(r["regions"])
+        self.worker.send(done, cmd="thing_at", frame=self.frame, x=x, y=y)
 
     def _ready_for_prompts(self) -> bool:
         if not self.nframes or self.working():
@@ -1802,11 +1936,19 @@ class RotoTab(QWidget):
         small = self.window().width() < 1400
         self.pane.set_small(small)
         self._show_lbl.setVisible(not small)
-        style = Qt.ToolButtonStyle.ToolButtonIconOnly if small else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        QTimer.singleShot(0, self, self._fit_tools)  # the bar gets its new width after this
         for b in self.tool_btns.values():
-            b.setToolButtonStyle(style)
             if not b.toolTip().startswith(b.text()):
                 b.setToolTip(f"{b.text()}\n{b.toolTip()}")  # the name and the key, where only the icon shows
+
+    def _fit_tools(self):
+        """The tools' names, where all of them fit in this language; else only the icons."""
+        S, tools = Qt.ToolButtonStyle, self.tool_btns.values()
+        for b in tools:
+            b.setToolButtonStyle(S.ToolButtonTextBesideIcon)
+        if self.window().width() < 1400 or self.tools.sizeHint().width() > self.tools.parentWidget().width():
+            for b in tools:
+                b.setToolButtonStyle(S.ToolButtonIconOnly)
 
     # ================================================================ what the clip needs next
 

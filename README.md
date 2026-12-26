@@ -153,6 +153,9 @@ The screens pick the same way, on any frame (the toolbar above the picture, or i
 - **Lasso (L):** draw around an area to add it; **right-drag** or **Alt/⌥-drag** cuts an area
   away. With **Lasso: exact edge** ticked, the outline you drew is the edge; untick it to let
   SAM find the real edge of what's inside the lasso.
+- **Magnetic (M):** a lasso that sticks to the strongest edge near the line. Right-drag or Alt/⌥-drag cuts.
+- **Wand (W):** outlines the people, animals and objects of the frame (365 kinds); click one to add all of it,
+  right-click to take it away. On anything else a click asks SAM. The first time it downloads D-FINE (80 MB).
 - Ctrl+Z undoes, the wheel zooms, middle-drag pans, ←/→ step through frames.
 
 The mask shows straight away. Then **Track through the whole clip**, scrub through it, fix any
@@ -312,7 +315,7 @@ the other UI.
 
 ## Licence
 
-SAM 2.1 (code and checkpoints) is Apache 2.0. SAM 3 is Meta's, under the SAM Licence (gated
+SAM 2.1 (code and checkpoints) and D-FINE (the wand's detector) are Apache 2.0. SAM 3 is Meta's, under the SAM Licence (gated
 on Hugging Face). MatAnyone 2 is S-Lab's (NTU S-Lab License 1.0, non-commercial use only).
 SAM 3 and MatAnyone 2 aren't included: they're downloaded when you install the Roto models,
 and MatAnyone 2 only after you accept its licence. ProPainter (the Remove screen) is S-Lab's too
