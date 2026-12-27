@@ -1,10 +1,12 @@
 """New versions: which release counts, what is downloaded, and when it is installed. No internet."""
 import hashlib
+import http.server
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
 import urllib.error
 from pathlib import Path
 
@@ -54,6 +56,50 @@ try:
 except urllib.error.HTTPError:
     pass
 U.urllib.request.urlopen = real
+
+# ---- a download goes on after the connection fails, and a file is never left half done
+class Site(http.server.BaseHTTPRequestHandler):
+    data, asked, cuts, ranges = bytes(range(256)) * 9000, [], 2, True
+
+    def do_GET(self):
+        Site.asked.append(self.headers.get("Range"))
+        if self.path == "/none":
+            return self.send_error(404)
+        at = int(self.headers["Range"][6:-1]) if self.headers.get("Range") and Site.ranges else 0
+        body = Site.data[at:]
+        self.send_response(206 if at else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if Site.cuts:
+            Site.cuts, body = Site.cuts - 1, body[:len(body) // 2]
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+threading.Thread(target=web.serve_forever, daemon=True).start()
+site, got = f"http://127.0.0.1:{web.server_port}", td / "big.bin"
+tools.time.sleep, sleep = lambda s: None, tools.time.sleep
+tools.download(f"{site}/big", got)
+assert got.read_bytes() == Site.data and Site.asked[0] is None and len(Site.asked) == 3 and all(Site.asked[1:]), Site.asked
+Site.cuts, Site.ranges = 1, False  # a server without ranges: from the start again
+tools.download(f"{site}/big", got)
+assert got.read_bytes() == Site.data
+got.unlink()
+Site.asked.clear()
+for path, tries in (("/none", 1), ("/big", 5)):  # no such file: at once. A server that is gone: a few tries
+    if path == "/big":
+        web.shutdown()
+        web.server_close()
+    try:
+        tools.download(site + path, got)
+        raise AssertionError("it isn't there")
+    except OSError:
+        assert not got.exists() and (path == "/big" or len(Site.asked) == tries)
+tools.time.sleep = sleep
+(td / "big.bin.part").unlink()
 
 # ---- the download: only this repository's, only what GitHub published
 body, calls = b"installer", []

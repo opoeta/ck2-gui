@@ -1300,6 +1300,47 @@ def test_mask(td, K, s):
     roto_tab.RotoTab._tabs.clear()
 
 
+def test_drop(td, s):
+    """Files can be dropped anywhere on the window: also on the clip column while it is empty, on Train and on Settings."""
+    from PySide6.QtCore import QMimeData, QProcess, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from ck2 import app as A
+    real, A.AppSettings = A.AppSettings, lambda: s
+    s.set("key/queue", None)
+    s.engine_dir = td / "none"  # Settings would check the real one
+    try:
+        w = A.MainWindow([])
+        w.resize(1500, 900)
+        w.show()
+        copy, left, none = Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+        def drop(clip: Path, x: int, y: int):
+            m = QMimeData()
+            m.setUrls([QUrl.fromLocalFile(str(clip))])
+            to = w.childAt(x, y)
+            while to:  # as Qt does: the first one, from the inside out, that takes it
+                e = QDragEnterEvent(to.mapFrom(w, QPoint(x, y)), copy, m, left, none)
+                e.ignore()
+                if to.acceptDrops():
+                    QApplication.sendEvent(to, e)
+                if e.isAccepted():
+                    QApplication.sendEvent(to, QDropEvent(QPointF(e.position()), copy, m, left, none))
+                    return
+                to = to.parentWidget()
+            raise AssertionError(f"nothing takes files at {x}, {y}")
+        for i, (tab, x) in enumerate(((w.key, 185), (w.mask, 185), (w.key, 800), (w.train, 700), (w.setup, 700))):
+            w.tabs.setCurrentWidget(tab)
+            QApplication.processEvents()
+            drop(frames(td / f"drop{i}", 2), x, 585)
+            assert len(w.key.jobs) == i + 1, (i, len(w.key.jobs))
+            assert w.tabs.currentWidget() is (w.mask if tab is w.mask else w.key)
+        w.key.kept.close()
+        wait(lambda: not any(p.state() != QProcess.ProcessState.NotRunning for p in w.findChildren(QProcess)), "the pictures")
+        w.hide()
+    finally:
+        A.AppSettings = real
+
+
 def test_install_all(td, s):
     """Everything is installed with one press: the engine, then Train and the fills whose licences were accepted."""
     from PySide6.QtWidgets import QMessageBox
@@ -1470,5 +1511,6 @@ with tempfile.TemporaryDirectory() as td:
     test_mask(td, K, s)
     test_remove(td, K, s)
     test_install_all(td, s)
+    test_drop(td, s)
     del s  # QSettings writes its file when it goes: before the folder does
 print("ok")

@@ -49,7 +49,7 @@ PyTorch and the other Python packages. CorridorKey itself and its model files al
 their authors, because their licence doesn't let this app include them.
 
 In the app, go to **Settings** (the gear in the rail on the left) and press **Install / repair everything**. That downloads
-CorridorKey 2.0, PyTorch, the model weights and the optional parts (about 16 GB in total). It first shows the licences of
+CorridorKey 2.0, PyTorch, the model weights and the optional parts (about 12 GB in total). It first shows the licences of
 the fills that **Remove** can make with AI, for non-commercial work only: you can install without them. Then use **Key**.
 On a Mac, check the **Mac engine** in Settings first.
 

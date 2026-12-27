@@ -7,6 +7,8 @@ distro, on Windows and on macOS.
 """
 from __future__ import annotations
 
+import errno
+import http.client
 import json
 import os
 import platform
@@ -195,24 +197,41 @@ def _ssl_context():
 
 
 def download(url: str, dest: Path, label: str = ""):
-    """Download with a progress line (\\r updates, shown nicely in the app's log)."""
+    """Download with a progress line (\\r updates, shown nicely in the app's log). A connection that fails is taken up
+    again where it stopped, until five tries in a row bring nothing."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     label = label or dest.name
-    with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        got, last = 0, 0.0
+    got, total, failed, last = 0, 0, 0, 0.0
+    with open(tmp, "wb") as f:
         while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
+            start = got
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}
+                                             | ({"Range": f"bytes={got}-"} if got else {}))
+                with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as r:
+                    if got and r.status != 206:  # this server only sends whole files
+                        got = start = 0
+                        f.seek(0)
+                        f.truncate()
+                    total = got + int(r.headers.get("Content-Length") or 0)
+                    known = "Content-Length" in r.headers
+                    while chunk := r.read(1 << 20):
+                        f.write(chunk)
+                        got += len(chunk)
+                        if time.time() - last > 0.5:
+                            last = time.time()
+                            pct = f"{got * 100 // total}% of {total / 2**20:.0f} MB" if known else f"{got / 2**20:.0f} MB"
+                            print(f"\rDownloading {label}: {pct}", end="", flush=True)
+                if known and got < total:
+                    raise ConnectionError(f"the connection closed at {got} of {total} bytes")
                 break
-            f.write(chunk)
-            got += len(chunk)
-            if time.time() - last > 0.5:
-                last = time.time()
-                pct = f"{got * 100 // total}% of {total / 2**20:.0f} MB" if total else f"{got / 2**20:.0f} MB"
-                print(f"\rDownloading {label}: {pct}", end="", flush=True)
+            except (OSError, http.client.HTTPException) as e:
+                failed = 1 if got > start else failed + 1
+                if failed == 5 or getattr(e, "errno", 0) == errno.ENOSPC or getattr(e, "code", 500) < 500:
+                    raise
+                print(f"\nConnection problem ({e}): trying again", flush=True)
+                time.sleep(2 ** failed / 2)
     print(f"\rDownloading {label}: done ({got / 2**20:.1f} MB)", flush=True)
     os.replace(tmp, dest)
 

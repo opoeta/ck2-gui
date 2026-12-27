@@ -972,7 +972,7 @@
  "Hugging Face token": "Hugging Face token",
  "Needed only for SAM 3, or if a model download is refused (error 401 or 403). Saved on this computer.": "Needed only for SAM 3, or if a model download is refused (error 401 or 403). Saved on this computer.",
  "What is installed": "What is installed",
- "The engine is missing. This is the only step: a download of about 16 GB.": "The engine is missing. This is the only step: a download of about 16 GB.",
+ "The engine is missing. This is the only step: a download of about 12 GB.": "The engine is missing. This is the only step: a download of about 12 GB.",
  "Install / repair everything": "Install / repair everything",
  "Check again": "Check again",
  "Details of the engine": "Details of the engine",

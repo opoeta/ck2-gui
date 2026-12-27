@@ -1181,7 +1181,7 @@
  "Could not install: {error}": "설치할 수 없습니다: {error}",
  "Version {version} is available": "버전 {version} 사용 가능",
  "This frame is between two ranges, so it wasn't keyed.": "이 프레임은 두 범위 사이에 있어 키잉되지 않았습니다.",
- "The engine is missing. This is the only step: a download of about 16 GB.": "엔진이 없습니다. 필요한 단계는 이것뿐입니다(약 16GB 다운로드).",
+ "The engine is missing. This is the only step: a download of about 12 GB.": "엔진이 없습니다. 필요한 단계는 이것뿐입니다(약 12GB 다운로드).",
  "These optional parts come from their authors. <b>Accept</b> installs them too.": "이 선택 항목은 각 제작자가 제공합니다. <b>동의</b>을(를) 누르면 함께 설치됩니다.",
  "Install without them": "이 항목 없이 설치",
  "The engine is ready, but this wasn't installed: {names}. Press Install / repair everything to try again.": "엔진은 준비되었지만 다음은 설치되지 않았습니다: {names}. 다시 시도하려면 '모두 설치 / 복구'을(를) 누르세요."

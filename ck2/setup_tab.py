@@ -33,7 +33,7 @@ from .roto_models import RotoModelsPanel, roto_env_python
 from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import DEFAULT_TEMP, AppSettings
 
-NEED_GB = {"mlx": 8, "mps": 14}  # the others: 16. With the optional parts, which MLX does not have
+NEED_GB = {"mlx": 8, "mps": 12}  # the others: 12. With the optional parts, which MLX does not have
 FILLS = ("propainter", "minimax")  # what Remove can install
 
 STATUS_STYLE = {  # icon, text
@@ -495,7 +495,7 @@ class SetupTab(QWidget):
         c1.addSpacing(12)
         self.have_head = ui.head(tr("What is installed"))
         c1.addWidget(self.have_head)
-        self.first_note = QLabel(tr("The engine is missing. This is the only step: a download of about 16 GB."))
+        self.first_note = QLabel(tr("The engine is missing. This is the only step: a download of about 12 GB."))
         self.first_note.setWordWrap(True)
         c1.addWidget(self.first_note)
         btns = QHBoxLayout()
@@ -688,7 +688,7 @@ class SetupTab(QWidget):
         except OSError:
             self.space_label.set("", "")
             return
-        need = NEED_GB.get(BACKEND, 16)
+        need = NEED_GB.get(BACKEND, 12)
         warn = free < need + 3
         values = dict(free=f"{free:.0f}", need=need)
         self.space_label.set("warn" if warn else "", (

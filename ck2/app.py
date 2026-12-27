@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(icon)))
         self.resize(1600, 900)
         self.setMinimumSize(1100, 620)
+        self.setAcceptDrops(not host)  # what the screens leave: the clip column, Train, Settings
         self.s = AppSettings()
 
         self.tabs = QTabWidget()
@@ -341,6 +342,22 @@ class MainWindow(QMainWindow):
         if not self.host:
             m.addAction(tr("Guided tour"), self.start_tour)
         m.exec(self.help_btn.mapToGlobal(self.help_btn.rect().topRight()))
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and not self.host:
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        """Files dropped outside the screens that take them: into the queue, and open on the screen that shows them."""
+        paths = [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()]
+        e.acceptProposedAction()
+        tab = self.tabs.currentWidget()
+        if tab in (self.mask, self.remove) and not tab.working():
+            tab._add_clip(paths)
+            return
+        if tab in (self.train, self.setup):
+            self.tabs.setCurrentWidget(self.key)
+        self.key.add_paths(paths)
 
     def open_manual(self):
         folder = resource_root() / "manual"
