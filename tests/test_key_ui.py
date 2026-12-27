@@ -1300,6 +1300,53 @@ def test_mask(td, K, s):
     roto_tab.RotoTab._tabs.clear()
 
 
+def test_install_all(td, s):
+    """Everything is installed with one press: the engine, then Train and the fills whose licences were accepted."""
+    from PySide6.QtWidgets import QMessageBox
+    from ck2 import removal, setup_tab as T, tunet_jobs
+    t, there, ran, pick = T.SetupTab(s), set(), [], [None]
+    real = T.BACKEND, removal.installed, tunet_jobs.installed, QMessageBox.exec, QMessageBox.clickedButton, T.notify
+    T.BACKEND, T.notify = "cuda", lambda *a: None
+    removal.installed, tunet_jobs.installed = lambda eng, k: k in there, lambda eng: "tunet" in there
+    asked = []
+    QMessageBox.exec = lambda box: asked.append(box.text())
+    QMessageBox.clickedButton = lambda box: next((b for b in box.buttons() if b.text() == pick[0]), None)
+    t.steps = [T.Step("system", "Tools", "", lambda: [T.Cmd(["engine"])], check_fn=lambda: "engine" in there)]
+    broken = set()
+
+    def run(cmds):
+        kit = cmds[0].argv[-2] if "fetch-extra" in cmds[0].argv else "engine"
+        ran.append(kit)
+        if kit not in broken:
+            there.add(kit)
+        t._on_runner_finished(kit not in broken)
+    t.runner.run = run
+    try:
+        t.install_all()  # Cancel
+        assert not ran and len(asked) == 1 and "ProPainter" in asked[0] and "MiniMax" in asked[0]
+        pick[0] = "Install without them"
+        t.install_all()
+        assert ran == ["engine", "tunet"], ran
+        pick[0] = "Accept"
+        broken.add("propainter")
+        ran.clear()
+        t.install_all()
+        assert ran == ["propainter", "minimax"], ran  # one that fails doesn't stop the next
+        assert "wasn't installed: ProPainter" in t.log.toPlainText() and t.run_all_btn.isEnabled()
+        broken.clear()
+        ran.clear()
+        t.install_all()
+        assert ran == ["propainter"] and "MiniMax" not in asked[-1], ran
+        n = len(asked)
+        t.install_all()
+        assert ran == ["propainter"] and len(asked) == n and t.log.toPlainText().rstrip().endswith("Key screen.")
+        T.BACKEND = "mlx"
+        there.clear()
+        assert t._optional_steps() == []
+    finally:
+        (T.BACKEND, removal.installed, tunet_jobs.installed, QMessageBox.exec, QMessageBox.clickedButton, T.notify) = real
+
+
 def test_remove(td, K, s):
     """The Remove screen's bookkeeping: old projects, the painting, the range, and the names of the clips it saves."""
     from ck2 import roto_tab
@@ -1422,5 +1469,6 @@ with tempfile.TemporaryDirectory() as td:
     test_visit(td, K, s)
     test_mask(td, K, s)
     test_remove(td, K, s)
+    test_install_all(td, s)
     del s  # QSettings writes its file when it goes: before the folder does
 print("ok")

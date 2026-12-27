@@ -33,7 +33,8 @@ from .roto_models import RotoModelsPanel, roto_env_python
 from .procs import Cmd, CommandRunner, LogView, ask
 from .settings import DEFAULT_TEMP, AppSettings
 
-NEED_GB = {"mlx": 8, "mps": 10}  # the others: 12
+NEED_GB = {"mlx": 8, "mps": 14}  # the others: 16. With the optional parts, which MLX does not have
+FILLS = ("propainter", "minimax")  # what Remove can install
 
 STATUS_STYLE = {  # icon, text
     "unknown":  ("queue", N_("Not checked")),
@@ -54,6 +55,7 @@ class Step:
     check_fn: Callable[[], bool] | None = None
     check_cmd: Callable[[], Cmd | None] | None = None
     recheck: bool = True
+    part: str = ""  # an optional part: its line in "What is installed". It may fail without stopping the rest
 
 
 class SetupTab(QWidget):
@@ -493,7 +495,7 @@ class SetupTab(QWidget):
         c1.addSpacing(12)
         self.have_head = ui.head(tr("What is installed"))
         c1.addWidget(self.have_head)
-        self.first_note = QLabel(tr("The engine is missing. This is the only step: a download of about 12 GB."))
+        self.first_note = QLabel(tr("The engine is missing. This is the only step: a download of about 16 GB."))
         self.first_note.setWordWrap(True)
         c1.addWidget(self.first_note)
         btns = QHBoxLayout()
@@ -501,7 +503,7 @@ class SetupTab(QWidget):
         self.run_all_btn = QPushButton(tr("Install / repair everything"))
         self.run_all_btn.setIcon(ui.icon("play", ui.C["onacc"], on=ui.C["onacc"]))
         self.run_all_btn.setObjectName("primary")
-        self.run_all_btn.clicked.connect(lambda: self.start_steps(self.steps))
+        self.run_all_btn.clicked.connect(self.install_all)
         self.stop_btn = QPushButton(tr("Stop"))
         self.stop_btn.setIcon(ui.icon("stop", ui.C["t1"]))
         self.stop_btn.setEnabled(False)
@@ -530,7 +532,7 @@ class SetupTab(QWidget):
             self.parts[key] = ui.StatusLine()
             self.parts[key].setMinimumWidth(170)
             have.addWidget(self.parts[key], i, 1, Qt.AlignmentFlag.AlignVCenter)
-            if key in ("remove", "train"):  # installed on their own screens
+            if key in ("remove", "train"):  # can be installed on their own screens too
                 b = QPushButton(tr("Go to the screen"))
                 b.setAccessibleName(f"{tr('Go to the screen')}: {text}")
                 b.clicked.connect(lambda _=False, key=key: self.open_screen.emit(key))
@@ -618,9 +620,11 @@ class SetupTab(QWidget):
 
     def _show_parts(self):
         eng, states = self.engine, set(self._state.values())
-        have = {"mask": roto_env_python(eng).exists(), "remove": any(removal.installed(eng, k) for k in removal.KITS),
+        have = {"mask": roto_env_python(eng).exists(), "remove": any(removal.installed(eng, k) for k in FILLS),
                 "train": tunet_jobs.installed(eng)}
         for key, on in have.items():
+            if self._cur and self._cur.part == key:
+                continue  # being installed: its line says so
             self.parts[key].set("ok" if on else "", tr("Installed") if on else tr("Not installed (optional)"))
         bad = next((x for x in ("failed", "missing", "running", "checking") if x in states), "")
         icon, text = STATUS_STYLE[bad] if bad else ("ok", N_("Installed")) if jobs.venv_python(eng).exists() else STATUS_STYLE["missing"]
@@ -647,6 +651,9 @@ class SetupTab(QWidget):
 
     def _set_status(self, step: Step, state: str, tip: str = ""):
         icon, label = STATUS_STYLE[state]
+        if step.part:
+            self.parts[step.part].set(icon, tr("Installed") if state == "done" else tr(label))
+            return
         self._state[step.key] = state
         lbl, _ = self.rows[step.key]
         lbl.set(icon, tr(label))
@@ -681,8 +688,9 @@ class SetupTab(QWidget):
         except OSError:
             self.space_label.set("", "")
             return
-        warn = free < 15
-        values = dict(free=f"{free:.0f}", need=NEED_GB.get(BACKEND, 12))
+        need = NEED_GB.get(BACKEND, 16)
+        warn = free < need + 3
+        values = dict(free=f"{free:.0f}", need=need)
         self.space_label.set("warn" if warn else "", (
             tr("Low disk space: {free} GB free. A full install needs about {need} GB.", **values)
             if warn else tr("Free disk space: {free} GB. A full install needs about {need} GB.", **values)))
@@ -862,11 +870,49 @@ class SetupTab(QWidget):
 
     # ------------------------------------------------------------ run steps
 
+    def _optional_steps(self) -> list[Step] | None:
+        """Train and Remove's fills, for "Install / repair everything". The fills only when their licences are accepted
+        here. None: the user gave up."""
+        if BACKEND == "mlx":  # they need the official engine
+            return []
+
+        def step(kit: str, title: str, part: str, there) -> Step:
+            return Step(kit, title, "", lambda: [Cmd(tools.self_cmd("fetch-extra", kit, str(self.engine)))],
+                        check_fn=there, part=part)
+        train = step("tunet", tr("Train"), "train", lambda: tunet_jobs.installed(self.engine))
+        new = [k for k in FILLS if not removal.installed(self.engine, k)]
+        if new:
+            kits = [removal.KITS[k] for k in new]
+            box = QMessageBox(QMessageBox.Icon.Information, tr("Remove: fills made by AI"), "".join(
+                [f"<p>{tr('These optional parts come from their authors. <b>Accept</b> installs them too.')}</p>",
+                 *(f"<p>{tr(k['license'])} ({k['size']})<br><a href='{k['url']}'>{tr('Read the full licence')}</a></p>"
+                   for k in kits)]), parent=self)
+            box.setTextFormat(Qt.TextFormat.RichText)
+            box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            accept = box.addButton(tr("Accept"), QMessageBox.ButtonRole.AcceptRole)
+            without = box.addButton(tr("Install without them"), QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is without:
+                new = []
+            elif box.clickedButton() is not accept:
+                return None
+        return [train, *(step(k, removal.KITS[k]["name"], "remove", lambda k=k: removal.installed(self.engine, k))
+                         for k in new)]
+
+    def install_all(self):
+        if self.runner.running or self.checker.running:
+            return
+        extra = self._optional_steps()
+        if extra is not None:
+            self.start_steps([*self.steps, *extra])
+
     def start_steps(self, steps: list[Step], force=False):
         if self.runner.running or self.checker.running:
             return
         self._pending = list(steps)
         self._force = force
+        self._left_out: list[str] = []
         self._set_busy(True)
         self.log.line("─" * 60)
         self._next_step()
@@ -915,7 +961,7 @@ class SetupTab(QWidget):
         if not ok:
             self._set_status(st, "failed")
             self._hint_on_failure(st)
-            self._finish(False)
+            self._failed(st)
             return
         if not st.recheck or (not st.check_fn and not st.check_cmd):
             self._set_status(st, "done")
@@ -933,7 +979,14 @@ class SetupTab(QWidget):
             self._set_status(st, "failed", tr("Installed, but the check still fails"))
             self.log.line("[error] " + tr("{step}: the install finished but the check still fails. See the "
                                           "log above.", step=st.title))
+            self._failed(st)
+
+    def _failed(self, st: Step):
+        if not st.part:
             self._finish(False)
+            return
+        self._left_out.append(st.title)
+        self._next_step()
 
     def _hint_on_failure(self, st: Step):
         hints = {
@@ -965,7 +1018,9 @@ class SetupTab(QWidget):
         self._cur = None
         self._set_busy(False)
         self._update_space()
-        msg = ("✓ " + tr("All done. Switch to the Key screen.") if ok else
+        msg = ("✗ " + tr("The engine is ready, but this wasn't installed: {names}. Press Install / repair everything to try "
+                         "again.", names=", ".join(self._left_out)) if ok and self._left_out else
+               "✓ " + tr("All done. Switch to the Key screen.") if ok else
                "✗ " + tr("Stopped. Fix the problem shown above, then press Install / repair everything again."))
         self.log.line(msg)
         notify(tr("CorridorKey 2.0 install"), msg)

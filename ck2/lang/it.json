@@ -1095,7 +1095,6 @@
  "Normal": "Normale",
  "High (slower)": "Alto (più lento)",
  "Use in another program": "Usa in un altro programma",
- "The engine is missing. This is the only step: a download of about 12 GB.": "Manca il motore. È l'unico passaggio: un download di circa 12 GB.",
  "Install now": "Installa ora",
  "Go to the screen": "Vai alla schermata",
  "Help": "Aiuto",
@@ -1181,5 +1180,9 @@
  "Another CorridorKey window or plugin job is open. Close it, then install.": "È aperta un'altra finestra di CorridorKey o un lavoro di un plugin. Chiuderla, poi installare.",
  "Could not install: {error}": "Impossibile installare: {error}",
  "Version {version} is available": "Versione {version} disponibile",
- "This frame is between two ranges, so it wasn't keyed.": "Questo fotogramma è tra due intervalli, quindi non è stato scontornato."
+ "This frame is between two ranges, so it wasn't keyed.": "Questo fotogramma è tra due intervalli, quindi non è stato scontornato.",
+ "The engine is missing. This is the only step: a download of about 16 GB.": "Manca il motore. È l'unico passaggio: un download di circa 16 GB.",
+ "These optional parts come from their authors. <b>Accept</b> installs them too.": "Queste parti facoltative vengono dai loro autori. <b>Accetta</b> installa anche queste.",
+ "Install without them": "Installa senza",
+ "The engine is ready, but this wasn't installed: {names}. Press Install / repair everything to try again.": "Il motore è pronto, ma questo non è stato installato: {names}. Premi Installa / ripara tutto per riprovare."
 }

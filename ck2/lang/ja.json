@@ -1095,7 +1095,6 @@
  "Normal": "標準",
  "High (slower)": "高（低速）",
  "Use in another program": "他のソフトで使う",
- "The engine is missing. This is the only step: a download of about 12 GB.": "エンジンがありません。必要な手順はこれだけです（約12GBのダウンロード）。",
  "Install now": "今すぐインストール",
  "Go to the screen": "画面へ移動",
  "Help": "ヘルプ",
@@ -1181,5 +1180,9 @@
  "Another CorridorKey window or plugin job is open. Close it, then install.": "別の CorridorKey ウィンドウまたはプラグインの処理が開いています。閉じてからインストールしてください。",
  "Could not install: {error}": "インストールできませんでした: {error}",
  "Version {version} is available": "バージョン {version} が利用できます",
- "This frame is between two ranges, so it wasn't keyed.": "このフレームは 2 つの範囲の間にあるため、キーイングされていません。"
+ "This frame is between two ranges, so it wasn't keyed.": "このフレームは 2 つの範囲の間にあるため、キーイングされていません。",
+ "The engine is missing. This is the only step: a download of about 16 GB.": "エンジンがありません。必要な手順はこれだけです（約16GBのダウンロード）。",
+ "These optional parts come from their authors. <b>Accept</b> installs them too.": "これらのオプション機能は各作者が提供しています。<b>同意</b> を押すと一緒にインストールします。",
+ "Install without them": "これらを除いてインストール",
+ "The engine is ready, but this wasn't installed: {names}. Press Install / repair everything to try again.": "エンジンは準備できましたが、次のものはインストールされませんでした：{names}。もう一度試すには「すべてインストール / 修復」を押してください。"
 }

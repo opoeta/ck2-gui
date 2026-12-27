@@ -376,8 +376,11 @@ def run_task(args: list[str]) -> int:
         elif name == "fetch-repo":
             fetch_repo_zip(rest[0], rest[1], Path(rest[2]))
         elif name == "fetch-extra":
-            from . import removal
-            removal.install(Path(rest[1]), rest[0])
+            from . import removal, tunet_jobs
+            if rest[0] == "tunet":
+                tunet_jobs.install(Path(rest[1]))
+            else:
+                removal.install(Path(rest[1]), rest[0])
         elif name == "install-compat":
             from . import gpu
             gpu.install_compat(Path(rest[0]))
