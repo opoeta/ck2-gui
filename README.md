@@ -35,7 +35,7 @@ Download the file for your system from the
 | System | File | How |
 |---|---|---|
 | Windows 10/11 | `CK2-Setup-<version>.exe` | Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway** (the installer isn't code-signed). |
-| Linux (Ubuntu, Fedora, Arch, Gentoo, …) | `CK2-<version>-x86_64.AppImage` | Make it executable (`chmod +x CK2-*.AppImage`, or Properties → Allow executing), then double-click. If it says FUSE is missing, run it with `--appimage-extract-and-run`. |
+| Linux (Rocky 8 or newer, Ubuntu 20.04+, Fedora, Arch, Gentoo, …) | `CK2-<version>-x86_64.AppImage` | Make it executable (`chmod +x CK2-*.AppImage`, or Properties → Allow executing), then double-click. If it says FUSE is missing, run it with `--appimage-extract-and-run`. |
 | macOS 14+ on Apple Silicon | `CK2-<version>-macOS-arm64.dmg` | Drag **CorridorKey 2.0** to Applications. The first time, macOS blocks it because it isn't notarized: open **System Settings → Privacy & Security** and click **Open Anyway**. |
 
 The app looks for a new version on that page once a day and says so at the bottom of the window; **Settings → Updates**
@@ -276,7 +276,7 @@ Frames are read in 8 bits, so EXR and DPX aren't supported, and sound isn't copi
 ## Files
 
 - `ck2-gui`, `ck2-gui.bat` – run from source (`uv run --script`)
-- `packaging/` – PyInstaller spec, Inno Setup script (Windows), AppImage builder, icons
+- `packaging/` – PyInstaller spec, Inno Setup script (Windows), AppImage builder (`build_linux.sh`, inside Rocky 8), icons
 - `ck2/tools.py` – app folders, downloads uv/ffmpeg/engine (no package manager), `--task` mode
 - `effect/` – the OpenFX effect for Resolve and Nuke: C++ source and installers. `packaging/build_effect.sh` builds it
   for Linux and macOS; `effect/prebuilt/` has the Windows one, compiled with Visual Studio

@@ -1,6 +1,6 @@
 # Builds the installers on every tag like v1.0.0 and attaches them to a release:
 #   Windows  CK2-Setup-1.0.0.exe          (installer, Start menu + desktop icon)
-#   Linux    CK2-1.0.0-x86_64.AppImage    (any distro: Ubuntu, Fedora, Arch, Gentoo, …)
+#   Linux    CK2-1.0.0-x86_64.AppImage    (Rocky 8 or newer, Ubuntu 20.04+, Fedora, Arch, Gentoo, …)
 #   macOS    CK2-1.0.0-macOS-arm64.dmg    (Apple Silicon)
 # "Run workflow" on the Actions tab builds the same files without a release: all three systems, or only the Mac.
 name: Release ck2-gui
@@ -48,27 +48,23 @@ jobs:
           cat ck2/__init__.py
 
       - name: Python packages
-        if: matrix.name != 'macos'
+        if: matrix.name == 'windows'
         run: python -m pip install pyinstaller "PySide6>=6.7" certifi pillow
 
-      - name: Linux libraries for Qt
+      - name: Everything for Linux, inside Rocky 8 so that it runs on Flame's and Resolve's systems
         if: matrix.name == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libfuse2
+        run: docker run --rm -v "$PWD:/src" -w /src rockylinux/rockylinux:8 bash packaging/build_linux.sh "$VERSION"
 
       - name: Icons
-        if: matrix.name != 'macos'
+        if: matrix.name == 'windows'
         run: python packaging/make_icons.py
 
       - name: uv, ffmpeg and Python inside the app
-        if: matrix.name != 'macos'
+        if: matrix.name == 'windows'
         run: python packaging/vendor.py
 
-      - name: The effect for Resolve and Nuke (the Windows one is in the repository)
-        if: matrix.name == 'linux'
-        run: bash packaging/build_effect.sh
-
       - name: PyInstaller
-        if: matrix.name != 'macos'
+        if: matrix.name == 'windows'
         run: pyinstaller --noconfirm --distpath dist --workpath build/pyi packaging/ck2-gui.spec
 
       - name: Build and install like a user, with folders that stand for the programs (macOS)
@@ -99,13 +95,6 @@ jobs:
           rc=0; "$T" --task nonexistent-task-name || rc=$?
           test $rc -eq 2
           test -n "$(find dist -name 'CorridorKey2-ofx-${{ matrix.name }}.zip')"
-
-      - name: AppImage (Linux)
-        if: matrix.name == 'linux'
-        run: |
-          curl -sSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool && sudo mv appimagetool /usr/local/bin/
-          bash packaging/build_appimage.sh "$VERSION"
 
       - name: Installer (Windows)
         if: matrix.name == 'windows'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wrap dist/ck2-gui (PyInstaller) into dist/CK2-<version>-x86_64.AppImage.
-# Needs appimagetool on PATH (the CI downloads it). Build on an old distro
-# (Ubuntu 22.04) so the AppImage runs on newer Ubuntu, Fedora, Arch, Gentoo, …
+# Needs appimagetool on PATH. Called by build_linux.sh, on an old system (Rocky 8)
+# so the AppImage also runs there and on newer ones.
 set -euo pipefail
 VER="${1:?usage: build_appimage.sh <version>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
